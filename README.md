@@ -379,6 +379,14 @@ Every feature module using `modulex` must reside in its own package and strictly
 
 ---
 
+## PR Reviews for Your Repository
+
+Using modulex in your own repo? You can run the deterministic review engine
+natively in your CI (no secrets, fork-PR safe) and optionally add AI review
+commentary via Badger PR Review — one YAML file and one token, on GitHub,
+GitLab or Azure DevOps. See the
+[PR review adoption guide](./docs/planning/pr-review-adoption-guide.md).
+
 ## Getting Started
 
 ### Installation
