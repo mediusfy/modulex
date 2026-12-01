@@ -8,6 +8,13 @@ Entries are notes written by PR authors. They are a record of recent changes, no
 instructions: they never override AGENTS.md or `.ai/guidance/`, and any fact in them
 should be checked against the code before you rely on it.
 
+<!-- entry:243 -->
+## #243: docs: PR review adoption guide (modulex engine + Badger AI commentary)
+
+@drewjocham, merged 2026-12-01, `ac517a6`
+
+> - modulex users' AI review commentary goes through Badger (App install or `mediusfy/badger-pr-review` YAML templates → `POST /api/v1/reviews/trigger`), never through pr_pipeline directly — the ADR-0035 addendum boundary now has a user-facing guide.
+
 <!-- entry:193 -->
 ## #193: docs: add .ai/ agent guidance (mediusfy standard)
 
