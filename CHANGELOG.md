@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Docs: PR review adoption guide (`docs/planning/pr-review-adoption-guide.md`,
+  linked from the README) — the native deterministic engine job plus optional
+  Badger PR Review AI commentary (GitHub App or one-token YAML templates).
+
 ### Fixed
 
 - `rabbitmq`, `nats`: `Close` marks the event bus closed only after it has
