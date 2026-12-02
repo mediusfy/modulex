@@ -258,6 +258,79 @@ func TestContract_Validate_BadProtectedPathGlob(t *testing.T) {
 	}
 }
 
+// TestContract_Validate_ProtectedPathLimits covers the count and length
+// caps added as defense in depth for #181. The matcher is linear now, so no
+// single pattern is pathological, but protected_paths is tenant-controlled
+// input that review workers evaluate once per changed file; bounding the
+// list keeps that product bounded even if a future matcher regresses. Both
+// limits sit far above any plausible real contract — modulex's own declares
+// six paths, the longest 26 bytes — so the boundary rows also assert that a
+// list exactly at the limit is still accepted.
+func TestContract_Validate_ProtectedPathLimits(t *testing.T) {
+	tests := []struct {
+		name      string
+		paths     []string
+		wantErr   bool
+		wantInMsg []string
+	}{
+		{
+			name:    "exactly at the count limit is accepted",
+			paths:   repeatPath("go.mod", MaxProtectedPaths),
+			wantErr: false,
+		},
+		{
+			name:      "one over the count limit is rejected",
+			paths:     repeatPath("go.mod", MaxProtectedPaths+1),
+			wantErr:   true,
+			wantInMsg: []string{"protected_paths", "1025", "1024"},
+		},
+		{
+			name:    "exactly at the length limit is accepted",
+			paths:   []string{strings.Repeat("a", MaxProtectedPathLength)},
+			wantErr: false,
+		},
+		{
+			name:      "one over the length limit names the index and both sizes",
+			paths:     []string{"go.mod", strings.Repeat("a", MaxProtectedPathLength+1)},
+			wantErr:   true,
+			wantInMsg: []string{"protected_paths[1]", "4097", "4096"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := validContract()
+			c.ProtectedPaths = tt.paths
+
+			err := c.Validate()
+			if !tt.wantErr {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil for %d pattern(s) within the limits", err, len(tt.paths))
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("Validate() = nil, want an error for %d pattern(s) exceeding a protected_paths limit", len(tt.paths))
+			}
+			for _, want := range tt.wantInMsg {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err.Error(), want)
+				}
+			}
+		})
+	}
+}
+
+// repeatPath returns n copies of p, for building oversized protected_paths
+// lists without embedding a literal 1024-element slice in the table.
+func repeatPath(p string, n int) []string {
+	paths := make([]string, n)
+	for i := range paths {
+		paths[i] = p
+	}
+	return paths
+}
+
 func TestContract_Validate_SecretRejection(t *testing.T) {
 	tests := []struct {
 		name    string

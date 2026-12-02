@@ -11,6 +11,7 @@ retract v0.4.0
 
 require (
 	github.com/ThreeDotsLabs/watermill v1.5.3
+	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/nats-io/nats-server/v2 v2.15.3
 	github.com/nats-io/nats.go v1.56.0

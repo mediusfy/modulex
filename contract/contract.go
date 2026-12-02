@@ -62,6 +62,8 @@ import (
 	"path"
 	"strings"
 
+	"github.com/bmatcuk/doublestar/v4"
+
 	"github.com/mediusfy/modulex/provenance"
 )
 
@@ -280,6 +282,19 @@ var validCommandClasses = map[provenance.CommandClass]bool{
 // CommandClass values, for use in Validate's error messages.
 const validCommandClassNames = "safe, mutating, networked, destructive, approval_required"
 
+// MaxProtectedPaths and MaxProtectedPathLength bound the protected_paths
+// list Validate accepts. protected_paths is attacker-influenced input in a
+// multi-tenant reviewer (prreview), and review.CheckProtectedPaths
+// evaluates every pattern against every changed file, so the list is
+// capped as defense in depth for #181 rather than relying solely on the
+// matcher being linear. Both limits are far above any plausible real
+// contract: the modulex contract itself declares six protected paths, the
+// longest 26 characters.
+const (
+	MaxProtectedPaths      = 1024
+	MaxProtectedPathLength = 4096
+)
+
 // Validate checks that c is structurally well-formed and free of
 // secret-shaped values, returning a single error (via errors.Join) naming
 // every problem found, each specific enough to act on, or nil if c is
@@ -339,9 +354,25 @@ func (c *Contract) Validate() error {
 	// StatusFail naming the bad pattern) on a malformed protected_paths
 	// glob, but catching a typo here too lets contract validation reject it
 	// at authoring time rather than at the first affected diff review.
+	//
+	// The count and length caps are defense in depth for #181: the matcher
+	// itself is now linear (doublestar), so no single pattern is
+	// pathological any more, but protected_paths is tenant-controlled input
+	// that review workers evaluate once per changed file. Bounding the list
+	// keeps that product bounded even if a future matcher regresses.
+	if n := len(c.ProtectedPaths); n > MaxProtectedPaths {
+		errs = append(errs, fmt.Errorf("protected_paths: %d patterns exceeds the limit of %d", n, MaxProtectedPaths))
+	}
 	for i, p := range c.ProtectedPaths {
-		if _, err := path.Match(p, ""); err != nil {
-			errs = append(errs, fmt.Errorf("protected_paths[%d] (%q): invalid glob pattern: %w", i, p, err))
+		if len(p) > MaxProtectedPathLength {
+			errs = append(errs, fmt.Errorf(
+				"protected_paths[%d]: pattern length %d exceeds the limit of %d",
+				i, len(p), MaxProtectedPathLength,
+			))
+			continue
+		}
+		if !doublestar.ValidatePattern(p) {
+			errs = append(errs, fmt.Errorf("protected_paths[%d] (%q): invalid glob pattern: %w", i, p, path.ErrBadPattern))
 		}
 	}
 
