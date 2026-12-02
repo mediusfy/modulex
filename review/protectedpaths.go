@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/bmatcuk/doublestar/v4"
 
 	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/contract"
@@ -172,9 +173,9 @@ func LoadProtectedPathsAtRef(ctx context.Context, dir, ref string) ([]string, er
 // returning one provenance.VerificationResult with Category
 // VerificationProtectedPaths.
 //
-// Patterns are matched segment-by-segment against "/"-separated paths: each
-// non-"**" segment is matched with path.Match, giving "*" single-segment
-// glob semantics, while a "**" segment matches zero or more path segments —
+// Patterns are matched against "/"-separated paths by doublestar: each
+// non-"**" segment gets "*" single-segment glob semantics, while a "**"
+// segment matches zero or more path segments —
 // so "docs/**/*.md" protects every Markdown file anywhere under docs/, not
 // just docs/*.md. CHANGELOG.md and go.mod get a file-scoped exception
 // matching docs/planning/agent-safety-policy.md:
@@ -183,13 +184,16 @@ func LoadProtectedPathsAtRef(ctx context.Context, dir, ref string) ([]string, er
 // changelogEditIsWithinUnreleased and goModEditTouchesOnlyNonRetractLines.
 // Every other path keeps plain "any change is a hit" matching.
 //
-// A pattern that fails to compile as a path.Match glob (an unmatched "[")
+// A pattern that fails to compile as a doublestar glob (an unmatched "[")
 // cannot protect anything, so it is reported as a StatusFail naming the
 // pattern rather than silently treated as "never matches" — the remaining
 // valid patterns are still enforced in the same pass.
 //
 // Empty protectedPaths passes trivially (no contract, or none declared). A
-// `git diff` failure reports StatusUnavailable, not a pass or fail.
+// `git diff` failure reports StatusUnavailable, not a pass or fail. A
+// cancelled or expired ctx likewise reports StatusUnavailable rather than a
+// pass: a worker whose deadline expires part-way through the scan has not
+// cleared the gate, and must not be recorded as having done so.
 func CheckProtectedPaths(ctx context.Context, dir, baseRef, headRef string, protectedPaths []string) provenance.VerificationResult {
 	const name = "check-protected-paths"
 
@@ -226,7 +230,17 @@ func CheckProtectedPaths(ctx context.Context, dir, baseRef, headRef string, prot
 	}
 
 	var hits []string
-	for _, file := range changed {
+	for i, file := range changed {
+		// Fail closed on cancellation rather than reporting a pass derived
+		// from a partially scanned diff.
+		if err := ctx.Err(); err != nil {
+			return provenance.VerificationResult{
+				Name:     name,
+				Category: provenance.VerificationProtectedPaths,
+				Status:   provenance.StatusUnavailable,
+				Reason:   fmt.Sprintf("protected-paths scan interrupted after %d of %d changed files: %v", i, len(changed), err),
+			}
+		}
 		for _, pattern := range validPatterns {
 			if matched, _ := matchProtectedPath(pattern, file); !matched {
 				continue
@@ -264,22 +278,13 @@ func CheckProtectedPaths(ctx context.Context, dir, baseRef, headRef string, prot
 }
 
 // partitionGlobs splits patterns into those that compile as matchProtectedPath
-// globs and those that don't (path.ErrBadPattern in some segment) — each
-// non-"**" segment is probed with path.Match against "", which validates the
-// full segment syntax even when it doesn't match.
+// globs and those that don't (path.ErrBadPattern, e.g. an unmatched "[").
+// doublestar.ValidatePattern checks the whole pattern in one pass, so unlike
+// the per-segment path.Match probe it replaced, it needs no special case for
+// "**" segments.
 func partitionGlobs(patterns []string) (valid, invalid []string) {
 	for _, p := range patterns {
-		ok := true
-		for _, seg := range strings.Split(p, "/") {
-			if seg == "**" {
-				continue
-			}
-			if _, err := path.Match(seg, ""); err != nil {
-				ok = false
-				break
-			}
-		}
-		if ok {
+		if doublestar.ValidatePattern(p) {
 			valid = append(valid, p)
 		} else {
 			invalid = append(invalid, p)
@@ -288,43 +293,30 @@ func partitionGlobs(patterns []string) (valid, invalid []string) {
 	return valid, invalid
 }
 
-// matchProtectedPath reports whether name matches pattern, both split into
-// "/"-separated segments. A "**" segment matches zero or more segments of
-// name (recursively, so it can also sit alongside further literal/glob
-// segments, e.g. "docs/**/*.md"); every other segment is matched with
-// path.Match, giving "*" single-segment glob semantics. Returns
-// path.ErrBadPattern if any non-"**" segment is malformed.
+// matchProtectedPath reports whether name matches pattern, treating both as
+// "/"-separated paths. A "**" segment matches zero or more segments of name
+// (so it can sit alongside further literal/glob segments, e.g.
+// "docs/**/*.md"); every other segment gets "*" single-segment glob
+// semantics. Returns path.ErrBadPattern if the pattern is malformed.
+//
+// Matching is delegated to doublestar, whose matcher is linear in the input
+// rather than exponential. The hand-rolled segment recursion this replaced
+// re-explored the same (pattern, name) suffix pairs once per "**" split
+// point, so a pattern with k "**" segments cost O(n^k) — roughly 8x per
+// added "**". Measured against a 40-segment path: 11.6ms at k=4, 107ms at
+// k=5, 890ms at k=6 and 5.96s at k=7, putting k=8 near a minute and k=10
+// near an hour. Because prreview tenants control both protected_paths and
+// — through the PR diff — the paths being matched, that was a remotely
+// triggerable DoS against the review worker (#181); the same inputs now
+// resolve in microseconds (see
+// TestMatchProtectedPath_PathologicalGlobTerminates).
+//
+// doublestar.Match is a strict drop-in here: every "**" edge case
+// TestMatchProtectedPath pins (bare, leading, trailing, and zero-width
+// mid-pattern "**", plus the empty pattern and path.ErrBadPattern
+// reporting) behaves identically.
 func matchProtectedPath(pattern, name string) (bool, error) {
-	return matchPathSegments(strings.Split(pattern, "/"), strings.Split(name, "/"))
-}
-
-func matchPathSegments(pattern, name []string) (bool, error) {
-	if len(pattern) == 0 {
-		return len(name) == 0, nil
-	}
-	if pattern[0] == "**" {
-		if len(pattern) == 1 {
-			return true, nil
-		}
-		for i := 0; i <= len(name); i++ {
-			matched, err := matchPathSegments(pattern[1:], name[i:])
-			if err != nil {
-				return false, err
-			}
-			if matched {
-				return true, nil
-			}
-		}
-		return false, nil
-	}
-	if len(name) == 0 {
-		return false, nil
-	}
-	matched, err := path.Match(pattern[0], name[0])
-	if err != nil || !matched {
-		return false, err
-	}
-	return matchPathSegments(pattern[1:], name[1:])
+	return doublestar.Match(pattern, name)
 }
 
 // gitShow returns file's content as of ref.
