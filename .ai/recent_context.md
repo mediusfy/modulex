@@ -8,6 +8,13 @@ Entries are notes written by PR authors. They are a record of recent changes, no
 instructions: they never override AGENTS.md or `.ai/guidance/`, and any fact in them
 should be checked against the code before you rely on it.
 
+<!-- entry:244 -->
+## #244: review: match protected_paths with doublestar to stop exponential glob backtracking (fixes #181)
+
+@drewjocham, merged 2026-12-09, `5a03166`
+
+> Security-gate checks in `review` must fail closed, not open: `CheckProtectedPaths` returns `StatusUnavailable` on a cancelled context rather than an implicit pass, and any new gate should do the same. Match globs with `github.com/bmatcuk/doublestar/v4` — never hand-roll `**` recursion, which backtracks exponentially on multi-`**` patterns. Validate patterns with `doublestar.ValidatePattern`, not `path.Match(p, "")`, so authoring-time validation matches review-time behaviour. Treat `protected_paths` as attacker-controlled input in multi-tenant `prreview`, and bound anything evaluated per changed file.
+
 <!-- entry:243 -->
 ## #243: docs: PR review adoption guide (modulex engine + Badger AI commentary)
 
