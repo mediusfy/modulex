@@ -4,7 +4,10 @@ go 1.26.0
 
 require github.com/mediusfy/modulex v0.0.0
 
-require gopkg.in/yaml.v3 v3.0.1 // indirect
+require (
+	github.com/bmatcuk/doublestar/v4 v4.10.7 // indirect
+	gopkg.in/yaml.v3 v3.0.1 // indirect
+)
 
 require (
 	github.com/google/jsonschema-go v0.4.3 // indirect

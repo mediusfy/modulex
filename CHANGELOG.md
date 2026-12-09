@@ -33,6 +33,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (symlink, FIFO or device) and caps the read at 1 MiB, so a contract path
   pointing at an unbounded source such as `/dev/zero` can no longer hang or
   exhaust the memory of the reading process (#184).
+- `review`: `CheckProtectedPaths` matches `protected_paths` globs with
+  `doublestar` instead of a hand-rolled `**` recursion. The old matcher
+  re-explored the same suffix pairs once per `**` split point, costing
+  `O(n^k)` for `k` `**` segments (5.96s for `k=7` against a 40-segment path,
+  roughly 8x per added `**`), so a contract declaring a pattern such as
+  `**/**/**/**/**/**/**/**/x.md` could hang a review worker indefinitely —
+  remotely triggerable, since `prreview` tenants control both
+  `protected_paths` and the diff paths matched against them. The same inputs
+  now resolve in microseconds. `CheckProtectedPaths` also checks `ctx` while
+  scanning changed files and reports `StatusUnavailable` on a cancelled or
+  expired context, so a worker that runs out of deadline part-way through a
+  diff is never recorded as having passed the protected-paths gate.
+  `Contract.Validate` additionally caps `protected_paths` at 1024 patterns of
+  at most 4096 bytes each as defense in depth (#181).
 
 ## [0.13.0] - 2026-11-05
 

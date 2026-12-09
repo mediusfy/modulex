@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mediusfy/modulex/provenance"
 )
@@ -468,10 +469,13 @@ func TestCheckProtectedPaths_BadRefStillReportsInvalidGlob(t *testing.T) {
 	}
 }
 
-// TestMatchProtectedPath pins matchPathSegments' "**" recursion semantics
-// directly — CheckProtectedPaths' integration-level table exercises only a
-// few patterns per scenario, not the zero-segment, trailing, and malformed
-// "**" edge cases that are easy to get wrong in a recursive matcher.
+// TestMatchProtectedPath pins matchProtectedPath's "**" semantics directly
+// — CheckProtectedPaths' integration-level table exercises only a few
+// patterns per scenario, not the zero-segment, trailing, and malformed
+// "**" edge cases that are easy to get wrong. These rows are also the
+// compatibility contract for the matcher swap in #181: they passed against
+// the hand-rolled segment recursion and must keep passing against
+// doublestar.
 func TestMatchProtectedPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -511,6 +515,138 @@ func TestMatchProtectedPath(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("matchProtectedPath(%q, %q) = %v, want %v", tt.pattern, tt.path, got, tt.want)
+			}
+		})
+	}
+}
+
+// expiredErrOnlyContext reports an expired deadline through Err() while
+// leaving Done() un-closed. That isolates the ctx.Err() check inside
+// CheckProtectedPaths' per-file scan loop: with an ordinarily cancelled
+// ctx, exec.CommandContext would kill `git diff` first and the result
+// would be StatusUnavailable for the diff failure instead, proving nothing
+// about the scan loop. Here the diff runs to completion and the loop is
+// the only thing that can observe the expiry.
+type expiredErrOnlyContext struct{ context.Context }
+
+func (expiredErrOnlyContext) Done() <-chan struct{} { return nil }
+
+func (expiredErrOnlyContext) Err() error { return context.DeadlineExceeded }
+
+// TestCheckProtectedPaths_ExpiredContextReportsUnavailable pins the
+// fail-closed half of #181. Bounding the matcher stops a single pattern
+// from hanging forever, but a review worker can still run out of deadline
+// part-way through a large diff. When that happens the check must report
+// StatusUnavailable, never StatusPass: a scan that examined 0 of N changed
+// files has not cleared the protected-paths gate, and recording it as a
+// pass would let a change to a protected path through on a timeout.
+func TestCheckProtectedPaths_ExpiredContextReportsUnavailable(t *testing.T) {
+	tests := []struct {
+		name       string
+		protected  []string
+		wantInReas string
+	}{
+		{
+			name:       "expiry during scan of a matching pattern",
+			protected:  []string{"docs/**/*.md"},
+			wantInReas: "protected-paths scan interrupted",
+		},
+		{
+			// Even a pattern that could never match must not be allowed to
+			// short-circuit to a pass: the loop is interrupted before any
+			// matching happens, so the check genuinely does not know.
+			name:       "expiry during scan of a non-matching pattern",
+			protected:  []string{"no/such/path.txt"},
+			wantInReas: "protected-paths scan interrupted",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := newTestRepo(t)
+			commitAll(t, root, map[string]string{"docs/a.md": "base\n"}, "base")
+			runGit(t, root, "branch", "base")
+			commitAll(t, root, map[string]string{"docs/a.md": "head\n"}, "head")
+
+			ctx := expiredErrOnlyContext{context.Background()}
+
+			result := CheckProtectedPaths(ctx, root, "base", "HEAD", tt.protected)
+
+			if result.Status != provenance.StatusUnavailable {
+				t.Fatalf("Status = %q, want %q; an expired deadline must fail closed, not pass. Reason: %s", result.Status, provenance.StatusUnavailable, result.Reason)
+			}
+			if !strings.Contains(result.Reason, tt.wantInReas) {
+				t.Errorf("Reason = %q, want it to contain %q so the operator can tell a timeout from a git failure", result.Reason, tt.wantInReas)
+			}
+			if !strings.Contains(result.Reason, context.DeadlineExceeded.Error()) {
+				t.Errorf("Reason = %q, want it to name the underlying ctx error %q", result.Reason, context.DeadlineExceeded)
+			}
+		})
+	}
+}
+
+// TestMatchProtectedPath_PathologicalGlobTerminates is the regression test
+// for #181. The hand-rolled matcher this replaced recursed once per "**"
+// split point without memoising, re-exploring the same (pattern, name)
+// suffix pairs repeatedly, so it cost O(n^k) for k "**" segments — roughly
+// 8x per added "**". Measured against the 40-segment probe path below:
+// 11.6ms at k=4, 107ms at k=5, 890ms at k=6, 5.96s at k=7, which puts the
+// k=8 row near a minute and the k=10 row near an hour. Because prreview
+// tenants control both protected_paths and — through the PR diff — the
+// paths matched against them, that was a remotely triggerable hang of the
+// review worker.
+//
+// Every row uses a leaf that appears nowhere in the probe path, the worst
+// case: the matcher can only answer "no" after exhausting every split
+// point. The budget is deliberately loose relative to the linear matcher's
+// actual cost (microseconds) so the test is not flaky on a loaded CI box,
+// while still being thousands of times tighter than the pre-fix runtimes
+// it is guarding against.
+func TestMatchProtectedPath_PathologicalGlobTerminates(t *testing.T) {
+	const budget = 5 * time.Second
+
+	tests := []struct {
+		name         string
+		doubleStars  int
+		pathSegments int
+	}{
+		{name: "8 ** segments (~48s before the fix)", doubleStars: 8, pathSegments: 40},
+		{name: "10 ** segments (~50min before the fix)", doubleStars: 10, pathSegments: 40},
+		{name: "24 ** segments against a 64-segment path", doubleStars: 24, pathSegments: 64},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pattern := strings.Repeat("**/", tt.doubleStars) + "never-present.md"
+			path := strings.Repeat("a/", tt.pathSegments) + "b.go"
+
+			type outcome struct {
+				matched bool
+				err     error
+			}
+			// Run the match on its own goroutine: if the matcher ever
+			// regresses to exponential backtracking it will not return at
+			// all, and the test has to fail on the budget rather than hang
+			// the whole package the way the original bug hung the worker.
+			done := make(chan outcome, 1)
+			start := time.Now()
+			go func() {
+				matched, err := matchProtectedPath(pattern, path)
+				done <- outcome{matched: matched, err: err}
+			}()
+
+			select {
+			case got := <-done:
+				elapsed := time.Since(start)
+				if got.err != nil {
+					t.Fatalf("matchProtectedPath(%d x **, %d path segments) unexpected error: %v", tt.doubleStars, tt.pathSegments, got.err)
+				}
+				if got.matched {
+					t.Errorf("matchProtectedPath(%d x **, %d path segments) = true, want false: the leaf %q appears nowhere in the probe path", tt.doubleStars, tt.pathSegments, "never-present.md")
+				}
+				t.Logf("returned in %v (budget %v)", elapsed, budget)
+			case <-time.After(budget):
+				t.Fatalf("matchProtectedPath did not return within %v for a pattern with %d \"**\" segments against a %d-segment path: the matcher is backtracking exponentially again (#181)", budget, tt.doubleStars, tt.pathSegments)
 			}
 		})
 	}
