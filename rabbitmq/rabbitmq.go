@@ -29,7 +29,7 @@ const (
 
 // EventBus implements modulex.EventBus by wrapping a RabbitMQ channel.
 
-type amqpHeadersCarrier map[string]interface{}
+type amqpHeadersCarrier map[string]any
 
 func (c amqpHeadersCarrier) Get(key string) string {
 	if v, ok := c[key].(string); ok {

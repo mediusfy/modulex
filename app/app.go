@@ -116,7 +116,7 @@ func WithPostStop(fn func(context.Context) error) Option {
 // application-level Shutdown before it, or a tracer provider's Shutdown
 // after it) should use WithPreStop/WithPostStop rather than reimplementing
 // this lifecycle by hand.
-func Run(logger *slog.Logger, configLoader func(target interface{}) error, modules []modulex.Module, opts ...Option) (err error) {
+func Run(logger *slog.Logger, configLoader func(target any) error, modules []modulex.Module, opts ...Option) (err error) {
 	if logger == nil {
 		logger = slog.Default()
 	}

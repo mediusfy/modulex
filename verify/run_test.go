@@ -180,6 +180,8 @@ func assertResultStatus(t *testing.T, r provenance.VerificationResult, want prov
 		if r.Reason == "" {
 			t.Errorf("result %q: Reason is empty for status %q", r.Name, r.Status)
 		}
+	default:
+		// Other statuses do not require a non-empty Reason.
 	}
 }
 

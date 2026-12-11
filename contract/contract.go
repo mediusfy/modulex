@@ -80,7 +80,7 @@ const SchemaVersion = "1.0.0"
 // Project describes one project this contract covers: a Go module (or a
 // logical grouping of one), its location, and the composition roots
 // (runnable entry points) that wire it together, per "projects,
-// Go modules, composition roots, and relevant source paths."
+// Go modules, composition roots, and relevant source paths".
 type Project struct {
 	// Name is a short, stable identifier for this project (e.g. "modulex").
 	Name string `yaml:"name"`

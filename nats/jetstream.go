@@ -41,7 +41,7 @@ const (
 	// structured log keys for the corresponding attributes.
 	logKeyExisting          = "existing"
 	logKeyRequested         = "requested"
-	logKeyMatchedVia        = "matchedVia"
+	logKeyMatchedVia        = "matched_via"
 	logKeyBackoff           = "backoff"
 	logKeyPanic             = "panic"
 	logKeyDecision          = "decision"

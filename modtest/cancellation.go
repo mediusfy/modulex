@@ -73,7 +73,7 @@ func requirePhaseSupported(t TB, mod modulex.Module, phase Phase) {
 // goroutine; invokePhase itself performs no test-failure calls so that it
 // is safe to run from a background goroutine (see AssertRespectsCancellation
 // and AssertRespectsDeadline).
-func invokePhase(mod modulex.Module, phase Phase, ctx context.Context, reg modulex.Registry) error {
+func invokePhase(ctx context.Context, mod modulex.Module, phase Phase, reg modulex.Registry) error {
 	switch phase {
 	case PhaseInit:
 		return mod.Init(ctx, reg)
@@ -125,7 +125,7 @@ func AssertRespectsCancellation(t TB, mod modulex.Module, phase Phase, grace tim
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = invokePhase(mod, phase, ctx, reg)
+		_ = invokePhase(ctx, mod, phase, reg)
 	}()
 
 	cancel()
@@ -162,7 +162,7 @@ func AssertRespectsDeadline(t TB, mod modulex.Module, phase Phase, deadline, gra
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = invokePhase(mod, phase, ctx, reg)
+		_ = invokePhase(ctx, mod, phase, reg)
 	}()
 
 	select {

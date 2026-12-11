@@ -25,6 +25,7 @@
 package discovery
 
 import (
+	"context"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -604,7 +605,7 @@ func discoverGitStatus(root string) (isGitRepo, dirty bool) {
 	if err != nil {
 		return true, false
 	}
-	out, err := exec.Command(gitPath, "-C", root, "status", "--porcelain").Output()
+	out, err := exec.CommandContext(context.Background(), gitPath, "-C", root, "status", "--porcelain").Output()
 	if err != nil {
 		return true, false
 	}

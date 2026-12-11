@@ -15,7 +15,7 @@ const ErrConfigTypeMismatch apperrors.Error = "config target type mismatch"
 //
 //	modulex.NewManager(modulex.WithTypedConfig(cfg))
 func WithTypedConfig[T any](cfg T) ManagerOption {
-	return WithConfigLoader(func(target interface{}) error {
+	return WithConfigLoader(func(target any) error {
 		out, ok := target.(*T)
 		if !ok || out == nil {
 			return fmt.Errorf("%w: GetConfig target must be *%T, got %T", ErrConfigTypeMismatch, cfg, target)

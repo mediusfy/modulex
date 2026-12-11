@@ -96,6 +96,7 @@ package semindex
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -115,7 +116,7 @@ const MarkerFileName = ".modulex-index-root"
 // active worktree. Modeled as an explicit four-value enum (mirroring
 // provenance.Status's discipline of never conflating "did not run" with
 // "ran and failed") so "I couldn't verify this" is never confused with
-// either "it's fine" or "it's wrong."
+// either "it's fine" or "it's wrong".
 type Status string
 
 const (
@@ -133,7 +134,7 @@ const (
 	// root could not be determined: no RootReader was supplied, the
 	// supplied RootReader reported ok=false, or it returned an error. This
 	// is distinct from both StatusOK and StatusMismatch — it means
-	// "unknown," never "assume it's fine."
+	// "unknown," never "assume it's fine".
 	StatusUnverifiable Status = "unverifiable"
 )
 
@@ -142,7 +143,7 @@ const (
 // Dir describe the index this attempt is about; Root and Determined
 // describe the outcome. Determined is false whenever Root should not be
 // trusted — including when Root happens to be empty — so a caller can
-// never mistake "we couldn't determine a root" for "the root is empty."
+// never mistake "we couldn't determine a root" for "the root is empty".
 type IndexRoot struct {
 	// Name is a short, human-readable identifier for the index tool this
 	// directory belongs to (e.g. "codegraph", "tokensave").
@@ -399,7 +400,7 @@ func ResolveWorktreeRoot(dir, fallbackRoot string) (string, error) {
 	var out []byte
 	gitPath, err := exec.LookPath("git")
 	if err == nil {
-		out, err = exec.Command(gitPath, "-C", dir, "rev-parse", "--show-toplevel").Output()
+		out, err = exec.CommandContext(context.Background(), gitPath, "-C", dir, "rev-parse", "--show-toplevel").Output()
 	}
 	root := strings.TrimSpace(string(out))
 	if err != nil || root == "" {

@@ -26,7 +26,7 @@ func Run(t *testing.T, dir string, args ...string) {
 	if err != nil {
 		t.Fatalf("git not available on PATH: %v", err)
 	}
-	cmd := exec.Command(gitPath, args...)
+	cmd := exec.CommandContext(t.Context(), gitPath, args...)
 	cmd.Dir = dir
 	env := make([]string, 0, len(os.Environ())+6)
 	for _, kv := range os.Environ() {

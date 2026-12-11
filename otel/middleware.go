@@ -148,14 +148,14 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// Support http.Flusher interface (Server-Sent Events)
+// Support http.Flusher interface (Server-Sent Events).
 func (w *statusWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
-// Support http.Hijacker interface (WebSockets)
+// Support http.Hijacker interface (WebSockets).
 func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if h, ok := w.ResponseWriter.(http.Hijacker); ok {
 		return h.Hijack()

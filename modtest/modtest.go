@@ -38,7 +38,6 @@ package modtest
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"sync"
 
@@ -97,7 +96,7 @@ func (p Phase) String() string {
 // written via reg.Logger() are similarly discarded; callers who want to see
 // them can construct their own Manager instead of using a modtest helper.
 func quietLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
+	return slog.New(slog.DiscardHandler)
 }
 
 // Event records that a module's lifecycle method was invoked, in the order
