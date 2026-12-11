@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Go coding standards & lint enforcement: wrapped `rollbackErr` with `%w` in
+  `patchapply`, added exhaustive switch defaults in `modulex` and `verify`,
+  fixed `godot` doc comments and `noctx` listener/command calls (`httpx`,
+  `discovery`, `semindex`, `gittest`), converted remaining `interface{}` to
+  `any`, standardized `logKeyMatchedVia` to `matched_via` in `nats`, switched
+  `modtest.quietLogger` to `slog.DiscardHandler`, tightened `.golangci.yml`
+  (`errorlint`, `exhaustive`, `gochecknoinits`, `godot`, `revive`), and bumped
+  `golang.org/x/net` to `v0.64.0` for `GO-2026-7052`.
 - `rabbitmq`, `nats`: `Close` marks the event bus closed only after it has
   finished waiting for in-flight handlers, matching the `watermill` adapter. A
   `Close` whose context expired while handlers were still running now returns
