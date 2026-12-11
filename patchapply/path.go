@@ -23,7 +23,7 @@ const ErrAbsolutePath apperrors.Error = "patchapply: path must be relative to ta
 // somewhere in the existing portion of the path. This is the same class of
 // bug as a shell-injection vulnerability, for the filesystem instead of a
 // shell, and is treated with the same seriousness: rejected outright, never
-// clamped or sanitized into something "safe."
+// clamped or sanitized into something "safe".
 const ErrPathTraversal apperrors.Error = "patchapply: path escapes targetDir"
 
 // resolvedPath validates that rel is a safe path relative to

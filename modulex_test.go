@@ -240,7 +240,7 @@ func TestManagerLifecycleAndWiring(t *testing.T) {
 		{name: "manager lifecycle and wiring", run: func(t *testing.T) {
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-			configLoader := func(target interface{}) error {
+			configLoader := func(target any) error {
 				cfg, ok := target.(*MockConfig)
 				if !ok {
 					return errors.New("invalid config type")
@@ -351,7 +351,7 @@ func TestManager_GetConfigConcurrentAccess(t *testing.T) {
 		run  func(t *testing.T)
 	}{
 		{name: "manager  get config concurrent access", run: func(t *testing.T) {
-			configLoader := func(target interface{}) error {
+			configLoader := func(target any) error {
 				cfg, ok := target.(*MockConfig)
 				if !ok {
 					return errors.New("invalid config type")

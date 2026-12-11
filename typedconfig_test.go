@@ -19,14 +19,14 @@ func TestWithTypedConfig(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		target  interface{}
+		target  any
 		wantErr error
-		check   func(t *testing.T, target interface{})
+		check   func(t *testing.T, target any)
 	}{
 		{
 			name:   "matching pointer type is populated",
 			target: &typedConfigTestConfig{},
-			check: func(t *testing.T, target interface{}) {
+			check: func(t *testing.T, target any) {
 				got, ok := target.(*typedConfigTestConfig)
 				require.True(t, ok)
 				assert.Equal(t, cfg, *got)

@@ -320,7 +320,7 @@ func WithPanicPolicy(policy PanicPolicy) ManagerOption {
 // WithConfigLoader configures the config loader after construction. This is
 // useful when using the options pattern and keeps the positional configLoader
 // argument nil-safe.
-func WithConfigLoader(loader func(target interface{}) error) ManagerOption {
+func WithConfigLoader(loader func(target any) error) ManagerOption {
 	return func(m *Manager) {
 		m.configLoader = loader
 	}
@@ -623,7 +623,7 @@ type Stopper interface {
 type ServiceRegisterer interface {
 	// RegisterService registers a service implementation under a unique key (e.g. "incidents.Service").
 	// Returns ErrRegistryLocked if the registry has already finished initialization.
-	RegisterService(name string, svc interface{}) (err error)
+	RegisterService(name string, svc any) (err error)
 }
 
 // ServiceResolver is the capability to resolve a previously registered service
@@ -631,7 +631,7 @@ type ServiceRegisterer interface {
 type ServiceResolver interface {
 	// ResolveService resolves a registered service implementation by name.
 	// If the service is not found, it returns ErrServiceNotFound.
-	ResolveService(name string) (svc interface{}, err error)
+	ResolveService(name string) (svc any, err error)
 }
 
 // ServiceRegistry combines service registration and resolution.
@@ -650,7 +650,7 @@ type EventBusProvider interface {
 type ConfigProvider interface {
 	// GetConfig unmarshals configuration values into the target structure.
 	// This abstract config retrieval prevents features from directly reading global configurations.
-	GetConfig(target interface{}) (err error)
+	GetConfig(target any) (err error)
 }
 
 // LoggerProvider is the capability to access the system logger.
@@ -740,7 +740,7 @@ type Manager struct {
 	mu          sync.RWMutex
 	stateMu     sync.Mutex
 	taskMu      sync.Mutex
-	services    map[string]interface{}
+	services    map[string]any
 	modules     map[string]Module
 	moduleOrder []string
 	orderedMods []Module
@@ -751,7 +751,7 @@ type Manager struct {
 	// is returned to any caller. There is no exported way to reassign it
 	// afterward, so NewManager's return already provides the happens-before
 	// edge GetConfig needs; no mutex is required here.
-	configLoader func(target interface{}) error
+	configLoader func(target any) error
 	state        LifecycleState
 	tracer       Tracer
 	panicPolicy  PanicPolicy
@@ -789,7 +789,7 @@ var _ Registry = (*Manager)(nil)
 func NewManager(opts ...ManagerOption) (*Manager, error) {
 	taskCtx, taskCancel := context.WithCancel(context.Background())
 	m := &Manager{
-		services:        make(map[string]interface{}),
+		services:        make(map[string]any),
 		modules:         make(map[string]Module),
 		moduleOrder:     make([]string, 0),
 		eventBus:        noopEventBus{},
@@ -929,7 +929,7 @@ func (m *Manager) RegisterModule(mod Module) error {
 // nil concrete value (e.g. RegisterService("x", (*T)(nil))) compares != nil
 // under Go's interface-equality rules, even though dereferencing the
 // underlying value would panic exactly as a fully-nil svc would.
-func isNilServiceValue(svc interface{}) bool {
+func isNilServiceValue(svc any) bool {
 	if svc == nil {
 		return true
 	}
@@ -944,7 +944,7 @@ func isNilServiceValue(svc interface{}) bool {
 
 // RegisterService implements Registry. It registers a service instance to the service locator.
 // Registration is only permitted before InitModules has completed.
-func (m *Manager) RegisterService(name string, svc interface{}) error {
+func (m *Manager) RegisterService(name string, svc any) error {
 	m.stateMu.Lock()
 	defer m.stateMu.Unlock()
 	if m.state != StateConfiguring && m.state != StateInitializing {
@@ -971,7 +971,7 @@ func (m *Manager) RegisterService(name string, svc interface{}) error {
 }
 
 // ResolveService implements Registry. It retrieves a registered service by its identifier.
-func (m *Manager) ResolveService(name string) (interface{}, error) {
+func (m *Manager) ResolveService(name string) (any, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, ErrInvalidServiceName
@@ -993,7 +993,7 @@ func (m *Manager) EventBus() EventBus {
 }
 
 // GetConfig implements Registry.
-func (m *Manager) GetConfig(target interface{}) error {
+func (m *Manager) GetConfig(target any) error {
 	if m.configLoader == nil {
 		return ErrNoConfigLoader
 	}
@@ -1832,6 +1832,8 @@ func (ts *topoSorter) visit(name string) error {
 		return ts.cycleError(name)
 	case stateVisited:
 		return nil
+	default:
+		// stateUnvisited proceeds to traverse dependencies below.
 	}
 
 	mod, exists := ts.modules[name]

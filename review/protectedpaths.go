@@ -139,7 +139,7 @@ const ErrContractUnparseable apperrors.Error = "contract is present but unparsea
 // there is no existing policy yet for contract.FileName to self-protect). Any
 // other git failure (ref does not resolve, dir is not a repository, ...)
 // is a real error that the caller must surface as StatusUnavailable, not
-// silently treat as "nothing protected."
+// silently treat as "nothing protected".
 func LoadProtectedPathsAtRef(ctx context.Context, dir, ref string) ([]string, error) {
 	data, err := gitShow(ctx, dir, ref, contract.FileName)
 	if err != nil {

@@ -14,7 +14,7 @@ import (
 // health-checking protocol's HealthCheckRequest.Service field) that reports a
 // HealthChecker's readiness checks instead of its liveness checks. The empty
 // string reports liveness, matching the protocol's convention that an empty
-// service name means "the server's overall health."
+// service name means "the server's overall health".
 const ReadinessService = "readiness"
 
 // defaultWatchInterval bounds how often Watch re-evaluates checks while a

@@ -231,7 +231,7 @@ var shellMetacharacters = regexp.MustCompile("[;&|`$<>\n\r]")
 // unrecognized command must never silently pass through as though it had
 // been vetted; per agent-safety-policy.md, "when in doubt about whether an
 // action is safe, an agent must treat it as requiring approval rather than
-// assuming permission."
+// assuming permission".
 func ClassifyCommand(cmd string) (provenance.CommandClass, string) {
 	trimmed := strings.TrimSpace(cmd)
 	if shellMetacharacters.MatchString(trimmed) {

@@ -248,7 +248,8 @@ func Serve(ctx context.Context, spawner modulex.TaskSpawner, name string, server
 	if addr == "" {
 		addr = ":http"
 	}
-	ln, err := net.Listen("tcp", addr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("httpx: listen on %q: %w", addr, err)
 	}

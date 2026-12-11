@@ -30,7 +30,7 @@ type secretPattern struct {
 // checked-in modulex.agent.yaml in the first place — see
 // docs/planning/agent-safety-policy.md and the requirement to
 // "never expose secret values in prompts, reports, or persisted
-// artifacts."
+// artifacts".
 var secretPatterns = []secretPattern{
 	{
 		label: "AWS secret key",

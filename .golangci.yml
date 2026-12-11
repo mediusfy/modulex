@@ -6,14 +6,27 @@ run:
 linters:
   enable:
     - errcheck
+    - errorlint
+    - exhaustive
+    - gochecknoinits
+    - godot
     - govet
     - ineffassign
     - misspell
+    - revive
     - staticcheck
     - unused
+  settings:
+    exhaustive:
+      default-signifies-exhaustive: true
+    revive:
+      rules:
+        - name: use-any
+        - name: context-as-argument
   exclusions:
     paths:
       - examples
+      - mocks
 
 formatters:
   enable:

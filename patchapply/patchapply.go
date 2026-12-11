@@ -172,7 +172,7 @@ const ErrApprovalRequired apperrors.Error = "patchapply: approval required"
 // ErrPriorContentMismatch is returned (wrapped) by [Apply] when a
 // [FileChange.ExpectedPriorContent] does not match the file's current
 // on-disk content — the mechanism behind "preserve dirty-worktree state
-// and unrelated edits."
+// and unrelated edits".
 const ErrPriorContentMismatch apperrors.Error = "patchapply: prior content mismatch"
 
 // ErrJournalNotRestorable is returned (wrapped) by [Rollback] when a
@@ -632,7 +632,7 @@ func applyAll(realTargetDir string, changes []FileChange, fullPaths []string, en
 // rollback itself hit any trouble, without losing either error.
 func combineApplyRollbackErr(applyErr, rollbackErr error) error {
 	if rollbackErr != nil {
-		return fmt.Errorf("%w (rollback of already-applied changes also encountered errors: %v)", applyErr, rollbackErr)
+		return fmt.Errorf("%w (rollback of already-applied changes also encountered errors: %w)", applyErr, rollbackErr)
 	}
 	return applyErr
 }
