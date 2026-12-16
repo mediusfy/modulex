@@ -14,7 +14,7 @@ concurrency:
 jobs:
   review:
     if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
-    uses: mediusfy/badger-pr-review/.github/workflows/org-pr-review.yml@6ca9e1fa4e76cef6969311cca2619d91998ff986
+    uses: mediusfy/badger-pr-review/.github/workflows/org-pr-review.yml@812394746dc5949a6ca97f95068cfbc698cb1e83
     secrets:
       PR_PIPELINE_APP_ID: ${{ secrets.PR_PIPELINE_APP_ID }}
       PR_PIPELINE_APP_PRIVATE_KEY: ${{ secrets.PR_PIPELINE_APP_PRIVATE_KEY }}
