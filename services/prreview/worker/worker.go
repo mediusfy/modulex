@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -44,13 +45,19 @@ const (
 // Worker wires the job pipeline. Every dependency is an interface with an
 // in-memory implementation, so the whole flow is table-testable.
 type Worker struct {
-	Jobs       store.JobStore
-	Queue      queue.Enqueuer
-	Tokens     githubauth.TokenMinter
-	Fetcher    engine.Fetcher
-	Reviewer   engine.Reviewer
-	Commentary ai.Commentary
-	Comments   githubauth.Commenter
+	// SiteOrigin serves the public review animation.
+	SiteOrigin string
+	// EvidenceOrigin supplies trusted verification results for a commit.
+	EvidenceOrigin string
+	// EvidenceTransport optionally supplies an authenticated verification transport.
+	EvidenceTransport http.RoundTripper
+	Jobs              store.JobStore
+	Queue             queue.Enqueuer
+	Tokens            githubauth.TokenMinter
+	Fetcher           engine.Fetcher
+	Reviewer          engine.Reviewer
+	Commentary        ai.Commentary
+	Comments          githubauth.Commenter
 	// PRs resolves the PR's true head from GitHub after the lease is
 	// acquired: Cloud Tasks deliveries are unordered, so a late or
 	// retried task must be re-anchored on the authoritative head rather
@@ -109,14 +116,14 @@ func (w *Worker) Handle(ctx context.Context, req webhook.ReviewRequest) error {
 	}
 
 	reviewedSHA := job.TargetSHA
-	if err := w.reviewOnce(ctx, key, req, job, reviewedSHA, owner); err != nil {
+	if err := w.reviewOnce(ctx, key, req, reviewedSHA, owner); err != nil {
 		w.releaseLease(ctx, key, owner)
 		return err
 	}
 	return nil
 }
 
-func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, job store.Job, reviewedSHA, owner string) error {
+func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, reviewedSHA, owner string) error {
 	token, err := w.Tokens.InstallationToken(ctx, req.InstallationID, req.Owner, req.Repo)
 	if err != nil {
 		return fmt.Errorf("minting installation token: %w", err)
@@ -127,34 +134,67 @@ func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.R
 		return err
 	}
 
-	// Gating checks (secret scan, protected paths — the pure checks the
-	// engine runs) must see the full base...head range on EVERY push, not
-	// an incremental diff from the last-reviewed SHA: a push that
-	// introduces a secret followed by an unrelated push would otherwise
-	// make the incremental diff (LastReviewedSHA..head) contain no trace
-	// of that secret, silently flipping an already-failing check to green
-	// while the secret remains in the PR. A force-push compounds this,
-	// since LastReviewedSHA may not even be an ancestor of the new head
-	// any more, making an incremental range meaningless or outright
-	// invalid. Always fetch and review against the PR's real base branch
-	// (req.BaseRef) rather than job.LastReviewedSHA.
+	start := w.now()
+	r := newReport(req, reviewedSHA, w.SiteOrigin)
+	publish := func(ctx context.Context) error {
+		r.elapsed = w.now().Sub(start)
+		return w.postComment(ctx, key, req, token, reviewedSHA, owner, r.render())
+	}
+	progress := func() {
+		if err := publish(ctx); err != nil {
+			w.Log.WarnContext(ctx, "review progress unavailable", logKeyJob, key.String(), logKeyError, err)
+		}
+	}
+	progress()
+	// On a retryable failure, retire the animation while this lease is still ours.
+	defer func() {
+		if r.state != queued && r.state != running {
+			return
+		}
+		r.state = blocked
+		r.stage = "Review interrupted. Waiting for a retry."
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := publish(cleanup); err != nil {
+			w.Log.WarnContext(cleanup, "unable to close progress note", logKeyError, err)
+		}
+	}()
 	dir, cleanup, err := w.Fetcher.Fetch(ctx, req.CloneURL, token, req.BaseRef, reviewedSHA)
 	if err != nil {
 		return fmt.Errorf("fetching checkout: %w", err)
 	}
 	defer cleanup()
-
-	results, err := w.Reviewer.Review(ctx, dir, engine.BaseRefName, "HEAD")
+	r.files, err = changedFiles(ctx, dir)
+	if err != nil {
+		w.Log.WarnContext(ctx, "file count unavailable", logKeyError, err)
+	}
+	if r.files != nil {
+		r.change, err = changeType(ctx, dir)
+		if err != nil {
+			w.Log.WarnContext(ctx, "change type unavailable", logKeyError, err)
+		}
+	}
+	r.state = running
+	r.stage = "Scanning for secrets and protected paths"
+	progress()
+	r.checks, err = w.Reviewer.Review(ctx, dir, engine.BaseRefName, "HEAD")
 	if err != nil {
 		return fmt.Errorf("running engine: %w", err)
 	}
-
-	commentary, tokensUsed := w.aiCommentary(ctx, key, req, dir, results)
-
-	if err := w.postComment(ctx, key, req, token, reviewedSHA, owner, results, commentary); err != nil {
+	r.stage = "Preparing the review summary"
+	r.evidence = w.evidenceSnapshot(ctx, req, reviewedSHA)
+	progress()
+	var tokensUsed int64
+	r.commentary, tokensUsed, r.model = w.aiCommentary(ctx, key, req, dir, r.checks)
+	if r.evidence != nil && r.evidence.status() == running {
+		r.stage = "Waiting for verification"
+		w.refreshEvidence(ctx, req, r, progress)
+	}
+	r.finish()
+	if err := publish(ctx); err != nil {
+		r.state = running
 		return err
 	}
-
 	return w.complete(ctx, key, req, reviewedSHA, owner, tokensUsed)
 }
 
@@ -189,19 +229,19 @@ func (w *Worker) reanchorTarget(ctx context.Context, key store.JobKey, req webho
 // aiCommentary produces caller-keyed commentary. AI failure degrades to
 // engine-only — logged, never fatal, so a tenant's model outage cannot drop
 // reviews. It returns the commentary text and the tokens the provider
-// reported.
-func (w *Worker) aiCommentary(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, dir string, results []provenance.VerificationResult) (string, int64) {
+// reported, plus the model when it supplied commentary.
+func (w *Worker) aiCommentary(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, dir string, results []provenance.VerificationResult) (string, int64, string) {
 	cfg, err := w.Tenants.AIConfig(ctx, req.InstallationID)
 	if err != nil {
-		w.Log.Warn("tenant config unavailable; engine-only review", logKeyJob, key.String(), logKeyError, err)
-		return "", 0
+		w.Log.WarnContext(ctx, "tenant config unavailable; engine-only review", logKeyJob, key.String(), logKeyError, err)
+		return "", 0, ""
 	}
 	if !cfg.Enabled() {
-		return "", 0
+		return "", 0, ""
 	}
 	diff, derr := w.Fetcher.Diff(ctx, dir, engine.BaseRefName, "HEAD")
 	if derr != nil {
-		w.Log.Warn("diff unavailable for commentary", logKeyJob, key.String(), logKeyError, derr)
+		w.Log.WarnContext(ctx, "diff unavailable for commentary", logKeyJob, key.String(), logKeyError, derr)
 	}
 	commentary, tokensUsed, err := w.Commentary.Comment(ctx, ai.Config{
 		Provider: cfg.Provider,
@@ -210,24 +250,37 @@ func (w *Worker) aiCommentary(ctx context.Context, key store.JobKey, req webhook
 		BaseURL:  cfg.BaseURL,
 	}, results, diff)
 	if err != nil {
-		w.Log.Warn("AI commentary failed; engine-only review", logKeyJob, key.String(), logKeyProvider, cfg.Provider, logKeyError, err)
+		w.Log.WarnContext(ctx, "AI commentary failed; engine-only review", logKeyJob, key.String(), logKeyProvider, cfg.Provider, logKeyError, err)
 		commentary = ""
 	}
-	return commentary, tokensUsed
+	model := cfg.Model
+	if model == "" && commentary != "" {
+		model = ai.DefaultModel
+	}
+	if commentary == "" {
+		model = ""
+	}
+	return commentary, tokensUsed, model
 }
 
 // postComment posts or updates the single PR comment. It posts before the
 // job is completed, but never for a SHA that is no longer the target and
 // never on a lease this worker no longer holds.
-func (w *Worker) postComment(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, token, reviewedSHA, owner string, results []provenance.VerificationResult, commentary string) error {
+func (w *Worker) postComment(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, token, reviewedSHA, owner string, body string) error {
 	current, err := w.Jobs.Get(ctx, key)
 	if err != nil {
 		return fmt.Errorf("re-reading job before post: %w", err)
 	}
-	if current.TargetSHA != reviewedSHA || current.LeaseOwner != owner {
+	if current.LeaseOwner != owner {
 		return nil
 	}
-	body := ComposeComment(reviewedSHA, results, commentary)
+
+	if current.TargetSHA != reviewedSHA {
+		if current.CommentID == 0 {
+			return nil
+		}
+		body = fmt.Sprintf("**Queued** · The PR moved from `%s` to `%s`. The new commit needs review.", inline(shortSHA(reviewedSHA)), inline(shortSHA(current.TargetSHA)))
+	}
 	if current.CommentID != 0 {
 		if err := w.Comments.UpdateComment(ctx, token, req.Owner, req.Repo, current.CommentID, body); err != nil {
 			return fmt.Errorf("updating comment: %w", err)
@@ -292,43 +345,6 @@ func (w *Worker) releaseLease(ctx context.Context, key store.JobKey, owner strin
 	}); err != nil {
 		w.Log.Warn("lease release failed; TTL will expire it", logKeyJob, key.String(), logKeyError, err)
 	}
-}
-
-// ComposeComment renders the single PR comment: the deterministic engine
-// results (ground truth), then optional AI commentary, then a marker footer.
-func ComposeComment(sha string, results []provenance.VerificationResult, commentary string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "## Modulex PR review — `%s`\n\n", shortSHA(sha))
-	b.WriteString("| Check | Category | Status |\n|---|---|---|\n")
-	failed := false
-	for _, r := range results {
-		if r.Status == provenance.StatusFail {
-			failed = true
-		}
-		fmt.Fprintf(&b, "| %s | %s | %s |\n", r.Name, r.Category, r.Status)
-	}
-	b.WriteString("\n")
-	if failed {
-		b.WriteString("**Some checks failed.** Details:\n\n")
-		for _, r := range results {
-			if r.Status != provenance.StatusFail {
-				continue
-			}
-			detail := r.Message
-			if detail == "" {
-				detail = r.Reason
-			}
-			fmt.Fprintf(&b, "<details><summary>%s</summary>\n\n```\n%s\n```\n</details>\n\n",
-				escapeUntrusted(r.Name), escapeUntrusted(detail))
-		}
-	}
-	if commentary != "" {
-		b.WriteString("### AI commentary\n\n")
-		b.WriteString(sanitizeCommentary(commentary))
-		b.WriteString("\n\n")
-	}
-	b.WriteString("<sub>modulex hosted PR review (ADR-0035); this comment is updated in place on new pushes.</sub>\n")
-	return b.String()
 }
 
 func shortSHA(sha string) string {
