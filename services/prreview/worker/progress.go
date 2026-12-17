@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/services/prreview/engine"
@@ -15,6 +16,8 @@ import (
 )
 
 const (
+	// The hosted Debian worker installs Git here. Do not search the tenant checkout.
+	workerGit = "/usr/bin/git"
 	queued    = "queued"
 	running   = "running"
 	completed = "completed"
@@ -36,7 +39,7 @@ func newReport(req webhook.ReviewRequest, sha, site string) *report {
 }
 
 func changedFiles(ctx context.Context, dir string) ([]string, error) {
-	out, err := exec.CommandContext(ctx, "/usr/bin/git", "-C", dir, "diff", "--name-only", "-z", engine.BaseRefName+"...HEAD", "--").Output()
+	out, err := exec.CommandContext(ctx, workerGit, "-C", dir, "diff", "--name-only", "-z", engine.BaseRefName+"...HEAD", "--").Output()
 	if err != nil {
 		return nil, fmt.Errorf("listing changed files: %w", err)
 	}
@@ -48,7 +51,7 @@ func changedFiles(ctx context.Context, dir string) ([]string, error) {
 
 // Only the conventional commit prefix leaves the checkout.
 func changeType(ctx context.Context, dir string) (string, error) {
-	out, err := exec.CommandContext(ctx, "/usr/bin/git", "-C", dir, "log", "-1", "--format=%s", "HEAD").Output()
+	out, err := exec.CommandContext(ctx, workerGit, "-C", dir, "log", "-1", "--format=%s", "HEAD").Output()
 	if err != nil {
 		return "", fmt.Errorf("reading latest subject: %w", err)
 	}
@@ -67,11 +70,10 @@ func inline(s string) string {
 }
 
 func limited(s string, limit int) string {
-	chars := []rune(s)
-	if len(chars) <= limit {
+	if utf8.RuneCountInString(s) <= limit {
 		return s
 	}
-	return string(chars[:limit]) + "…"
+	return string([]rune(s)[:limit]) + "…"
 }
 
 func (r *report) render() string {

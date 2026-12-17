@@ -281,9 +281,9 @@ func (w *Worker) postComment(ctx context.Context, key store.JobKey, req webhook.
 		body = fmt.Sprintf("**Queued** · The PR moved from `%s` to `%s`. The new commit needs review.", inline(shortSHA(reviewedSHA)), inline(shortSHA(current.TargetSHA)))
 	}
 	if current.CommentID != 0 {
-		if err := w.Comments.UpdateComment(ctx, token, req.Owner, req.Repo, current.CommentID, body); err != nil {
+		if err := w.Comments.UpdateComment(ctx, token, key.Owner, key.Repo, current.CommentID, body); err != nil {
 			// PATCH is idempotent. Retry the same result only while we still own this target.
-			return w.retryEdit(ctx, key, req, token, owner, body, &current, err)
+			return w.retryEdit(ctx, key, token, body, &current, err)
 		}
 		return nil
 	}
@@ -305,7 +305,7 @@ func (w *Worker) postComment(ctx context.Context, key store.JobKey, req webhook.
 	return nil
 }
 
-func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, token, owner, body string, previous *store.Job, cause error) error {
+func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, token, body string, previous *store.Job, cause error) error {
 	w.Log.WarnContext(ctx, "retrying comment update", logKeyError, cause)
 	select {
 	case <-ctx.Done():
@@ -316,10 +316,15 @@ func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, req webhook.Re
 	if err != nil {
 		return fmt.Errorf("checking lease before comment retry: %w", err)
 	}
-	if current.LeaseOwner != owner || current.TargetSHA != previous.TargetSHA || current.CommentID != previous.CommentID {
+	if current.LeaseOwner != previous.LeaseOwner || current.TargetSHA != previous.TargetSHA {
+		// CompleteDecision checks ownership again and only meters the current target.
+		w.Log.InfoContext(ctx, "skipping superseded comment retry", logKeyJob, key.String())
 		return nil
 	}
-	if err := w.Comments.UpdateComment(ctx, token, req.Owner, req.Repo, current.CommentID, body); err != nil {
+	if current.CommentID != previous.CommentID {
+		return fmt.Errorf("comment identity changed during retry for %s", key)
+	}
+	if err := w.Comments.UpdateComment(ctx, token, key.Owner, key.Repo, current.CommentID, body); err != nil {
 		return fmt.Errorf("retrying comment update: %w", err)
 	}
 	return nil
