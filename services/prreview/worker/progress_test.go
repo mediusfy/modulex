@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -343,36 +344,47 @@ func TestProgressRecoversCreatedID(t *testing.T) {
 	}
 }
 
-func TestPublicationRecoveryGuards(t *testing.T) {
+func TestPostCommentRejectsExpiredLease(t *testing.T) {
+	f := newFixture("")
+	p := publication{key: key(), sha: "sha-1", owner: "active", final: true}
+	if _, err := f.mem.Mutate(t.Context(), key(), func(j store.Job) store.Job {
+		j.LeaseOwner, j.TargetSHA = p.owner, p.sha
+		j.LeaseExpiry = time.Now().Add(-time.Minute)
+		return j
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := f.w.postComment(t.Context(), &p, "token", newReport(req(), p.sha, ""))
+	if !errors.Is(err, context.DeadlineExceeded) || p.delivered || len(f.comments.history) != 0 {
+		t.Fatalf("expired lease: %v %v", err, f.comments.history)
+	}
+}
+
+func TestEnsureCommentRejectsSupersededRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name, owner, target string
-		expired             bool
+		wantID              int64
 	}{
-		{"changed owner", "other", "sha-1", false},
-		{"changed target", "active", "sha-2", false},
-		{"expired", "active", "sha-1", true},
+		{"changed owner", "other", "sha-1", 0},
+		// The same worker can retain the ID for a newer target but cannot write stale contents.
+		{"changed target", "active", "sha-2", 101},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture("")
-			p := publication{key: key(), sha: "sha-1", owner: "active", createdID: 101, final: true}
+			p := publication{key: key(), sha: "sha-1", owner: "active", createdID: 101}
 			if _, err := f.mem.Mutate(t.Context(), key(), func(j store.Job) store.Job {
 				j.LeaseOwner, j.TargetSHA = tc.owner, tc.target
-				j.LeaseExpiry = time.Now().Add(-time.Minute)
+				j.LeaseExpiry = time.Now().Add(time.Minute)
 				return j
 			}); err != nil {
 				t.Fatal(err)
 			}
-			var err error
-			if tc.expired {
-				err = f.w.postComment(t.Context(), &p, "token", newReport(req(), p.sha, ""))
-			} else {
-				err = f.w.ensureComment(t.Context(), &p, "token", "stale")
-			}
-			if err == nil || p.delivered || len(f.comments.history) != 0 {
+			err := f.w.ensureComment(t.Context(), &p, "token", "stale")
+			if err == nil || len(f.comments.history) != 0 {
 				t.Fatalf("unexpected recovery write: %v %v", err, f.comments.history)
 			}
 			j, err := f.mem.Get(t.Context(), key())
-			if err != nil || (j.CommentID != 0 && tc.owner != p.owner) {
+			if err != nil || j.CommentID != tc.wantID || j.LeaseOwner != tc.owner || j.TargetSHA != tc.target {
 				t.Fatalf("unexpected claim: %+v %v", j, err)
 			}
 		})
