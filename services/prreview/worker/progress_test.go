@@ -215,39 +215,44 @@ func TestRetryEditRechecksIdentity(t *testing.T) {
 	for _, field := range []string{"owner", "target", "comment"} {
 		t.Run(field, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				f := newFixture("")
-				before := store.Job{LeaseOwner: "first", TargetSHA: "sha-1", CommentID: 55}
-				_, err := f.mem.Mutate(t.Context(), key(), func(_ store.Job) store.Job {
-					current := before
-					switch field {
-					case "owner":
-						current.LeaseOwner = "second"
-					case "target":
-						current.TargetSHA = "sha-2"
-					case "comment":
-						current.CommentID = 56
-					}
-					return current
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				err = f.w.retryEdit(t.Context(), key(), "token", "obsolete", &before, context.DeadlineExceeded)
-				if (err != nil) != (field == "comment") || len(f.comments.updated) != 0 {
-					t.Fatalf("unexpected retry outcome: %v", err)
-				}
-				if field == "comment" {
-					return
-				}
-				if err := f.w.complete(t.Context(), key(), req(), "sha-1", "first", 10); err != nil {
-					t.Fatal(err)
-				}
-				usage, err := f.mem.Total(t.Context(), 42)
-				if err != nil || usage.Reviews != 0 {
-					t.Fatalf("unexpected usage: %v %v", usage, err)
-				}
+				checkRetryIdentity(t, field)
 			})
 		})
+	}
+}
+
+func checkRetryIdentity(t *testing.T, field string) {
+	t.Helper()
+	f := newFixture("")
+	before := store.Job{LeaseOwner: "first", TargetSHA: "sha-1", CommentID: 55}
+	_, err := f.mem.Mutate(t.Context(), key(), func(_ store.Job) store.Job {
+		current := before
+		switch field {
+		case "owner":
+			current.LeaseOwner = "second"
+		case "target":
+			current.TargetSHA = "sha-2"
+		case "comment":
+			current.CommentID = 56
+		}
+		return current
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.w.retryEdit(t.Context(), key(), "token", "obsolete", &before, context.DeadlineExceeded)
+	if (err != nil) != (field == "comment") || len(f.comments.updated) != 0 {
+		t.Fatalf("unexpected retry outcome: %v", err)
+	}
+	if field == "comment" {
+		return
+	}
+	if err := f.w.complete(t.Context(), key(), req(), before.TargetSHA, before.LeaseOwner, 10); err != nil {
+		t.Fatal(err)
+	}
+	usage, err := f.mem.Total(t.Context(), 42)
+	if err != nil || usage.Reviews != 0 {
+		t.Fatalf("unexpected usage: %v %v", usage, err)
 	}
 }
 
@@ -267,9 +272,9 @@ func TestVerificationHonorsParentDeadline(t *testing.T) {
 		defer cancel()
 		start := time.Now()
 		r := newReport(req(), "sha-1", "")
-		r.evidence = &verification{Scenarios: []scenario{{Status: running}}}
+		r.evidence = &verification{Scenarios: []scenario{{Name: "Export", Status: running}, {Name: "Import", Status: "pass"}}}
 		f.w.refreshEvidence(ctx, req(), r, func() { t.Fatal("unexpected progress") })
-		if time.Since(start) != 5*time.Second {
+		if time.Since(start) != 5*time.Second || r.evidence.Scenarios[1].Status != "pass" {
 			t.Fatal("poll outlived parent deadline")
 		}
 	})
