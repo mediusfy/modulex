@@ -250,8 +250,11 @@ func (r *report) finish() {
 	}
 	if len(r.checks) == 0 || r.evidence != nil && r.evidence.status() != "pass" {
 		r.state = blocked
-		if r.evidence != nil && r.evidence.status() == running {
-			r.stage = "Verification still running at the last update. Open Review Evidence for the latest result."
+		if r.evidence.pending() {
+			r.stage = "Verification still running at the last update."
+			if r.evidence.Report != "" {
+				r.stage += " Open Review Evidence for the latest result."
+			}
 		}
 	}
 }

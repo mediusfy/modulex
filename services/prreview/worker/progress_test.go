@@ -149,7 +149,7 @@ func TestRunningVerificationFinishesInPlace(t *testing.T) {
 		if reads.Add(1) > 1 {
 			status = "pass"
 		}
-		if _, err := fmt.Fprintf(w, `{"sha":"sha-1","scenarios":[{"status":%q,"name":"Export"}]}`, status); err != nil {
+		if _, err := fmt.Fprintf(w, `{"sha":"sha-1","scenarios":[{"status":%q,"name":"Export"},{"status":"blocked","name":"Import"}]}`, status); err != nil {
 			t.Error(err)
 		}
 	}))
@@ -160,7 +160,7 @@ func TestRunningVerificationFinishesInPlace(t *testing.T) {
 	if err := f.w.Handle(t.Context(), req()); err != nil {
 		t.Fatal(err)
 	}
-	if reads.Load() != 2 || len(f.comments.created) != 1 || !strings.Contains(f.comments.history[2], "1 running") || !strings.Contains(f.comments.history[3], "1 of 1 passed") {
+	if reads.Load() != 2 || len(f.comments.created) != 1 || !strings.Contains(f.comments.history[2], "1 running") || !strings.Contains(f.comments.history[3], "1 of 2 passed") {
 		t.Fatal(f.comments.history)
 	}
 }
@@ -240,14 +240,14 @@ func checkRetryIdentity(t *testing.T, field string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = f.w.retryEdit(t.Context(), key(), "token", "obsolete", &before, context.DeadlineExceeded)
-	if (err != nil) != (field == "comment") || len(f.comments.updated) != 0 {
+	edited, err := f.w.retryEdit(t.Context(), key(), "token", "obsolete", &before, context.DeadlineExceeded)
+	if edited || (err != nil) != (field == "comment") || len(f.comments.updated) != 0 {
 		t.Fatalf("unexpected retry outcome: %v", err)
 	}
 	if field == "comment" {
 		return
 	}
-	if err := f.w.complete(t.Context(), key(), req(), before.TargetSHA, before.LeaseOwner, 10); err != nil {
+	if err := f.w.complete(t.Context(), &publication{key: key(), sha: before.TargetSHA, owner: before.LeaseOwner}, req(), 10); err != nil {
 		t.Fatal(err)
 	}
 	usage, err := f.mem.Total(t.Context(), 42)
@@ -278,4 +278,67 @@ func TestVerificationHonorsParentDeadline(t *testing.T) {
 			t.Fatal("poll outlived parent deadline")
 		}
 	})
+}
+
+func TestPendingWithBlockedScenario(t *testing.T) {
+	r := newReport(req(), "sha-1", "")
+	r.evidence = &verification{Scenarios: []scenario{{Status: blocked}, {Status: running}}}
+	r.finish()
+	if r.state != blocked || !strings.Contains(r.stage, "still running") || strings.Contains(r.stage, "Open Review Evidence") {
+		t.Fatal(r.stage)
+	}
+	r.evidence.Report = "https://evidence.example/report"
+	r.finish()
+	if !strings.Contains(r.stage, "Open Review Evidence") {
+		t.Fatal(r.stage)
+	}
+}
+
+func TestSkippedEditReturningToOriginalTarget(t *testing.T) {
+	f := newFixture("")
+	p := publication{key: key(), sha: "sha-1", owner: "active"}
+	if _, err := f.mem.Mutate(t.Context(), key(), func(j store.Job) store.Job {
+		j.LeaseOwner = p.owner
+		j.TargetSHA = p.sha
+		return j
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.w.complete(t.Context(), &p, req(), 42); err != nil {
+		t.Fatal(err)
+	}
+	job, err := f.mem.Get(t.Context(), key())
+	if err != nil || job.LastReviewedSHA != "" || job.ReviewCount != 0 || len(f.q.Tasks()) != 1 {
+		t.Fatalf("%+v %v", job, err)
+	}
+}
+
+type failFirstSave struct {
+	store.JobStore
+	failed bool
+}
+
+func (s *failFirstSave) Mutate(ctx context.Context, k store.JobKey, fn func(store.Job) store.Job) (store.Job, error) {
+	if !s.failed && fn(store.Job{LeaseOwner: "test-owner"}).CommentID != 0 {
+		s.failed = true
+		return store.Job{}, context.DeadlineExceeded
+	}
+	return s.JobStore.Mutate(ctx, k, fn)
+}
+
+func TestProgressRecoversCreatedID(t *testing.T) {
+	f := newFixture("")
+	jobs := &failFirstSave{JobStore: f.mem}
+	f.w.Jobs = jobs
+	if err := f.w.Handle(t.Context(), req()); err != nil {
+		t.Fatal(err)
+	}
+	if !jobs.failed || len(f.comments.created) != 1 || !strings.Contains(f.comments.history[len(f.comments.history)-1], "completed") {
+		t.Fatal(f.comments.history)
+	}
+	f.reviewer.err = context.DeadlineExceeded
+	count := len(f.comments.history)
+	if err := f.w.Handle(t.Context(), req()); err == nil || len(f.comments.history) != count {
+		t.Fatal("rerun replaced the prior result")
+	}
 }

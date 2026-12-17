@@ -91,6 +91,10 @@ func (w *Worker) readEvidence(ctx context.Context, req webhook.ReviewRequest, sh
 	return &v, nil
 }
 
+func (v *verification) pending() bool {
+	return v != nil && slices.ContainsFunc(v.Scenarios, func(s scenario) bool { return s.Status == running })
+}
+
 func (v *verification) status() string {
 	if len(v.Scenarios) == 0 {
 		return "unavailable"
@@ -164,7 +168,7 @@ func (w *Worker) refreshEvidence(ctx context.Context, req webhook.ReviewRequest,
 		}
 		before := r.evidence
 		r.evidence = next
-		if next.status() != running {
+		if !next.pending() {
 			return
 		}
 		if !slices.Equal(before.Scenarios, next.Scenarios) {

@@ -136,9 +136,10 @@ func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.R
 
 	start := w.now()
 	r := newReport(req, reviewedSHA, w.SiteOrigin)
+	post := publication{key: key, owner: owner, sha: reviewedSHA}
 	publish := func(ctx context.Context) error {
 		r.elapsed = w.now().Sub(start)
-		return w.postComment(ctx, key, req, token, reviewedSHA, owner, r.render())
+		return w.postComment(ctx, &post, token, r)
 	}
 	progress := func() {
 		if err := publish(ctx); err != nil {
@@ -186,15 +187,16 @@ func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.R
 	progress()
 	var tokensUsed int64
 	r.commentary, tokensUsed, r.model = w.aiCommentary(ctx, key, req, dir, r.checks)
-	if r.evidence != nil && r.evidence.status() == running {
+	if r.evidence.pending() {
 		r.stage = "Waiting for verification"
 		w.refreshEvidence(ctx, req, r, progress)
 	}
 	r.finish()
+	post.final = true
 	if err := publish(ctx); err != nil {
 		return err
 	}
-	return w.complete(ctx, key, req, reviewedSHA, owner, tokensUsed)
+	return w.complete(ctx, &post, req, tokensUsed)
 }
 
 // reanchorTarget re-anchors on GitHub's answer for the PR head: the lease
@@ -262,79 +264,123 @@ func (w *Worker) aiCommentary(ctx context.Context, key store.JobKey, req webhook
 	return commentary, tokensUsed, model
 }
 
-// postComment posts or updates the single PR comment. It posts before the
-// job is completed, but never for a SHA that is no longer the target and
-// never on a lease this worker no longer holds.
-func (w *Worker) postComment(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, token, reviewedSHA, owner, body string) error {
-	current, err := w.Jobs.Get(ctx, key)
+// Keep a created ID across progress writes even if the store briefly fails.
+type publication struct {
+	key              store.JobKey
+	owner, sha       string
+	createdID        int64
+	delivered, final bool
+}
+
+func (w *Worker) postComment(ctx context.Context, p *publication, token string, r *report) error {
+	p.delivered = false
+	current, err := w.Jobs.Get(ctx, p.key)
 	if err != nil {
-		return fmt.Errorf("re-reading job before post: %w", err)
+		return fmt.Errorf("checking comment lease: %w", err)
 	}
-	if current.LeaseOwner != owner {
+	if current.LeaseOwner != p.owner {
 		return nil
 	}
-
-	if current.TargetSHA != reviewedSHA {
+	// Bound requests to this lease and preserve completed results during reruns.
+	ctx, cancel := context.WithDeadline(ctx, current.LeaseExpiry)
+	defer cancel()
+	if !p.final && current.LastReviewedSHA == p.sha && current.CommentID != 0 {
+		return nil
+	}
+	body := r.render()
+	matches := current.TargetSHA == p.sha
+	if !matches {
 		if current.CommentID == 0 {
 			return nil
 		}
-		body = fmt.Sprintf("**Queued** · The PR moved from `%s` to `%s`. The new commit needs review.", inline(shortSHA(reviewedSHA)), inline(shortSHA(current.TargetSHA)))
+		body = fmt.Sprintf("**Queued** · The PR moved from `%s` to `%s`. The new commit needs review.", inline(shortSHA(p.sha)), inline(shortSHA(current.TargetSHA)))
 	}
-	if current.CommentID != 0 {
-		if err := w.Comments.UpdateComment(ctx, token, key.Owner, key.Repo, current.CommentID, body); err != nil {
-			// PATCH is idempotent. Retry the same result only while we still own this target.
-			return w.retryEdit(ctx, key, token, body, &current, err)
-		}
-		return nil
-	}
-	commentID, err := w.Comments.CreateComment(ctx, token, req.Owner, req.Repo, req.PRNumber, body)
+	edited, err := w.writeComment(ctx, p, &current, token, body)
 	if err != nil {
-		return fmt.Errorf("creating comment: %w", err)
+		return err
 	}
-	// Persist the ID immediately and unconditionally (even if the
-	// target advances before completion): losing it would orphan
-	// the comment and break the single-comment invariant.
-	if _, err := w.Jobs.Mutate(ctx, key, func(j store.Job) store.Job {
-		if j.CommentID == 0 {
-			j.CommentID = commentID
+	p.delivered = edited && matches && p.final
+	return nil
+}
+
+func (w *Worker) writeComment(ctx context.Context, p *publication, current *store.Job, token, body string) (bool, error) {
+	if current.CommentID == 0 {
+		err := w.ensureComment(ctx, p, token, body)
+		return err == nil, err
+	}
+	if err := w.Comments.UpdateComment(ctx, token, p.key.Owner, p.key.Repo, current.CommentID, body); err != nil {
+		return w.retryEdit(ctx, p.key, token, body, current, err)
+	}
+	return true, nil
+}
+
+func (w *Worker) ensureComment(ctx context.Context, p *publication, token, body string) error {
+	existing := p.createdID != 0
+	if !existing {
+		id, err := w.Comments.CreateComment(ctx, token, p.key.Owner, p.key.Repo, p.key.PRNumber, body)
+		if err != nil {
+			return fmt.Errorf("creating comment: %w", err)
+		}
+		p.createdID = id
+	}
+	current, err := w.Jobs.Mutate(ctx, p.key, func(j store.Job) store.Job {
+		if j.CommentID == 0 && j.LeaseOwner == p.owner {
+			j.CommentID = p.createdID
 		}
 		return j
-	}); err != nil {
-		return fmt.Errorf("persisting comment id for %s: %w", key, err)
+	})
+	if err != nil {
+		return fmt.Errorf("persisting comment id: %w", err)
+	}
+	if current.CommentID != p.createdID || current.LeaseOwner != p.owner {
+		return fmt.Errorf("comment ownership changed for %s", p.key)
+	}
+	if existing {
+		if current.TargetSHA != p.sha {
+			return fmt.Errorf("target changed while recovering comment for %s", p.key)
+		}
+		if err := w.Comments.UpdateComment(ctx, token, p.key.Owner, p.key.Repo, p.createdID, body); err != nil {
+			return fmt.Errorf("recovering comment: %w", err)
+		}
 	}
 	return nil
 }
 
-func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, token, body string, previous *store.Job, cause error) error {
+func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, token, body string, previous *store.Job, cause error) (bool, error) {
 	w.Log.WarnContext(ctx, "retrying comment update", logKeyError, cause)
 	select {
 	case <-ctx.Done():
-		return fmt.Errorf("updating comment: %w", ctx.Err())
+		return false, fmt.Errorf("updating comment: %w", ctx.Err())
 	case <-time.After(time.Second):
 	}
 	current, err := w.Jobs.Get(ctx, key)
 	if err != nil {
-		return fmt.Errorf("checking lease before comment retry: %w", err)
+		return false, fmt.Errorf("checking lease before comment retry: %w", err)
 	}
 	if current.LeaseOwner != previous.LeaseOwner || current.TargetSHA != previous.TargetSHA {
 		// CompleteDecision checks ownership again and only meters the current target.
 		w.Log.InfoContext(ctx, "skipping superseded comment retry", logKeyJob, key.String())
-		return nil
+		return false, nil
 	}
 	if current.CommentID != previous.CommentID {
-		return fmt.Errorf("comment identity changed during retry for %s", key)
+		return false, fmt.Errorf("comment identity changed during retry for %s", key)
 	}
 	if err := w.Comments.UpdateComment(ctx, token, key.Owner, key.Repo, current.CommentID, body); err != nil {
-		return fmt.Errorf("retrying comment update: %w", err)
+		return false, fmt.Errorf("retrying comment update: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 // complete records the job outcome, meters usage, and enqueues the
 // follow-up review when the target moved during this one.
-func (w *Worker) complete(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, reviewedSHA, owner string, tokensUsed int64) error {
+func (w *Worker) complete(ctx context.Context, p *publication, req webhook.ReviewRequest, tokensUsed int64) error {
+	key, reviewedSHA, owner := p.key, p.sha, p.owner
 	var outcome store.CompleteOutcome
 	if _, err := w.Jobs.Mutate(ctx, key, func(j store.Job) store.Job {
+		if !p.delivered && j.LeaseOwner == owner {
+			outcome = store.CompleteOutcome{FollowUp: true, FollowUpSHA: j.TargetSHA}
+			return store.ReleaseDecision(j, owner)
+		}
 		j2, o := store.CompleteDecision(j, reviewedSHA, tokensUsed, owner)
 		outcome = o
 		return j2
