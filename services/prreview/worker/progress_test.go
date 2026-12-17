@@ -75,6 +75,9 @@ func TestOrigins(t *testing.T) {
 			t.Errorf("accepted %q", raw)
 		}
 	}
+	if ValidOrigin("HTTPS://example.org/") || !ValidOrigin("https://Example.org/") {
+		t.Fatal("origin case handling")
+	}
 	if !ValidOrigin("") || !ValidOrigin("https://example.org/") {
 		t.Fatal("valid origins refused")
 	}
@@ -156,5 +159,51 @@ func TestRunningVerificationFinishesInPlace(t *testing.T) {
 	}
 	if reads.Load() != 2 || len(f.comments.created) != 1 || !strings.Contains(f.comments.history[2], "1 running") || !strings.Contains(f.comments.history[3], "1 of 1 passed") {
 		t.Fatal(f.comments.history)
+	}
+}
+
+func TestEvidenceBounds(t *testing.T) {
+	for _, body := range []string{
+		strings.Repeat(" ", 32<<10) + `{"sha":"sha-1","scenarios":[{"status":"pass","name":"test"}]}`,
+		`{"sha":"sha-1","scenarios":[` + strings.Repeat(`{"status":"pass","name":"test"},`, 20) + `{"status":"pass","name":"test"}]}`,
+	} {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if _, err := fmt.Fprint(w, body); err != nil {
+				t.Error(err)
+			}
+		}))
+		f := newFixture("")
+		f.w.EvidenceOrigin = server.URL
+		f.w.EvidenceTransport = server.Client().Transport
+		_, err := f.w.readEvidence(t.Context(), req(), "sha-1")
+		server.Close()
+		if err == nil {
+			t.Fatal("accepted oversized evidence")
+		}
+	}
+}
+
+type interruptedEdit struct {
+	*fakeCommenter
+	failedBody string
+}
+
+func (f *interruptedEdit) UpdateComment(ctx context.Context, token, owner, repo string, id int64, body string) error {
+	if strings.Contains(body, "· completed") && f.failedBody == "" {
+		f.failedBody = body
+		return context.DeadlineExceeded
+	}
+	return f.fakeCommenter.UpdateComment(ctx, token, owner, repo, id, body)
+}
+
+func TestFinalEditRetainsResult(t *testing.T) {
+	f := newFixture("")
+	comments := &interruptedEdit{fakeCommenter: f.comments}
+	f.w.Comments = comments
+	if err := f.w.Handle(t.Context(), req()); err != nil {
+		t.Fatal(err)
+	}
+	if comments.failedBody == "" || comments.history[len(comments.history)-1] != comments.failedBody {
+		t.Fatal("lost the terminal result")
 	}
 }

@@ -192,7 +192,6 @@ func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.R
 	}
 	r.finish()
 	if err := publish(ctx); err != nil {
-		r.state = running
 		return err
 	}
 	return w.complete(ctx, key, req, reviewedSHA, owner, tokensUsed)
@@ -266,7 +265,7 @@ func (w *Worker) aiCommentary(ctx context.Context, key store.JobKey, req webhook
 // postComment posts or updates the single PR comment. It posts before the
 // job is completed, but never for a SHA that is no longer the target and
 // never on a lease this worker no longer holds.
-func (w *Worker) postComment(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, token, reviewedSHA, owner string, body string) error {
+func (w *Worker) postComment(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, token, reviewedSHA, owner, body string) error {
 	current, err := w.Jobs.Get(ctx, key)
 	if err != nil {
 		return fmt.Errorf("re-reading job before post: %w", err)
@@ -283,7 +282,8 @@ func (w *Worker) postComment(ctx context.Context, key store.JobKey, req webhook.
 	}
 	if current.CommentID != 0 {
 		if err := w.Comments.UpdateComment(ctx, token, req.Owner, req.Repo, current.CommentID, body); err != nil {
-			return fmt.Errorf("updating comment: %w", err)
+			// PATCH is idempotent. Retry the same result only while we still own this target.
+			return w.retryEdit(ctx, key, req, token, owner, body, &current, err)
 		}
 		return nil
 	}
@@ -301,6 +301,26 @@ func (w *Worker) postComment(ctx context.Context, key store.JobKey, req webhook.
 		return j
 	}); err != nil {
 		return fmt.Errorf("persisting comment id for %s: %w", key, err)
+	}
+	return nil
+}
+
+func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, token, owner, body string, previous *store.Job, cause error) error {
+	w.Log.WarnContext(ctx, "retrying comment update", logKeyError, cause)
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("updating comment: %w", ctx.Err())
+	case <-time.After(time.Second):
+	}
+	current, err := w.Jobs.Get(ctx, key)
+	if err != nil {
+		return fmt.Errorf("checking lease before comment retry: %w", err)
+	}
+	if current.LeaseOwner != owner || current.TargetSHA != previous.TargetSHA || current.CommentID != previous.CommentID {
+		return nil
+	}
+	if err := w.Comments.UpdateComment(ctx, token, req.Owner, req.Repo, current.CommentID, body); err != nil {
+		return fmt.Errorf("retrying comment update: %w", err)
 	}
 	return nil
 }

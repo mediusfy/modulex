@@ -36,7 +36,7 @@ func newReport(req webhook.ReviewRequest, sha, site string) *report {
 }
 
 func changedFiles(ctx context.Context, dir string) ([]string, error) {
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "diff", "--name-only", "-z", engine.BaseRefName+"...HEAD", "--").Output()
+	out, err := exec.CommandContext(ctx, "/usr/bin/git", "-C", dir, "diff", "--name-only", "-z", engine.BaseRefName+"...HEAD", "--").Output()
 	if err != nil {
 		return nil, fmt.Errorf("listing changed files: %w", err)
 	}
@@ -48,7 +48,7 @@ func changedFiles(ctx context.Context, dir string) ([]string, error) {
 
 // Only the conventional commit prefix leaves the checkout.
 func changeType(ctx context.Context, dir string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "log", "-1", "--format=%s", "HEAD").Output()
+	out, err := exec.CommandContext(ctx, "/usr/bin/git", "-C", dir, "log", "-1", "--format=%s", "HEAD").Output()
 	if err != nil {
 		return "", fmt.Errorf("reading latest subject: %w", err)
 	}
@@ -60,15 +60,13 @@ func changeType(ctx context.Context, dir string) (string, error) {
 	return map[string]string{"fix": "Bug fix", "feat": "Feature", "refactor": "Refactor", "docs": "Documentation", "test": "Tests"}[strings.TrimSuffix(kind, "!")], nil
 }
 
+// Break mentions, Markdown fences and table delimiters in PR-controlled text.
 func inline(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "|", "&#124;", "@", "@\u200b", "`", "ˋ", "[", "&#91;", "]", "&#93;", "\\", "&#92;").Replace(s)
 }
 
 func limited(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
 	chars := []rune(s)
 	if len(chars) <= limit {
 		return s
@@ -90,22 +88,7 @@ func (r *report) render() string {
 		title = "Analyzing PR"
 	}
 	fmt.Fprintf(&b, "## %s — `%s` · %s\n\n", title, inline(shortSHA(r.sha)), r.state)
-	if r.state == running || r.state == queued {
-		if r.site != "" {
-			name := "reviewing"
-			if r.state == queued {
-				name = "waiting"
-			}
-			fmt.Fprintf(&b, "![%s](%s/%s.svg)\n\n", r.state, r.site, name)
-		}
-		fmt.Fprintf(&b, "%s", r.stage)
-		if r.files != nil {
-			fmt.Fprintf(&b, " · %s", fileCount(len(r.files)))
-		}
-		b.WriteString("…\n\n")
-	} else if r.stage != "" {
-		fmt.Fprintf(&b, "> [!WARNING]\n> %s\n\n", r.stage)
-	}
+	r.writeProgress(&b)
 	r.metadata(&b)
 	r.table(&b)
 	if r.evidence != nil {
@@ -119,6 +102,25 @@ func (r *report) render() string {
 	}
 	b.WriteString("<sub>Modulex hosted PR review · Updated in place on new pushes.</sub>\n")
 	return b.String()
+}
+
+func (r *report) writeProgress(b *strings.Builder) {
+	if r.state == running || r.state == queued {
+		if r.site != "" {
+			name := "reviewing"
+			if r.state == queued {
+				name = "waiting"
+			}
+			fmt.Fprintf(b, "![%s](%s/%s.svg)\n\n", r.state, r.site, name)
+		}
+		fmt.Fprintf(b, "%s", r.stage)
+		if r.files != nil {
+			fmt.Fprintf(b, " · %s", fileCount(len(r.files)))
+		}
+		b.WriteString("…\n\n")
+	} else if r.stage != "" {
+		fmt.Fprintf(b, "> [!WARNING]\n> %s\n\n", r.stage)
+	}
 }
 
 func fileCount(count int) string {
@@ -154,6 +156,12 @@ func (r *report) metadata(b *strings.Builder) {
 	if len(r.checks) == 0 {
 		return
 	}
+	risk := r.riskLevel()
+	fmt.Fprintf(b, "<details><summary>Security architecture risk · %s · Partial coverage · %s</summary>\n\n", risk, inline(shortSHA(r.sha)))
+	b.WriteString("This signal covers secret patterns and protected paths only. Passing these checks cannot rule out authorization flaws, runtime regressions or missing tests.\n\n</details>\n\n")
+}
+
+func (r *report) riskLevel() string {
 	risk := "Low"
 	if len(r.checks) < 2 {
 		risk = "Unknown"
@@ -170,8 +178,7 @@ func (r *report) metadata(b *strings.Builder) {
 			risk = "Unknown"
 		}
 	}
-	fmt.Fprintf(b, "<details><summary>Security architecture risk · %s · Partial coverage · %s</summary>\n\n", risk, inline(shortSHA(r.sha)))
-	b.WriteString("This signal covers secret patterns and protected paths only. Passing these checks cannot rule out authorization flaws, runtime regressions or missing tests.\n\n</details>\n\n")
+	return risk
 }
 
 func (r *report) statusLabel(status string) string {

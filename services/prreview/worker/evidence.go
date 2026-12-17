@@ -147,8 +147,10 @@ func (w *Worker) evidenceSnapshot(ctx context.Context, req webhook.ReviewRequest
 	return v
 }
 
-// Poll within a short budget so the lease remains available for follow-up pushes.
+// The worker holds its lease while polling. Bound the total wait for subsequent snapshots.
 func (w *Worker) refreshEvidence(ctx context.Context, req webhook.ReviewRequest, r *report, progress func()) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	const attempts = 3
 	for range attempts {
 		select {
