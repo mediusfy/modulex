@@ -342,3 +342,39 @@ func TestProgressRecoversCreatedID(t *testing.T) {
 		t.Fatal("rerun replaced the prior result")
 	}
 }
+
+func TestPublicationRecoveryGuards(t *testing.T) {
+	for _, tc := range []struct {
+		name, owner, target string
+		expired             bool
+	}{
+		{"changed owner", "other", "sha-1", false},
+		{"changed target", "active", "sha-2", false},
+		{"expired", "active", "sha-1", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture("")
+			p := publication{key: key(), sha: "sha-1", owner: "active", createdID: 101, final: true}
+			if _, err := f.mem.Mutate(t.Context(), key(), func(j store.Job) store.Job {
+				j.LeaseOwner, j.TargetSHA = tc.owner, tc.target
+				j.LeaseExpiry = time.Now().Add(-time.Minute)
+				return j
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if tc.expired {
+				err = f.w.postComment(t.Context(), &p, "token", newReport(req(), p.sha, ""))
+			} else {
+				err = f.w.ensureComment(t.Context(), &p, "token", "stale")
+			}
+			if err == nil || p.delivered || len(f.comments.history) != 0 {
+				t.Fatalf("unexpected recovery write: %v %v", err, f.comments.history)
+			}
+			j, err := f.mem.Get(t.Context(), key())
+			if err != nil || (j.CommentID != 0 && tc.owner != p.owner) {
+				t.Fatalf("unexpected claim: %+v %v", j, err)
+			}
+		})
+	}
+}

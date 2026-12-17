@@ -264,12 +264,14 @@ func (w *Worker) aiCommentary(ctx context.Context, key store.JobKey, req webhook
 	return commentary, tokensUsed, model
 }
 
-// Keep a created ID across progress writes even if the store briefly fails.
+// A publication tracks one leased review across progress and final writes.
+// Keep a created ID across writes even if the store briefly fails.
 type publication struct {
-	key              store.JobKey
-	owner, sha       string
-	createdID        int64
-	delivered, final bool
+	key        store.JobKey
+	owner, sha string
+	createdID  int64
+	final      bool // The next write contains the terminal report.
+	delivered  bool // The terminal report reached the intended target.
 }
 
 func (w *Worker) postComment(ctx context.Context, p *publication, token string, r *report) error {
@@ -284,6 +286,9 @@ func (w *Worker) postComment(ctx context.Context, p *publication, token string, 
 	// Bound requests to this lease and preserve completed results during reruns.
 	ctx, cancel := context.WithDeadline(ctx, current.LeaseExpiry)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("comment lease unavailable: %w", err)
+	}
 	if !p.final && current.LastReviewedSHA == p.sha && current.CommentID != 0 {
 		return nil
 	}
@@ -371,8 +376,8 @@ func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, token, body st
 	return true, nil
 }
 
-// complete records the job outcome, meters usage, and enqueues the
-// follow-up review when the target moved during this one.
+// complete meters only delivered reviews of the current target.
+// Superseded or undelivered results can schedule a follow-up.
 func (w *Worker) complete(ctx context.Context, p *publication, req webhook.ReviewRequest, tokensUsed int64) error {
 	key, reviewedSHA, owner := p.key, p.sha, p.owner
 	var outcome store.CompleteOutcome
