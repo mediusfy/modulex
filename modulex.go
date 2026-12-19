@@ -12,8 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-
 	"github.com/mediusfy/modulex/apperrors"
 )
 
@@ -1610,25 +1608,19 @@ func (m *Manager) waitForTasks(ctx context.Context) error {
 
 	m.loggerCtx.InfoContext(ctx, "waiting for supervised tasks to finish", slog.Int(logKeyTaskCount, len(tasks)))
 
-	g, gCtx := errgroup.WithContext(ctx)
-
+	var wg sync.WaitGroup
 	for _, task := range tasks {
 		t := task
-		g.Go(func() error {
+		wg.Go(func() {
 			select {
 			case <-t.done:
-			case <-gCtx.Done():
+			case <-ctx.Done():
 				// The caller's deadline expired. Return without waiting for the
 				// task to finish so the manager can report the timeout promptly.
 			}
-			return nil
 		})
 	}
-
-	// Wait for the errgroup to finish. Goroutines intentionally return nil so
-	// the group waits for every task even when one fails. The errgroup context
-	// is cancelled only by the caller's context deadline.
-	_ = g.Wait()
+	wg.Wait()
 
 	// Every supervised task records its own error into m.taskErrs (under
 	// m.taskMu, in Go's completion goroutine) before signalling t.done, whether
@@ -1640,7 +1632,7 @@ func (m *Manager) waitForTasks(ctx context.Context) error {
 	// from tasks that had already finished (and been removed from m.tasks)
 	// before waitForTasks even took its snapshot above.
 	// Deliberately do NOT replace m.tasks with a fresh map here: a task that
-	// is still running when the caller's deadline expires (the gCtx.Done()
+	// is still running when the caller's deadline expires (the ctx.Done()
 	// branch above) remains in m.tasks on purpose, so Diagnostics keeps
 	// reporting it instead of showing zero tasks during exactly the
 	// incident where an operator most needs to see what is still running.

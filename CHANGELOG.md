@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Replaced `golang.org/x/sync/errgroup` with stdlib `sync.WaitGroup.Go` in
+  `Manager.waitForTasks` and `services/prreview/engine` where goroutines never
+  return errors, removing the only external dependency from the core `modulex`
+  package (#191).
+
 ## [0.14.0] - 2026-12-19
 
 ### Added

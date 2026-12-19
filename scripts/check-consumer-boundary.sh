@@ -16,7 +16,7 @@ go build -o /dev/null ./...
 
 # Allowlist of permitted non-stdlib packages (first path segment contains a dot).
 # Any other external or adapter package fails the boundary check by default.
-allowed='^(github\.com/mediusfy/modulex(/apperrors|/examples/external-consumer)?|golang\.org/x/sync/errgroup)$'
+allowed='^github\.com/mediusfy/modulex(/apperrors|/examples/external-consumer)?$'
 unexpected="$(go list -deps . | grep -E '^[^/]+\.[^/]+/' | grep -E -v "$allowed" || true)"
 if [[ -n "$unexpected" ]]; then
     echo "error: external-consumer example compiled in unexpected non-core dependencies:" >&2
