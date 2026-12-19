@@ -132,3 +132,23 @@ Notes:
   retried. Per-PR serialization still comes from the store lease.
 - `GOOGLE_CLOUD_PROJECT` is still required by the worker for per-installation
   AI config in Secret Manager, whichever backends are selected.
+
+## Live review comment
+
+The worker creates a queued note and edits the same comment for scanning, engine results and completion. GitHub supplies the App identity and timestamp. Explain Change opens the PR diff. Review Evidence opens GitHub checks unless a verification report is available. The risk label covers only the two hosted checks. A secret finding is high, a protected path failure is medium, both passing is low, and missing results are unknown. Coverage remains partial. The latest commit type comes from its conventional commit prefix.
+
+Set `PR_PIPELINE_WEB_URL` to the public HTTPS origin of pipeline-web after deploying its `/waiting.svg`, `/reviewing.svg`, `/checking.svg` and `/blocked.svg` assets. Without it, progress is text only. Assets contain representative labels and receive no PR data.
+
+### Optional scenario evidence
+
+Set `MODULEX_VERIFICATION_ORIGIN` only for a trusted HTTPS service authorized to receive repository identifiers for every installation on this worker. The worker sends a GET to `/v1/verification` with `owner`, `repo`, `pr` and `sha` query parameters. It sends no App credentials and follows no redirects. The service must protect private data, for example via network-level access controls, and return a snapshot for exactly that head. Only publish observations safe for the PR audience.
+
+```json
+{"sha":"<full commit SHA>","report":"/reports/42","revise":"/scenarios/edit","settings":"/settings","scenarios":[{"name":"Private export","definition":"/scenarios/1","status":"pass","observed":"Private pages excluded","recording":"/recordings/1"}]}
+```
+
+Links are optional same-origin absolute paths without queries or fragments. Limits are 32 KiB and 20 scenarios. Status values are `pass`, `blocked` and `running`. The worker refreshes running scenarios up to three times, three seconds apart, before directing readers to the live report. Missing or stale evidence from a configured service blocks verification. Without an origin the section is omitted. The worker never runs tenant verification commands.
+
+A superseded run replaces the active progress note with the old and new SHAs. It withholds obsolete results so they cannot be mistaken for approval of the new head. The follow-up owns the next result. While the worker holds its lease (20 minutes by default), follow-up evidence reads have a shared 15-second deadline. A failed edit retries the same body once after rechecking ownership. If delivery still fails, the task queue retries the job.
+
+A repeat review of an already reviewed SHA keeps the last result visible until a replacement is ready. Skipped terminal edits never advance the ledger, even if the target returns to the original SHA. Mixed blocked and running scenarios continue to refresh. Without an explicit live report link the evidence action opens GitHub checks only.

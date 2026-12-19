@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Hosted PR reviews update a single progress comment with check results, scoped risk, AI commentary and optional verification evidence.
+
 ### Added
 
 - Docs: PR review adoption guide (`docs/planning/pr-review-adoption-guide.md`,

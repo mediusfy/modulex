@@ -102,7 +102,14 @@ func main() {
 	jobsStore := bootstrap.OpenStore(ctx, log)
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	githubREST := &githubauth.RESTCommenter{BaseURL: "https://api.github.com", HTTP: httpClient}
+	site := os.Getenv("PR_PIPELINE_WEB_URL")
+	evidence := os.Getenv("MODULEX_VERIFICATION_ORIGIN")
+	if !worker.ValidOrigin(site) || !worker.ValidOrigin(evidence) {
+		log.ErrorContext(ctx, "invalid review origin")
+		os.Exit(1)
+	}
 	w := &worker.Worker{
+		SiteOrigin: site, EvidenceOrigin: evidence,
 		Jobs: jobsStore,
 		Tokens: &githubauth.AppAuth{
 			AppID:      bootstrap.MustEnv(log, "GITHUB_APP_ID"),

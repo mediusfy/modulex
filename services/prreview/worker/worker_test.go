@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -70,10 +71,12 @@ func (f *fakeCommentary) Comment(_ context.Context, cfg ai.Config, _ []provenanc
 type fakeCommenter struct {
 	created []string
 	updated []int64
+	history []string
 	nextID  int64
 }
 
 func (f *fakeCommenter) CreateComment(_ context.Context, _, _, _ string, _ int, body string) (int64, error) {
+	f.history = append(f.history, body)
 	f.created = append(f.created, body)
 	f.nextID++
 	return f.nextID + 100, nil
@@ -81,7 +84,7 @@ func (f *fakeCommenter) CreateComment(_ context.Context, _, _, _ string, _ int, 
 
 func (f *fakeCommenter) UpdateComment(_ context.Context, _, _, _ string, commentID int64, body string) error {
 	f.updated = append(f.updated, commentID)
-	f.created = append(f.created, body)
+	f.history = append(f.history, body)
 	return nil
 }
 
@@ -151,10 +154,10 @@ func TestHandle(t *testing.T) {
 		{
 			name: "fresh PR posts a comment and records usage",
 			verify: func(t *testing.T, f *fixture) {
-				if len(f.comments.created) != 1 || len(f.comments.updated) != 0 {
-					t.Fatalf("created %d updated %d, want 1/0", len(f.comments.created), len(f.comments.updated))
+				if len(f.comments.created) != 1 || len(f.comments.updated) != 3 {
+					t.Fatalf("created %d updated %d, want 1/3", len(f.comments.created), len(f.comments.updated))
 				}
-				body := f.comments.created[0]
+				body := f.comments.history[3]
 				for _, want := range []string{"check-secrets", "AI commentary", "looks solid", "sha-1"} {
 					if !strings.Contains(body, want) {
 						t.Fatalf("comment missing %q:\n%s", want, body)
@@ -184,8 +187,8 @@ func TestHandle(t *testing.T) {
 				})
 			},
 			verify: func(t *testing.T, f *fixture) {
-				if len(f.comments.updated) != 1 || f.comments.updated[0] != 555 {
-					t.Fatalf("updated %v, want [555]", f.comments.updated)
+				if fmt.Sprint(f.comments.updated) != "[555 555 555 555]" {
+					t.Fatalf("updated %v, want four edits of 555", f.comments.updated)
 				}
 				// M14 regression: gating must always see the full PR
 				// base...head range, never an incremental diff from the
@@ -206,7 +209,7 @@ func TestHandle(t *testing.T) {
 				if len(f.comments.created) != 1 {
 					t.Fatalf("created %d comments, want 1", len(f.comments.created))
 				}
-				if strings.Contains(f.comments.created[0], "AI commentary") {
+				if strings.Contains(f.comments.history[3], "AI commentary") {
 					t.Fatal("comment contains AI section despite failure")
 				}
 			},
@@ -226,7 +229,7 @@ func TestHandle(t *testing.T) {
 			},
 		},
 		{
-			name: "superseded review never posts and enqueues one follow-up",
+			name: "superseded review withholds results and enqueues one follow-up",
 			prepare: func(f *fixture) {
 				f.reviewer.during = func() {
 					// A new delivery advances the target while the lease is
@@ -238,8 +241,8 @@ func TestHandle(t *testing.T) {
 				}
 			},
 			verify: func(t *testing.T, f *fixture) {
-				if len(f.comments.created) != 0 {
-					t.Fatalf("posted %d comments for a superseded SHA, want 0", len(f.comments.created))
+				if last := f.comments.history[len(f.comments.history)-1]; !strings.Contains(last, "sha-2") || strings.Contains(last, "AI commentary") {
+					t.Fatalf("superseded review: %s", last)
 				}
 				tasks := f.q.Tasks()
 				if len(tasks) != 1 || tasks[0].HeadSHA != "sha-2" {
@@ -282,8 +285,8 @@ func TestHandle(t *testing.T) {
 				if job.Status != store.StatusIdle {
 					t.Fatalf("lease not released after failure: %+v", job)
 				}
-				if len(f.comments.created) != 0 {
-					t.Fatal("comment posted despite engine failure")
+				if len(f.comments.created) != 1 || !strings.Contains(f.comments.history[2], "Review interrupted") {
+					t.Fatal("failed review did not retire progress")
 				}
 			},
 		},
