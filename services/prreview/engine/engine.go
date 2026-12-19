@@ -20,8 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-
-	"golang.org/x/sync/errgroup"
+	"sync"
 
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/review"
@@ -56,16 +55,14 @@ func (Modulex) Review(ctx context.Context, dir, baseRef, headRef string) ([]prov
 	// the same diff range — run them concurrently instead of back-to-back,
 	// halving the wall-clock cost of this step on every hosted review.
 	results := make([]provenance.VerificationResult, 2)
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error {
-		results[0] = review.ScanSecrets(gctx, dir, baseRef, headRef)
-		return nil
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		results[0] = review.ScanSecrets(ctx, dir, baseRef, headRef)
 	})
-	g.Go(func() error {
-		results[1] = review.CheckProtectedPaths(gctx, dir, baseRef, headRef, protectedPaths)
-		return nil
+	wg.Go(func() {
+		results[1] = review.CheckProtectedPaths(ctx, dir, baseRef, headRef, protectedPaths)
 	})
-	_ = g.Wait() // both checks report their own StatusUnavailable/StatusFail; neither goroutine returns an error.
+	wg.Wait()
 
 	return results, nil
 }

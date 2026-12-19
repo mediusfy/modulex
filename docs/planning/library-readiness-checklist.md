@@ -163,7 +163,7 @@ not claim compile-time architectural enforcement that it does not provide.
 - [x] Use typed sentinel errors and contextual wrapping that preserves `errors.Is` behavior.
 - [x] Use constructor injection and validate required dependencies.
 - [x] Use `errgroup` or an equivalent structured-concurrency mechanism for supervised tasks.
-  - `Manager.waitForTasks` uses `golang.org/x/sync/errgroup` to await supervised
+  - `Manager.waitForTasks` uses `sync.WaitGroup.Go` to await supervised
     tasks concurrently while respecting the caller's deadline.
 - [x] Add spans to public operations when tracing is enabled, without forcing tracing into the core.
 - [x] Use table-driven tests and consumer-side interface segregation.
