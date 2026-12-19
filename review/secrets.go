@@ -52,22 +52,23 @@ var hunkHeaderPattern = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+)
 var strictGenericSecretPattern = regexp.MustCompile(`(?i)(key|token|password|secret)\s*(:=|[:=])\s*['"]([^\s'"]{6,})['"]`)
 
 // identifierLikeValue matches a short chain of alphanumeric words joined by
-// '-', '_', or '.' — the shape of a human-readable identifier ("pr-42-fix",
-// "my_feature_branch", or dotted member expressions like "group.status"), not
-// credential material. Real secrets are either long (so the < 16 length guard
-// in secretShapedValue keeps them flagged) or a single unbroken run of
-// characters (no separators, so this never matches). Found in practice:
-// `ticket_key="pr-42-fix"` and Vue `:key="group.status"` in consumer repos.
-var identifierLikeValue = regexp.MustCompile(`^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)+$`)
+// '-' or '_' — the shape of a human-readable identifier (e.g. pr-42-fix or
+// my_feature_branch), not credential material.
+var identifierLikeValue = regexp.MustCompile(`^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+$`)
+
+// memberExprLikeValue matches a short dotted member expression whose segments
+// start with an identifier character (e.g. group.status or user.id), not
+// credential material such as dotted password literals with numeric segments.
+var memberExprLikeValue = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9]*(?:\.[A-Za-z_][A-Za-z0-9]*)+$`)
 
 // secretShapedValue reports whether a value captured by
 // strictGenericSecretPattern actually looks like credential material: short
-// separator-joined word chains are identifiers, everything else keeps the
-// pattern's precision-tuned verdict. The "nosecret" marker remains the
-// escape hatch for deliberate secret-shaped fixtures this heuristic still
-// flags.
+// separator-joined word chains and dotted member expressions are identifiers,
+// everything else keeps the pattern's precision-tuned verdict. The "nosecret"
+// marker remains the escape hatch for deliberate secret-shaped fixtures this
+// heuristic still flags.
 func secretShapedValue(value string) bool {
-	return len(value) >= 16 || !identifierLikeValue.MatchString(value)
+	return len(value) >= 16 || (!identifierLikeValue.MatchString(value) && !memberExprLikeValue.MatchString(value))
 }
 
 // nosecretMarkerPattern matches a well-formed, trailing "// nosecret: <reason>"

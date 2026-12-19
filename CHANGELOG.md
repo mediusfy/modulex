@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Escaped the Mermaid reserved `end` keyword in `Manager.ExportDAG` (#190),
+  allowed short dotted member expressions in `review.ScanSecrets` (#167), and
+  switched `scripts/check-consumer-boundary.sh` to an import allowlist (#188).
 - Go coding standards & lint enforcement: wrapped `rollbackErr` with `%w` in
   `patchapply`, added exhaustive switch defaults in `modulex` and `verify`,
   fixed `godot` doc comments and `noctx` listener/command calls (`httpx`,

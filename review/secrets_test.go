@@ -557,6 +557,12 @@ func TestScanSecrets_LongSeparatorJoinedValueStillFlagged(t *testing.T) {
 			headFiles:  map[string]string{"conf.py": "api_key = \"prod-4f9a-1c2b-88ee-secret\"\n"},
 			wantStatus: provenance.StatusFail,
 		},
+		{
+			name:       "dotted password with numeric segment still flagged",
+			baseFiles:  map[string]string{"base.txt": "base\n"},
+			headFiles:  map[string]string{"conf.py": "password = \"s3cr3t.7\"\n"},
+			wantStatus: provenance.StatusFail,
+		},
 	}
 	runScanCases(t, tests)
 }
