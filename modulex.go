@@ -1169,6 +1169,15 @@ func (m *Manager) superviseTask(bgCtx context.Context, taskName string, handle *
 // byte-identical to before this safety check was added.
 var mermaidSafeIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
+// isMermaidSafeBareID reports whether name can be used verbatim as an
+// unquoted Mermaid node ID and label. In addition to matching
+// mermaidSafeIDPattern, it excludes the Mermaid reserved keyword "end"
+// (case-insensitively), which otherwise terminates a subgraph/flowchart block
+// and produces invalid Mermaid syntax.
+func isMermaidSafeBareID(name string) bool {
+	return mermaidSafeIDPattern.MatchString(name) && !strings.EqualFold(name, "end")
+}
+
 // mermaidNodeIDs assigns every distinct name in names a Mermaid node
 // identifier, in a single pass so it can safely be called once with the
 // union of every registered module's own name and every name any module's
@@ -1196,7 +1205,7 @@ var mermaidSafeIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 func mermaidNodeIDs(names []string) map[string]string {
 	reservedSafeIDs := make(map[string]bool, len(names))
 	for _, name := range names {
-		if mermaidSafeIDPattern.MatchString(name) {
+		if isMermaidSafeBareID(name) {
 			reservedSafeIDs[name] = true
 		}
 	}
@@ -1207,7 +1216,7 @@ func mermaidNodeIDs(names []string) map[string]string {
 		if _, exists := ids[name]; exists {
 			continue
 		}
-		if mermaidSafeIDPattern.MatchString(name) {
+		if isMermaidSafeBareID(name) {
 			ids[name] = name
 			continue
 		}
@@ -1247,7 +1256,7 @@ func mermaidEscapeLabel(name string) string {
 // "id[\"escaped label\"]" for a name containing Mermaid-significant
 // characters.
 func mermaidNode(id, name string) string {
-	if mermaidSafeIDPattern.MatchString(name) {
+	if isMermaidSafeBareID(name) {
 		return fmt.Sprintf("%s[%s]", id, name)
 	}
 	return fmt.Sprintf("%s[%q]", id, mermaidEscapeLabel(name))

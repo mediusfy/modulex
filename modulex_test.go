@@ -3091,6 +3091,31 @@ func TestExportDAGSyntheticIDsNeverCollideWithALiteralSafeName(t *testing.T) {
 	}
 }
 
+func TestExportDAGReservedMermaidKeywordEndUsesSyntheticID(t *testing.T) {
+	tests := []struct {
+		name       string
+		moduleName string
+	}{
+		{name: "lowercase end", moduleName: "end"},
+		{name: "uppercase END", moduleName: "END"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			manager := newTestManager(NewInMemoryEventBus())
+			require.NoError(t, manager.RegisterModule(newMockModule(t, mockModuleConfig{name: tt.moduleName})))
+			require.NoError(t, manager.RegisterModule(newMockModule(t, mockModuleConfig{name: "caller", deps: []string{tt.moduleName}})))
+
+			dag := manager.ExportDAG()
+
+			require.Contains(t, dag, fmt.Sprintf("    n0[%q]\n", tt.moduleName))
+			require.Contains(t, dag, "    caller --> n0\n")
+			require.NotContains(t, dag, fmt.Sprintf("    %s[%s]\n", tt.moduleName, tt.moduleName))
+		})
+	}
+}
+
 // registerStopRecorderPair registers module-a and module-b (depends on a) whose
 // Stop calls are appended to the returned slice. A non-empty startErrMsg makes
 // module-a's Start fail with that message.

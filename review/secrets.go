@@ -52,13 +52,13 @@ var hunkHeaderPattern = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+)
 var strictGenericSecretPattern = regexp.MustCompile(`(?i)(key|token|password|secret)\s*(:=|[:=])\s*['"]([^\s'"]{6,})['"]`)
 
 // identifierLikeValue matches a short chain of alphanumeric words joined by
-// '-' or '_' — the shape of a human-readable identifier ("pr-42-fix",
-// "my_feature_branch"), not credential material. Real secrets are either
-// long (so the < 16 length guard in secretShapedValue keeps them flagged) or
-// a single unbroken run of characters (no separators, so this never
-// matches). Found in practice: `ticket_key="pr-42-fix"` in a consumer
-// repository's tests flagged by the generic pattern above.
-var identifierLikeValue = regexp.MustCompile(`^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+$`)
+// '-', '_', or '.' — the shape of a human-readable identifier ("pr-42-fix",
+// "my_feature_branch", or dotted member expressions like "group.status"), not
+// credential material. Real secrets are either long (so the < 16 length guard
+// in secretShapedValue keeps them flagged) or a single unbroken run of
+// characters (no separators, so this never matches). Found in practice:
+// `ticket_key="pr-42-fix"` and Vue `:key="group.status"` in consumer repos.
+var identifierLikeValue = regexp.MustCompile(`^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)+$`)
 
 // secretShapedValue reports whether a value captured by
 // strictGenericSecretPattern actually looks like credential material: short
