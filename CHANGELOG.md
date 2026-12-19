@@ -7,11 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Hosted PR reviews update a single progress comment with check results, scoped risk, AI commentary and optional verification evidence.
-
 ### Added
-- Add comment-only PR Pipeline reviews through the pinned organization wrapper; keep existing CI and deterministic checks.
 
+- Hosted PR reviews update a single progress comment with check results, scoped risk, AI commentary and optional verification evidence.
+- Add comment-only PR Pipeline reviews through the pinned organization wrapper; keep existing CI and deterministic checks.
 - Docs: PR review adoption guide (`docs/planning/pr-review-adoption-guide.md`,
   linked from the README) — the native deterministic engine job plus optional
   Badger PR Review AI commentary (GitHub App or one-token YAML templates).
