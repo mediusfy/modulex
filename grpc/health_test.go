@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
@@ -188,6 +190,96 @@ func TestHealthServerReflectsLiveManagerState(t *testing.T) {
 			resp, err = server.Check(context.Background(), &healthpb.HealthCheckRequest{})
 			require.NoError(t, err)
 			assert.Equal(t, healthpb.HealthCheckResponse_NOT_SERVING, resp.GetStatus())
+		})
+	}
+}
+
+type mutableChecker struct {
+	mu     sync.RWMutex
+	health map[string]func(context.Context) error
+}
+
+func (c *mutableChecker) HealthChecks() map[string]func(context.Context) error {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make(map[string]func(context.Context) error, len(c.health))
+	for k, v := range c.health {
+		out[k] = v
+	}
+	return out
+}
+
+func (c *mutableChecker) ReadinessChecks() map[string]func(context.Context) error {
+	return nil
+}
+
+func (c *mutableChecker) setCheck(name string, fn func(context.Context) error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.health == nil {
+		c.health = make(map[string]func(context.Context) error)
+	}
+	c.health[name] = fn
+}
+
+type fakeWatchStream struct {
+	grpc.ServerStream
+	ctx  context.Context
+	sent chan healthpb.HealthCheckResponse_ServingStatus
+}
+
+func (s *fakeWatchStream) Context() context.Context { return s.ctx }
+
+func (s *fakeWatchStream) Send(resp *healthpb.HealthCheckResponse) error {
+	s.sent <- resp.GetStatus()
+	return nil
+}
+
+func TestHealthServerWatchReflectsNewlyRegisteredChecks(t *testing.T) {
+	tests := []struct {
+		name string
+	}{
+		{name: "watch picks up check added after stream starts"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			checker := &mutableChecker{}
+			server := grpcadapter.NewHealthServer(checker, grpcadapter.WithWatchInterval(10*time.Millisecond))
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			stream := &fakeWatchStream{
+				ctx:  ctx,
+				sent: make(chan healthpb.HealthCheckResponse_ServingStatus, 4),
+			}
+
+			errCh := make(chan error, 1)
+			go func() {
+				errCh <- server.Watch(&healthpb.HealthCheckRequest{}, stream)
+			}()
+
+			select {
+			case status := <-stream.sent:
+				assert.Equal(t, healthpb.HealthCheckResponse_SERVING, status)
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for initial SERVING status")
+			}
+
+			checker.setCheck("late-failing", func(context.Context) error {
+				return errors.New("broken")
+			})
+
+			select {
+			case status := <-stream.sent:
+				assert.Equal(t, healthpb.HealthCheckResponse_NOT_SERVING, status)
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for Watch to pick up newly registered check")
+			}
+
+			cancel()
+			assert.ErrorIs(t, <-errCh, context.Canceled)
 		})
 	}
 }
