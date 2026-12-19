@@ -1,0 +1,31 @@
+name: PR Pipeline
+
+# SECURITY: Use pull_request_target so GitHub executes the workflow definition
+# from the trusted default branch (main), preventing a PR author from modifying
+# this caller workflow to exfiltrate organization secrets. The reusable workflow
+# reads PR content via the API and must never execute untrusted PR-head code.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# GITHUB_TOKEN is intentionally read-only; review comments are posted via the
+# scoped GitHub App installation token passed in secrets below.
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-pipeline-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    # Skip draft PRs and fork PRs so untrusted fork heads never reach the
+    # secret-bearing reusable workflow.
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    uses: mediusfy/badger-pr-review/.github/workflows/org-pr-review.yml@812394746dc5949a6ca97f95068cfbc698cb1e83
+    secrets:
+      PR_PIPELINE_APP_ID: ${{ secrets.PR_PIPELINE_APP_ID }}
+      PR_PIPELINE_APP_PRIVATE_KEY: ${{ secrets.PR_PIPELINE_APP_PRIVATE_KEY }}
+      PR_PIPELINE_LITELLM_KEY: ${{ secrets.PR_PIPELINE_LITELLM_KEY }}
+      HCLOUD_RUNNER_TOKEN: ${{ secrets.HCLOUD_RUNNER_TOKEN }}
+      HCLOUD_RUNNER_GITHUB_PAT: ${{ secrets.HCLOUD_RUNNER_GITHUB_PAT }}
