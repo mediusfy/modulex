@@ -540,7 +540,9 @@ func TestScanSecrets_IdentifierLikeValuesAreNotFlagged(t *testing.T) {
 			name:      "identifier-shaped values",
 			baseFiles: map[string]string{"base.txt": "base\n"},
 			headFiles: map[string]string{"conf.py": "ticket_key=\"pr-42-fix\"\n" +
-				"branch_token = \"my_branch_v2\"\n"},
+				"branch_token = \"my_branch_v2\"\n",
+				"app.vue": "<Item :key=\"group.status\" />\n" +
+					"const ref = { token: \"user.id\" }\n"},
 			wantStatus: provenance.StatusPass,
 		},
 	}
@@ -553,6 +555,12 @@ func TestScanSecrets_LongSeparatorJoinedValueStillFlagged(t *testing.T) {
 			name:       "long separator-joined secret",
 			baseFiles:  map[string]string{"base.txt": "base\n"},
 			headFiles:  map[string]string{"conf.py": "api_key = \"prod-4f9a-1c2b-88ee-secret\"\n"},
+			wantStatus: provenance.StatusFail,
+		},
+		{
+			name:       "dotted password with numeric segment still flagged",
+			baseFiles:  map[string]string{"base.txt": "base\n"},
+			headFiles:  map[string]string{"conf.py": "password = \"s3cr3t.7\"\n"},
 			wantStatus: provenance.StatusFail,
 		},
 	}
