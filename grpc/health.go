@@ -118,18 +118,19 @@ func (h *HealthServer) Check(ctx context.Context, req *healthpb.HealthCheckReque
 // Watch implements grpc_health_v1.HealthServer. It sends the current status
 // immediately, then re-evaluates on an interval (see WithWatchInterval),
 // sending a new message only when the status changes, until the stream's
-// context is done.
+// context is done. Each tick re-queries the checker so checks registered after
+// Watch starts are reflected without restarting the stream.
 func (h *HealthServer) Watch(req *healthpb.HealthCheckRequest, stream healthpb.Health_WatchServer) error {
-	checks, err := h.checksFor(req.GetService())
-	if err != nil {
-		return err
-	}
-
 	ticker := time.NewTicker(h.watchInterval)
 	defer ticker.Stop()
 
 	lastStatus := healthpb.HealthCheckResponse_SERVICE_UNKNOWN
 	for {
+		checks, err := h.checksFor(req.GetService())
+		if err != nil {
+			return err
+		}
+
 		current := servingStatus(h.evaluateChecks(stream.Context(), checks))
 		if current != lastStatus {
 			if err := stream.Send(&healthpb.HealthCheckResponse{Status: current}); err != nil {

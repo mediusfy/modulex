@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Re-queried registered health/readiness checks on every `grpc.HealthServer.Watch`
+  tick so checks added after a stream starts are reflected (#189).
 - Escaped the Mermaid reserved `end` keyword in `Manager.ExportDAG` (#190),
   allowed short dotted member expressions in `review.ScanSecrets` (#167), and
   switched `scripts/check-consumer-boundary.sh` to an import allowlist (#188).
