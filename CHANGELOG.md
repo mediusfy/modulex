@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-20
+
 ### Changed
 
 - **BREAKING:** `contract.Load(root)` now returns `(*Contract, error)` instead
@@ -20,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Manager.waitForTasks` and `services/prreview/engine` where goroutines never
   return errors, removing the only external dependency from the core `modulex`
   package (#191).
+- Updated `README.md` and `docs/planning/pr-review-adoption-guide.md` for
+  first-class CodingWithOneCloud PR Pipeline integration, and removed stale
+  downstream/personal-email references across docs and test fixtures.
 
 ## [0.14.0] - 2026-12-19
 
