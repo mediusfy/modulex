@@ -10,6 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type typedNilErr struct{ msg string }
+
+func (e *typedNilErr) Error() string { return e.msg }
+
 func TestRun(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -37,7 +41,7 @@ func TestRun(t *testing.T) {
 				t.Helper()
 				assert.True(t, results["ok"].Passed())
 				assert.False(t, results["fail"].Passed())
-				assert.EqualError(t, results["fail"].Err, "boom")
+				assert.Equal(t, "boom", results["fail"].ErrMsg)
 				assert.True(t, results["nil"].NilCheck)
 				assert.False(t, results["nil"].Passed())
 				assert.True(t, results["panic"].Panicked)
@@ -59,6 +63,22 @@ func TestRun(t *testing.T) {
 				t.Helper()
 				require.Contains(t, results, "slow")
 				assert.ErrorIs(t, results["slow"].Err, context.DeadlineExceeded)
+			},
+		},
+		{
+			name: "typed-nil error panicking in Error() is recovered",
+			checks: map[string]func(context.Context) error{
+				"typed-nil": func(context.Context) error {
+					var e *typedNilErr
+					return e
+				},
+			},
+			timeout: time.Second,
+			wantOK:  false,
+			validate: func(t *testing.T, results map[string]Result) {
+				t.Helper()
+				assert.True(t, results["typed-nil"].Panicked)
+				assert.False(t, results["typed-nil"].Passed())
 			},
 		},
 	}

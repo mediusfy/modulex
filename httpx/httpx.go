@@ -107,7 +107,7 @@ func runChecks(ctx context.Context, checks map[string]func(context.Context) erro
 			}
 		case out.Err != nil:
 			if cfg.detailed {
-				results[name] = out.Err.Error()
+				results[name] = out.ErrMsg
 			} else {
 				results[name] = genericCheckFailureMessage
 				cfg.logger.Error("health check failed",

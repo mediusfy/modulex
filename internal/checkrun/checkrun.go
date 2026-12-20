@@ -11,6 +11,7 @@ import (
 // Result describes the outcome of a single health or readiness check.
 type Result struct {
 	Err      error
+	ErrMsg   string
 	Panic    any
 	Panicked bool
 	NilCheck bool
@@ -67,5 +68,8 @@ func runOne(ctx context.Context, check func(context.Context) error, timeout time
 	checkCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	return Result{Err: check(checkCtx)}
+	if err := check(checkCtx); err != nil {
+		return Result{Err: err, ErrMsg: err.Error()}
+	}
+	return Result{}
 }
