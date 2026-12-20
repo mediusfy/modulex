@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,9 +9,9 @@ import (
 	"testing"
 )
 
-// TestLoad covers the three outcomes Load distinguishes via (present, err)
-// — absent file, present-but-unparseable, and present-and-parsed — plus the
-// bad-root case, as rows of the same write-then-Load shape.
+// TestLoad covers the outcomes Load distinguishes via (*Contract, error)
+// — absent file (nil, nil), present-but-unparseable (nil, *ParseError), and
+// present-and-parsed (c, nil) — plus the bad-root case.
 func TestLoad(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -18,40 +19,32 @@ func TestLoad(t *testing.T) {
 		writeFile    bool
 		badRoot      bool // root itself does not exist
 		wantPresent  bool
-		wantErr      bool
+		wantParseErr bool
 		wantProtPath []string
 	}{
 		{
 			name:        "absent file is not an error",
 			writeFile:   false,
 			wantPresent: false,
-			wantErr:     false,
 		},
 		{
-			name:        "present but unparseable is an error",
-			writeFile:   true,
-			yaml:        "protected_paths: [oops\n",
-			wantPresent: true,
-			wantErr:     true,
+			name:         "present but unparseable returns ParseError",
+			writeFile:    true,
+			yaml:         "protected_paths: [oops\n",
+			wantPresent:  true,
+			wantParseErr: true,
 		},
 		{
 			name:         "present and parsed returns the contract",
 			writeFile:    true,
 			yaml:         "schema_version: \"1.0.0\"\nprotected_paths:\n  - go.mod\n",
 			wantPresent:  true,
-			wantErr:      false,
 			wantProtPath: []string{"go.mod"},
 		},
 		{
-			// Load cannot tell "root is valid but has no FileName" from
-			// "root itself doesn't exist" — both are ENOENT on the same
-			// ReadFile call — so it reports both as the ordinary absent
-			// case. A caller that must distinguish them (e.g. mcpserver's
-			// readContract) stats root itself before calling Load.
 			name:        "root itself missing is reported as absent, not an error",
 			badRoot:     true,
 			wantPresent: false,
-			wantErr:     false,
 		},
 	}
 
@@ -66,8 +59,8 @@ func TestLoad(t *testing.T) {
 				}
 			}
 
-			c, present, err := Load(root)
-			checkLoadResult(t, c, present, err, tt.wantPresent, tt.wantErr, tt.wantProtPath)
+			c, err := Load(root)
+			checkLoadResult(t, c, err, tt.wantPresent, tt.wantParseErr, tt.wantProtPath)
 		})
 	}
 }
@@ -89,12 +82,9 @@ func TestLoad_SymlinkToUnboundedSource(t *testing.T) {
 		t.Fatalf("Symlink: %v", err)
 	}
 
-	c, present, err := Load(root)
+	c, err := Load(root)
 	if c != nil {
 		t.Errorf("c = %+v, want nil", c)
-	}
-	if present {
-		t.Error("present = true, want false")
 	}
 	if err == nil {
 		t.Fatal("err = nil, want a non-regular-file error")
@@ -114,12 +104,9 @@ func TestLoad_OversizedFileIsRejected(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	c, present, err := Load(root)
+	c, err := Load(root)
 	if c != nil {
 		t.Errorf("c = %+v, want nil", c)
-	}
-	if present {
-		t.Error("present = true, want false")
 	}
 	if err == nil {
 		t.Fatal("err = nil, want a size-limit error")
@@ -129,19 +116,24 @@ func TestLoad_OversizedFileIsRejected(t *testing.T) {
 	}
 }
 
-func checkLoadResult(t *testing.T, c *Contract, present bool, err error, wantPresent, wantErr bool, wantProtPath []string) {
+func checkLoadResult(t *testing.T, c *Contract, err error, wantPresent, wantParseErr bool, wantProtPath []string) {
 	t.Helper()
-	if present != wantPresent {
-		t.Errorf("present = %v, want %v", present, wantPresent)
+	var parseErr *ParseError
+	isParseErr := errors.As(err, &parseErr)
+	if isParseErr != wantParseErr {
+		t.Errorf("errors.As(*ParseError) = %v (err=%v), want %v", isParseErr, err, wantParseErr)
 	}
-	if (err != nil) != wantErr {
-		t.Errorf("err = %v, wantErr %v", err, wantErr)
-	}
-	if wantErr || !wantPresent {
+	if wantParseErr || !wantPresent {
 		if c != nil {
 			t.Errorf("c = %+v, want nil", c)
 		}
+		if !wantPresent && err != nil {
+			t.Errorf("err = %v, want nil for absent contract", err)
+		}
 		return
+	}
+	if err != nil {
+		t.Fatalf("unexpected err = %v", err)
 	}
 	if c == nil {
 		t.Fatal("c = nil, want a parsed contract")

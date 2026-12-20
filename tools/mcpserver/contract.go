@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -71,20 +72,21 @@ func readContract(root string) (ReadContractOut, error) {
 		return ReadContractOut{}, fmt.Errorf("read_contract: root %q is not a directory", root)
 	}
 
-	c, present, err := contract.Load(resolvedRoot)
-	if !present {
-		if err != nil {
-			return ReadContractOut{}, err
-		}
-		return ReadContractOut{Present: false}, nil
-	}
+	c, err := contract.Load(resolvedRoot)
 	if err != nil {
-		// Present but unparseable: contract.Load's error already names the
-		// file and wraps the underlying YAML error.
-		return ReadContractOut{
-			Present:          true,
-			ValidationErrors: []string{err.Error()},
-		}, nil
+		var parseErr *contract.ParseError
+		if errors.As(err, &parseErr) {
+			// Present but unparseable: contract.Load's error already names the
+			// file and wraps the underlying YAML error.
+			return ReadContractOut{
+				Present:          true,
+				ValidationErrors: []string{err.Error()},
+			}, nil
+		}
+		return ReadContractOut{}, err
+	}
+	if c == nil {
+		return ReadContractOut{Present: false}, nil
 	}
 
 	if err := c.Validate(); err != nil {

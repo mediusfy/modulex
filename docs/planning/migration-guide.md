@@ -324,6 +324,17 @@ Replace reassignment in tests with a wrapped error, and any code that took a
 sentinel's address with the value itself. Run `make check-api-compat` against
 `v0.12.0` for the complete list of the 45 affected identifiers.
 
+## Migrating `contract.Load` (`(*Contract, error)`)
+
+`contract.Load(root string)` now returns `(*Contract, error)` instead of
+`(c *Contract, present bool, err error)`:
+
+- `(nil, nil)` means `modulex.agent.yaml` is absent.
+- `(nil, *contract.ParseError)` means the file is present but failed YAML parsing
+  (inspect with `var pe *contract.ParseError; errors.As(err, &pe)`).
+- `(nil, err)` means an I/O, non-regular-file, or size-limit error.
+- `(c, nil)` means the contract was read and parsed.
+
 ## General upgrade checklist
 
 1. Update imports for any moved adapters.

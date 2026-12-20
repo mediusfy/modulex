@@ -30,11 +30,11 @@ import (
 // nothing useful to do without a contract, so a missing or invalid file is
 // a plain error, not a normal outcome for this CLI to model in its output.
 func LoadContract(root string) (contract.Contract, error) {
-	c, present, err := contract.Load(root)
+	c, err := contract.Load(root)
 	if err != nil {
 		return contract.Contract{}, err
 	}
-	if !present {
+	if c == nil {
 		path := filepath.Join(root, contract.FileName)
 		return contract.Contract{}, fmt.Errorf("reading %s: %w", path, os.ErrNotExist)
 	}
@@ -342,18 +342,20 @@ func Doctor(root string) (DoctorReport, error) {
 		Tools:     repo.Tools,
 	}
 
-	c, present, err := contract.Load(root)
-	if !present {
-		if err != nil {
-			return DoctorReport{}, err
+	c, err := contract.Load(root)
+	if err != nil {
+		var parseErr *contract.ParseError
+		if errors.As(err, &parseErr) {
+			rep.ContractPresent = true
+			rep.ContractError = fmt.Sprintf("parse: %v", err)
+			return rep, nil
 		}
+		return DoctorReport{}, err
+	}
+	if c == nil {
 		return rep, nil
 	}
 	rep.ContractPresent = true
-	if err != nil {
-		rep.ContractError = fmt.Sprintf("parse: %v", err)
-		return rep, nil
-	}
 
 	rep.Projects = len(c.Projects)
 	rep.Commands = len(c.Commands)
