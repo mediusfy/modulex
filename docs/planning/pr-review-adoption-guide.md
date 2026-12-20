@@ -9,7 +9,7 @@ There are two complementary layers. Adopt either or both:
 | Layer | What it does | Where it runs | Secrets needed |
 |---|---|---|---|
 | **Deterministic engine** (modulex) | Runs your repo's declared checks (boundaries, protected paths, secrets scan, changelog, your `make` targets) against the PR diff and posts a provenance envelope | Your CI, from the PR head — same trust model as the rest of CI | None |
-| **CodingWithOneCloud PR Pipeline** | Multi-agent AI review (architecture, security, logic, tests) that reads the diff and posts structured findings and summaries to the PR | Organization reusable workflow (`pull_request_target` on GitHub) or GitHub App integration | Organization runner/app secrets (never exposed to `pull_request` fork heads) |
+| **CodingWithOneCloud PR Pipeline** | Multi-agent AI review (architecture, security, logic, tests) that reads the diff and posts structured findings and summaries to the PR | CodingWithOneCloud GitHub App / dispatch flow (all repos) or org reusable workflow (internal org repos) | GitHub App installation (external repos) or org runner/app secrets (internal org repos) |
 
 The deterministic engine is exact and enforces the rules declared in
 `modulex.agent.yaml`; the **CodingWithOneCloud PR Pipeline** reads intent,
@@ -37,9 +37,17 @@ GitLab/Azure equivalents follow the same shape (build the CLI, run
 
 ## 2. CodingWithOneCloud PR Pipeline (first-class AI review integration)
 
-**Reusable workflow path (recommended for GitHub):** copy
-[`.github/workflows/pr-pipeline.yml`](https://github.com/mediusfy/modulex/blob/main/.github/workflows/pr-pipeline.yml)
-into your repository. Key security and integration considerations:
+**External & public repositories (GitHub App / dispatch flow):** install the
+**CodingWithOneCloud PR Pipeline** GitHub App on your repository. Per ADR-0035,
+GitHub does not allow public callers to resolve a private organization's
+reusable workflow, so external repositories receive AI commentary via the App
+dispatch flow rather than a `uses:` caller workflow. Reviews arrive
+comment-only by default, with optional merge-gate enforcement once calibrated.
+
+**Private organization repositories (reusable workflow path):** for internal
+repositories within the organization, use a reviewed reusable-workflow caller
+that pins a compatible org wrapper (one that accepts `pull_request_target`)
+by full 40-character commit SHA and follows these security invariants:
 
 - **Trigger with `pull_request_target`, never `pull_request`, when passing
   secrets:** GitHub executes `pull_request_target` from the trusted default
@@ -51,13 +59,7 @@ into your repository. Key security and integration considerations:
 - **Least-privilege token:** declare `permissions: contents: read` at the top
   level; review comments are written via the scoped GitHub App installation
   token rather than broadening `GITHUB_TOKEN`.
-- **Full-SHA pinning & concurrency:** pin the reusable workflow to a full
-  40-character commit SHA and set a per-PR `concurrency` group with
-  `cancel-in-progress: true` so rapid pushes supersede stale runs.
-- **Contract-aware reviews:** keep `modulex.agent.yaml` and `AGENTS.md`
-  current so the CodingWithOneCloud PR Pipeline can align its review with your
+- **Concurrency & contract alignment:** set a per-PR `concurrency` group with
+  `cancel-in-progress: true`, and keep `modulex.agent.yaml` and `AGENTS.md`
+  current so the CodingWithOneCloud PR Pipeline aligns its review with your
   declared module boundaries, protected paths, and verification commands.
-
-**GitHub App path:** install the **CodingWithOneCloud PR Pipeline** GitHub
-App on your repository for comment-only reviews by default, with optional
-merge-gate enforcement once calibrated.
