@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING:** `contract.Load(root)` now returns `(*Contract, error)` instead
+  of `(*Contract, bool, error)`, returning `(nil, nil)` when absent and
+  `*contract.ParseError` when present but unparseable (#191).
+- Extracted shared `internal/checkrun` health-check runner (concurrent execution,
+  per-check timeout, nil-check guard, panic recovery) used by both `httpx` and
+  `grpc` (#192), added `services/prreview/engine` adversarial test table, and
+  pinned `services/prreview/Dockerfile` base images by digest.
 - Replaced `golang.org/x/sync/errgroup` with stdlib `sync.WaitGroup.Go` in
   `Manager.waitForTasks` and `services/prreview/engine` where goroutines never
   return errors, removing the only external dependency from the core `modulex`

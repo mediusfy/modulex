@@ -11,10 +11,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/internal/checkrun"
 )
 
 const defaultCheckTimeout = 5 * time.Second
@@ -90,68 +90,34 @@ type checkResponse struct {
 }
 
 func runChecks(ctx context.Context, checks map[string]func(context.Context) error, cfg *handlerConfig) (map[string]string, bool) {
-	results := make(map[string]string, len(checks))
-	allOK := true
+	outcomes, allOK := checkrun.Run(ctx, checks, defaultCheckTimeout)
+	results := make(map[string]string, len(outcomes))
 
-	if len(checks) == 0 {
-		return results, true
+	for name, out := range outcomes {
+		switch {
+		case out.NilCheck:
+			results[name] = "check function is nil"
+		case out.Panicked:
+			if cfg.detailed {
+				results[name] = fmt.Sprintf("panic: %v", out.Panic)
+			} else {
+				results[name] = genericCheckFailureMessage
+				cfg.logger.Error("health check panicked",
+					slog.String(logKeyCheck, name), slog.Any(logKeyPanic, out.Panic))
+			}
+		case out.Err != nil:
+			if cfg.detailed {
+				results[name] = out.Err.Error()
+			} else {
+				results[name] = genericCheckFailureMessage
+				cfg.logger.Error("health check failed",
+					slog.String(logKeyCheck, name), slog.Any(logKeyError, out.Err))
+			}
+		default:
+			results[name] = "ok"
+		}
 	}
 
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	wg.Add(len(checks))
-
-	for name, check := range checks {
-		go func(name string, check func(context.Context) error) {
-			defer wg.Done()
-			defer func() {
-				if r := recover(); r != nil {
-					result := genericCheckFailureMessage
-					if cfg.detailed {
-						result = fmt.Sprintf("panic: %v", r)
-					} else {
-						cfg.logger.Error("health check panicked",
-							slog.String(logKeyCheck, name), slog.Any(logKeyPanic, r))
-					}
-					mu.Lock()
-					results[name] = result
-					allOK = false
-					mu.Unlock()
-				}
-			}()
-
-			// WithTimeout derives from ctx and automatically enforces whichever
-			// deadline is shorter (the parent ctx deadline or defaultCheckTimeout).
-			checkCtx, cancel := context.WithTimeout(ctx, defaultCheckTimeout)
-			defer cancel()
-
-			result := "ok"
-			passed := true
-
-			if check == nil {
-				result = "check function is nil"
-				passed = false
-			} else if err := check(checkCtx); err != nil {
-				if cfg.detailed {
-					result = err.Error()
-				} else {
-					result = genericCheckFailureMessage
-					cfg.logger.Error("health check failed",
-						slog.String(logKeyCheck, name), slog.Any(logKeyError, err))
-				}
-				passed = false
-			}
-
-			mu.Lock()
-			results[name] = result
-			if !passed {
-				allOK = false
-			}
-			mu.Unlock()
-		}(name, check)
-	}
-
-	wg.Wait()
 	return results, allOK
 }
 

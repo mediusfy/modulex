@@ -24,6 +24,22 @@ const FileName = "modulex.agent.yaml"
 // legitimate contract file.
 const maxFileSize = 1 << 20 // 1 MiB
 
+// ParseError indicates that FileName exists and was read, but failed to
+// unmarshal as YAML into Contract's shape. Callers can distinguish a
+// present-but-malformed contract from an I/O or regular-file error via
+// errors.As(err, &parseErr).
+type ParseError struct {
+	Err error
+}
+
+func (e *ParseError) Error() string {
+	return fmt.Sprintf("parsing %s: %v", FileName, e.Err)
+}
+
+func (e *ParseError) Unwrap() error {
+	return e.Err
+}
+
 // Load reads <root>/FileName and unmarshals it into a Contract. It never
 // calls Validate — schema validation is a separate, caller-chosen step
 // (some callers want a hard failure on an invalid contract, some want to
@@ -32,23 +48,14 @@ const maxFileSize = 1 << 20 // 1 MiB
 // unrelated reason can still declare protected paths that must be
 // enforced).
 //
-// present is false only when the file does not exist at all — that is
-// always a normal, error-free outcome. This includes the case where root
-// itself doesn't exist: os.ReadFile reports the same ENOENT for a missing
-// parent directory as for a missing file, so Load cannot and does not
-// distinguish "root is valid but has no FileName" from "root itself
-// doesn't exist" — both report present=false, err=nil. A caller that must
-// tell them apart (e.g. mcpserver's readContract) stats root itself
-// before calling Load. Every other combination sets err:
-//
-//   - present=false, err!=nil: the file could not even be read for a
-//     reason other than ENOENT (e.g. a permission error, or the path is a
-//     symlink/FIFO/device rather than a regular file, or its contents
-//     exceed maxFileSize) — not the normal "no contract" state.
-//   - present=true, err!=nil: the file exists but failed to unmarshal as
-//     YAML into Contract's shape. c is nil.
-//   - present=true, err==nil: the file was read and parsed; c is non-nil.
-func Load(root string) (c *Contract, present bool, err error) {
+// Return states:
+//   - (nil, nil): FileName does not exist (including when root itself does not
+//     exist; callers that must distinguish them stat root before calling Load).
+//   - (nil, *ParseError): FileName exists and was read, but failed YAML parsing.
+//   - (nil, err): FileName could not be read (permission error, symlink/FIFO/
+//     device rather than a regular file, or exceeds maxFileSize).
+//   - (c, nil): FileName was read and parsed; c is non-nil.
+func Load(root string) (*Contract, error) {
 	path := filepath.Join(root, FileName)
 
 	// Lstat, not Stat: a symlink's own mode is never IsRegular, so this
@@ -56,37 +63,33 @@ func Load(root string) (c *Contract, present bool, err error) {
 	// without following it — the read below never touches the target.
 	info, statErr := os.Lstat(path)
 	if errors.Is(statErr, os.ErrNotExist) {
-		return nil, false, nil
+		return nil, nil
 	}
 	if statErr != nil {
-		return nil, false, fmt.Errorf("reading %s: %w", FileName, statErr)
+		return nil, fmt.Errorf("reading %s: %w", FileName, statErr)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, false, fmt.Errorf("reading %s: refusing to read non-regular file (mode %v)", FileName, info.Mode())
+		return nil, fmt.Errorf("reading %s: refusing to read non-regular file (mode %v)", FileName, info.Mode())
 	}
 
 	f, openErr := os.Open(path)
 	if errors.Is(openErr, os.ErrNotExist) {
-		return nil, false, nil
+		return nil, nil
 	}
 	if openErr != nil {
-		return nil, false, fmt.Errorf("reading %s: %w", FileName, openErr)
+		return nil, fmt.Errorf("reading %s: %w", FileName, openErr)
 	}
 	defer func() { _ = f.Close() }()
 
 	data, readErr := io.ReadAll(io.LimitReader(f, maxFileSize+1))
 	if readErr != nil {
-		return nil, false, fmt.Errorf("reading %s: %w", FileName, readErr)
+		return nil, fmt.Errorf("reading %s: %w", FileName, readErr)
 	}
 	if len(data) > maxFileSize {
-		return nil, false, fmt.Errorf("reading %s: exceeds %d byte limit", FileName, maxFileSize)
+		return nil, fmt.Errorf("reading %s: exceeds %d byte limit", FileName, maxFileSize)
 	}
 
-	parsed, unmarshalErr := Unmarshal(data)
-	if unmarshalErr != nil {
-		return nil, true, unmarshalErr
-	}
-	return parsed, true, nil
+	return Unmarshal(data)
 }
 
 // Unmarshal parses data — the contents of a FileName file — into a
@@ -97,7 +100,7 @@ func Load(root string) (c *Contract, present bool, err error) {
 func Unmarshal(data []byte) (*Contract, error) {
 	var parsed Contract
 	if err := yaml.Unmarshal(data, &parsed); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", FileName, err)
+		return nil, &ParseError{Err: err}
 	}
 	return &parsed, nil
 }
