@@ -32,7 +32,7 @@ func TestApprove_VisibleToAnIndependentFileStoreLoad(t *testing.T) {
 			name:       "grant is visible to a separate FileStore load",
 			action:     "make-release",
 			resource:   "v1.2.0",
-			approvedBy: "drew@jocham.io",
+			approvedBy: "reviewer@example.com",
 			ttl:        10 * time.Minute,
 			want:       provenance.StatusPass,
 		},
@@ -68,7 +68,7 @@ func TestApprove_RejectsEmptyAction(t *testing.T) {
 		approvedBy string
 		ttl        time.Duration
 	}{
-		{name: "empty action", action: "", resource: "", approvedBy: "drew@jocham.io", ttl: time.Minute},
+		{name: "empty action", action: "", resource: "", approvedBy: "reviewer@example.com", ttl: time.Minute},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add comment-only PR Pipeline reviews through the pinned organization wrapper; keep existing CI and deterministic checks.
 - Docs: PR review adoption guide (`docs/planning/pr-review-adoption-guide.md`,
   linked from the README) — the native deterministic engine job plus optional
-  Badger PR Review AI commentary (GitHub App or one-token YAML templates).
+  CodingWithOneCloud PR Pipeline AI commentary (GitHub App or reusable workflow).
 
 ### Fixed
 
@@ -536,7 +536,7 @@ No public API changes; this is a dependency, CI and tooling patch release.
   reusable workflow, and pr_pipeline is staying private (ADR-0035's
   2026-08-21 addendum). The deterministic review engine now runs natively
   in this repository's CI — built from the checkout, no secrets — with AI
-  commentary delivered via the badger App dispatch instead. The engine job
+  commentary delivered via the CodingWithOneCloud PR Pipeline dispatch instead. The engine job
   gates the PR on every check except protected-paths, whose hits surface
   as reviewer warnings instead (a protected-path change requires human
   approval, and approving the PR is that approval; the check already
@@ -743,7 +743,7 @@ No public API changes; this is a dependency, CI and tooling patch release.
 
 - `app.WithPreStop`/`app.WithPostStop`: hooks that run immediately before
   and after `modulex.Manager.StopModules` inside `app.Run`, sharing its
-  shutdown-timeout context. Addresses real feedback from Badger's `v0.7.0`
+  shutdown-timeout context. Addresses real feedback from `v0.7.0` downstream service adoption
   adoption review: `cmd/server`'s shutdown is a three-step
   `app.Shutdown` → `StopModules` → `tracer.Shutdown` sequence that
   `app.Run` previously had no way to express, since it only ever called
@@ -865,15 +865,15 @@ No public API changes; this is a dependency, CI and tooling patch release.
 
 ### Docs
 
-- `docs/planning/badger-adoption-guide.md`: added an "Adoption validation"
+- Added an "Adoption validation"
   section (Jira MOD-59, per ADR-0031's adoption-validation roadmap item)
-  documenting real Badger `web/backend` usage — build/vet/`-race`
+  documenting real downstream Go service `web/backend` usage — build/vet/`-race`
   test/lint results (all passing) and a capability-by-capability adoption
   status table, distinguishing genuine low-risk next steps (`app.Run`,
   `WithTypedConfig[T]` are unused but would be drop-in replacements for
-  existing hand-written equivalents) from intentional scope gaps (Badger's
-  own broader `pkg/broker` covers messaging; Modulex deliberately does not
-  aim to replace it).
+  existing hand-written equivalents) from intentional scope gaps (broader
+  broker adapters cover messaging; Modulex deliberately does not aim to replace
+  them).
 
 ### Fixed
 

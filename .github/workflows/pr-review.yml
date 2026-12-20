@@ -4,9 +4,9 @@ name: PR Review
 # source (ADR-0035, 2026-08-21 addendum): pr_pipeline stays private, and
 # GitHub refuses a public caller resolving a private repo's reusable
 # workflow ("workflow was not found", verified empirically), so modulex does
-# not call pr_pipeline at all. The AI commentary layer arrives separately
-# via the badger App's repository_dispatch flow (pr_pipeline's
-# pr-review-dispatch.yml), which needs no cross-repo workflow resolution.
+# not call pr_pipeline at all. The AI commentary layer arrives separately via
+# the CodingWithOneCloud PR Pipeline (pr-pipeline.yml / GitHub App dispatch),
+# which needs no cross-repo workflow resolution.
 #
 # This job needs no secrets and holds a read-only token, so it runs on fork
 # PRs too — it executes the repository's own make targets from the PR head,

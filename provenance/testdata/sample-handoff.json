@@ -124,7 +124,7 @@
   "approvals": [
     {
       "action": "push",
-      "approved_by": "drew@jocham.io",
+      "approved_by": "reviewer@example.com",
       "approved_at": "2026-07-29T15:04:05Z",
       "notes": "reviewed diff and verification output before approving push"
     }

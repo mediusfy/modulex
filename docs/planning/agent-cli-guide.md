@@ -84,8 +84,8 @@ to `-approved-by`, valid for `-ttl` (default 10 minutes), by writing to
 blocked check.
 
 ```console
-$ modulex agent approve -action make-release -approved-by drew@jocham.io -ttl 5m
-granted: Grant{token_hash=... scope=make-release approved_by=drew@jocham.io ...}
+$ modulex agent approve -action make-release -approved-by reviewer@example.com -ttl 5m
+granted: Grant{token_hash=... scope=make-release approved_by=reviewer@example.com ...}
 token (sensitive — do not share or log this): 4f9c2e...
 ```
 

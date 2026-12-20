@@ -1,19 +1,20 @@
-# PR reviews for your repository (modulex + Badger)
+# PR reviews for your repository (modulex + CodingWithOneCloud PR Pipeline)
 
-Status: living guide — 2026-11-29. Audience: teams that use modulex in their
-own repositories and want automated pull-request review.
+Status: living guide — 2026-12-20. Audience: teams that use modulex in their
+own repositories and want automated pull-request review with first-class
+**CodingWithOneCloud PR Pipeline** integration.
 
-There are two independent layers. Adopt either or both:
+There are two complementary layers. Adopt either or both:
 
 | Layer | What it does | Where it runs | Secrets needed |
 |---|---|---|---|
 | **Deterministic engine** (modulex) | Runs your repo's declared checks (boundaries, protected paths, secrets scan, changelog, your `make` targets) against the PR diff and posts a provenance envelope | Your CI, from the PR head — same trust model as the rest of CI | None |
-| **AI commentary** (Badger PR Review) | An injection-hardened LLM crew reviews the diff and posts one atomic review (blockers/suggestions) to the PR | Badger's infrastructure; PR content is read as inert text, never executed | One Badger org service token (YAML path) or none (GitHub App path) |
+| **CodingWithOneCloud PR Pipeline** | Multi-agent AI review (architecture, security, logic, tests) that reads the diff and posts structured findings and summaries to the PR | Organization reusable workflow (`pull_request_target` on GitHub) or GitHub App integration | Organization runner/app secrets (never exposed to `pull_request` fork heads) |
 
-The engine is precise but only knows the rules you declare; the AI layer
-reads intent and catches what rules cannot express. They do not overlap:
-modulex never calls the AI pipeline, and the AI pipeline never runs your
-code (ADR-0035, 2026-08-21 addendum).
+The deterministic engine is exact and enforces the rules declared in
+`modulex.agent.yaml`; the **CodingWithOneCloud PR Pipeline** reads intent,
+catches cross-file design or security issues rules cannot express, and
+consumes the repository's modulex contract without executing untrusted PR code.
 
 ## 1. Deterministic engine (no secrets, works on fork PRs)
 
@@ -25,7 +26,7 @@ into your repository and adjust:
    boundaries, protected paths, verification commands). See the
    [agent repository contract guide](agent-repository-contract-guide.md).
 2. The job builds the CLI from a modulex checkout and runs
-   `modulex agent handoff -base origin/<base> -head HEAD`. It executes YOUR
+   `modulex agent handoff -base origin/<base> -head HEAD`. It executes your
    repo's `make` targets from the PR head — exactly what your CI already
    does, so it needs no secrets and holds a read-only token.
 3. Pin the modulex checkout to a release tag or commit SHA; bump
@@ -34,32 +35,29 @@ into your repository and adjust:
 GitLab/Azure equivalents follow the same shape (build the CLI, run
 `agent handoff`); the engine is host-agnostic.
 
-## 2. AI commentary (Badger PR Review)
+## 2. CodingWithOneCloud PR Pipeline (first-class AI review integration)
 
-**Zero-YAML path (GitHub):** install the **Badger PR Review** GitHub App on
-your org/repo and connect it in Badger. Reviews arrive automatically on
-every PR — comment-only by default, blocking merge-gate mode is a per-repo
-opt-in once you trust the reviewer.
+**Reusable workflow path (recommended for GitHub):** copy
+[`.github/workflows/pr-pipeline.yml`](https://github.com/mediusfy/modulex/blob/main/.github/workflows/pr-pipeline.yml)
+into your repository. Key security and integration considerations:
 
-**YAML path (GitHub, GitLab, Azure DevOps):** for teams that want the review
-inside a pipeline they control, copy the thin template for your host from
-[`mediusfy/badger-pr-review`](https://github.com/mediusfy/badger-pr-review)
-and store one secret — a Badger org service token with the `reviews:submit`
-scope. The template makes a single HTTPS call
-(`POST /api/v1/reviews/trigger`); Badger fetches the diff with a short-lived
-per-run credential and posts the review to the PR. You hold no LLM keys and
-no git-host PATs.
+- **Trigger with `pull_request_target`, never `pull_request`, when passing
+  secrets:** GitHub executes `pull_request_target` from the trusted default
+  branch (`main`), so a PR author cannot alter the caller workflow to
+  exfiltrate organization credentials.
+- **Gate out drafts and forks:** keep the job-level guard
+  `!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository`
+  so untrusted fork PRs never reach secret-bearing jobs.
+- **Least-privilege token:** declare `permissions: contents: read` at the top
+  level; review comments are written via the scoped GitHub App installation
+  token rather than broadening `GITHUB_TOKEN`.
+- **Full-SHA pinning & concurrency:** pin the reusable workflow to a full
+  40-character commit SHA and set a per-PR `concurrency` group with
+  `cancel-in-progress: true` so rapid pushes supersede stale runs.
+- **Contract-aware reviews:** keep `modulex.agent.yaml` and `AGENTS.md`
+  current so the CodingWithOneCloud PR Pipeline can align its review with your
+  declared module boundaries, protected paths, and verification commands.
 
-Pick one trigger path per repo (App *or* YAML) to avoid double reviews; the
-YAML path works with automatic reviews turned off.
-
-Reviews are metered in credits (one per run); new orgs get a signup grant
-and a monthly free tier. Results are also readable via
-`GET /api/v1/reviews` with a `reviews:read` token.
-
-## What this guide does not cover
-
-- Running the AI crew yourself: the pipeline (`mediusfy/pr_pipeline`) is
-  private by design (ADR-0035 addendum); Badger is the only broker.
-- Editor integrations (VS Code / IntelliJ): tracked separately in
-  pr_pipeline's ADR-0002 Decision 3.
+**GitHub App path:** install the **CodingWithOneCloud PR Pipeline** GitHub
+App on your repository for comment-only reviews by default, with optional
+merge-gate enforcement once calibrated.

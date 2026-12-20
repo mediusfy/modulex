@@ -408,14 +408,14 @@ Revised delivery for each consumer:
   `## [Unreleased]` CHANGELOG edits via `changelogEditIsWithinUnreleased`,
   non-retract go.mod edits), so warnings appear only on genuinely
   sensitive paths like workflow files. AI commentary arrives via the
-  badger App's
+  CodingWithOneCloud PR Pipeline App's
   `repository_dispatch` flow (`pr_pipeline`'s `pr-review-dispatch.yml`),
   which reviews any repository the App is installed on regardless of
   visibility.
 - **Private org repositories (e.g. coding_pipeline)**: call the reusable
   workflow as designed. `pr_pipeline`'s Actions access policy was set to
   "organization" (2026-08-21) to permit exactly this.
-- **External/customer repositories**: unchanged — the badger dispatch flow.
+- **External/customer repositories**: unchanged — the CodingWithOneCloud PR Pipeline dispatch flow.
 
 The engine job that PR #4 added to `pr-review-reusable.yml` remains correct
 for private callers; modulex simply is not one of them.

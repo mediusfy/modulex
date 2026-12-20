@@ -382,9 +382,9 @@ Every feature module using `modulex` must reside in its own package and strictly
 ## PR Reviews for Your Repository
 
 Using modulex in your own repo? You can run the deterministic review engine
-natively in your CI (no secrets, fork-PR safe) and optionally add AI review
-commentary via Badger PR Review — one YAML file and one token, on GitHub,
-GitLab or Azure DevOps. See the
+natively in your CI (no secrets, fork-PR safe) and pair it with the
+**CodingWithOneCloud PR Pipeline** for comment-only or gated AI review
+commentary. See the
 [PR review adoption guide](./docs/planning/pr-review-adoption-guide.md).
 
 ## Getting Started
@@ -810,7 +810,6 @@ Details: [Agent Pointcuts Guide](./docs/planning/agent-pointcuts-guide.md).
 - [Agent Repository Contract Guide](./docs/planning/agent-repository-contract-guide.md)
 - [Agent Safety Policy](./docs/planning/agent-safety-policy.md)
 - [Agent Verification Guide](./docs/planning/agent-verification-guide.md)
-- [Badger Adoption Guide](./docs/planning/badger-adoption-guide.md)
 - [Compatibility Policy](./COMPATIBILITY.md)
 - [Comparison with Alternatives](./docs/planning/comparison-with-alternatives.md)
 - [Diagnostics Guide](./docs/planning/diagnostics-guide.md)
