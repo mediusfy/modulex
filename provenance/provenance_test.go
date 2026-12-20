@@ -65,7 +65,7 @@ func validEnvelope() Envelope {
 		Approvals: []Approval{
 			{
 				Action:     "push",
-				ApprovedBy: "drew@jocham.io",
+				ApprovedBy: "reviewer@example.com",
 				ApprovedAt: time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC),
 				Notes:      "reviewed diff manually",
 			},

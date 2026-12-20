@@ -148,7 +148,7 @@ The **only supported way to create a `Grant`** is `Broker.Grant`:
 ```go
 grant, err := b.Grant(
     approval.Scope{Action: "push", Resource: "release/v1.2.0"},
-    "drew@jocham.io",
+    "reviewer@example.com",
     10*time.Minute,
 )
 ```
@@ -403,7 +403,7 @@ func main() {
     scope := approval.Scope{Action: "push", Resource: "release/v1.2.0"}
 
     // A human approves this specific action for the next 10 minutes.
-    grant, err := b.Grant(scope, "drew@jocham.io", 10*time.Minute)
+    grant, err := b.Grant(scope, "reviewer@example.com", 10*time.Minute)
     if err != nil {
         panic(err)
     }

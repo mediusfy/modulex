@@ -74,7 +74,7 @@ func TestGrant_StringNeverIncludesRawToken(t *testing.T) {
 					Token:      "super-secret-raw-token-value", // nosecret: fake token fixture
 					TokenHash:  "abc123",
 					Scope:      Scope{Action: "push", Resource: "main"},
-					ApprovedBy: "drew@jocham.io",
+					ApprovedBy: "reviewer@example.com",
 					ApprovedAt: time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC),
 					ExpiresAt:  time.Date(2026, 7, 29, 12, 10, 0, 0, time.UTC),
 				}
@@ -159,7 +159,7 @@ func TestGrant_ToProvenanceApproval(t *testing.T) {
 					Token:      "raw-token-should-not-appear", // nosecret: fake token fixture
 					TokenHash:  "deadbeef",
 					Scope:      Scope{Action: "release", Resource: "v1.2.0"},
-					ApprovedBy: "drew@jocham.io",
+					ApprovedBy: "reviewer@example.com",
 					ApprovedAt: approvedAt,
 				}
 
@@ -167,8 +167,8 @@ func TestGrant_ToProvenanceApproval(t *testing.T) {
 				if pa.Action != "release" {
 					t.Errorf("Action = %q, want %q", pa.Action, "release")
 				}
-				if pa.ApprovedBy != "drew@jocham.io" {
-					t.Errorf("ApprovedBy = %q, want %q", pa.ApprovedBy, "drew@jocham.io")
+				if pa.ApprovedBy != "reviewer@example.com" {
+					t.Errorf("ApprovedBy = %q, want %q", pa.ApprovedBy, "reviewer@example.com")
 				}
 				if !pa.ApprovedAt.Equal(approvedAt) {
 					t.Errorf("ApprovedAt = %v, want %v", pa.ApprovedAt, approvedAt)

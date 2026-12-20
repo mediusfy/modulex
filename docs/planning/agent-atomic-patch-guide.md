@@ -121,7 +121,7 @@ scope presented:
 ```go
 b := approval.NewBroker()
 scope := approval.Scope{Action: "delete", Resource: "generated/stale.txt"}
-grant, _ := b.Grant(scope, "drew@jocham.io", 10*time.Minute)
+grant, _ := b.Grant(scope, "reviewer@example.com", 10*time.Minute)
 
 journal, err := patchapply.Apply(targetDir, []patchapply.FileChange{
     {Path: "generated/stale.txt", Delete: true},
@@ -357,7 +357,7 @@ func main() {
     // A deletion still requires an approved broker/scope.
     b := approval.NewBroker()
     scope := approval.Scope{Action: "delete", Resource: "NOTES.md"}
-    if _, err := b.Grant(scope, "drew@jocham.io", time.Minute); err != nil {
+    if _, err := b.Grant(scope, "reviewer@example.com", time.Minute); err != nil {
         log.Fatal(err)
     }
     if _, err := patchapply.Apply(targetDir, []patchapply.FileChange{

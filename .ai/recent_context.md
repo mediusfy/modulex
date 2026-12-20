@@ -40,11 +40,11 @@ should be checked against the code before you rely on it.
 > Security-gate checks in `review` must fail closed, not open: `CheckProtectedPaths` returns `StatusUnavailable` on a cancelled context rather than an implicit pass, and any new gate should do the same. Match globs with `github.com/bmatcuk/doublestar/v4` — never hand-roll `**` recursion, which backtracks exponentially on multi-`**` patterns. Validate patterns with `doublestar.ValidatePattern`, not `path.Match(p, "")`, so authoring-time validation matches review-time behaviour. Treat `protected_paths` as attacker-controlled input in multi-tenant `prreview`, and bound anything evaluated per changed file.
 
 <!-- entry:243 -->
-## #243: docs: PR review adoption guide (modulex engine + Badger AI commentary)
+## #243: docs: PR review adoption guide (modulex engine + CodingWithOneCloud PR Pipeline)
 
 @drewjocham, merged 2026-12-01, `ac517a6`
 
-> - modulex users' AI review commentary goes through Badger (App install or `mediusfy/badger-pr-review` YAML templates → `POST /api/v1/reviews/trigger`), never through pr_pipeline directly — the ADR-0035 addendum boundary now has a user-facing guide.
+> - modulex users' AI review commentary goes through the CodingWithOneCloud PR Pipeline (App install or reusable workflow templates), never through pr_pipeline directly — the ADR-0035 addendum boundary now has a user-facing guide.
 
 <!-- entry:193 -->
 ## #193: docs: add .ai/ agent guidance (mediusfy standard)

@@ -15,7 +15,7 @@ remote implementation without moving business logic into infrastructure code.
 The next stage of the project should increase that value without turning the
 core package into a general-purpose application framework or flattening the
 semantic differences between infrastructure technologies. The project also
-needs a concrete adoption path that can be validated against Badger and at
+needs a concrete adoption path that can be validated against a primary external Go service and at
 least one independent external consumer.
 
 ## Decision
@@ -34,7 +34,7 @@ capability packages and development tools. The roadmap is ordered as follows:
    domain/ports/service/adapters layout.
 6. Add runtime diagnostics and module-contract export for operators,
    architecture reviews, and generated documentation.
-7. Validate the complete adoption workflow with Badger and a second external
+7. Validate the complete adoption workflow with a primary Go service and a second external
    consumer application.
 
 ### 1. Core stability
@@ -88,7 +88,7 @@ but the contract model must remain independent of presentation.
 
 ### 7. Adoption validation
 
-Badger will be the primary adoption case. A second external consumer will prove
+The primary external Go service will be the first adoption case. A second external consumer will prove
 that the APIs and boundary checks work outside the repository's own examples.
 Validation will exercise both monolithic and remote-adapter composition where
 possible, and will run the repository's required tests, race checks, build,
@@ -125,7 +125,7 @@ separate concerns.
 - Messaging adapters can expose reliable technology-specific behavior honestly.
 - New teams get a consistent module layout and test strategy.
 - Operators and reviewers can inspect the running module topology.
-- Badger and external-consumer validation provide evidence of real adoption.
+- Primary service and external-consumer validation provide evidence of real adoption.
 
 ### Negative
 
@@ -146,12 +146,12 @@ separate concerns.
   through the composition root.
 - A generated module passes the official test harness and boundary analyzer.
 - Diagnostic and contract exports are usable by humans and automation.
-- Badger and a second external consumer pass the documented verification
+- Primary service and a second external consumer pass the documented verification
   workflow.
 
 ## Related work
 
 - `docs/planning/library-readiness-checklist.md`
 - `docs/planning/comparison-with-alternatives.md`
-- `docs/planning/badger-adoption-guide.md`
-- Jira MOD-53: Document and validate Modulex adoption path for Badger
+- `docs/planning/pr-review-adoption-guide.md`
+- Jira MOD-53: Document and validate Modulex adoption path for external Go services

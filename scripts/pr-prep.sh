@@ -40,11 +40,9 @@
 #                       already have this modulex checkout and the target
 #                       repo cloned at the same path relative to its own
 #                       $HOME, plus whatever toolchain the target repo's
-#                       gates need (go/uv/node/...). badger-dev in
-#                       particular has idle-shutdown automation and was
-#                       unreachable as of the last infra pass — if this
-#                       times out, that's most likely why; wake it or drop
-#                       --remote and run locally instead.
+#                       gates need (go/uv/node/...). If the remote runner host
+#                       uses idle-shutdown automation and is unreachable, wake
+#                       it or drop --remote and run locally instead.
 #
 # Exit code is the fast gate's: 0 only if every check passed (or there was
 # nothing to review). --full's own exit code is not folded in — read its
@@ -122,7 +120,7 @@ if [[ -n "$remote" ]]; then
     echo "pr-prep.sh: running on $remote ..."
     if ! ssh -o ConnectTimeout=8 -o BatchMode=yes "$remote" true 2>/dev/null; then
         echo "pr-prep.sh: could not reach '$remote' over SSH." >&2
-        echo "  if this is badger-dev: it has idle-shutdown automation and was unreachable as of the last infra pass -- it may just be asleep. Wake it, or drop --remote to run locally." >&2
+        echo "  if the remote runner has idle-shutdown automation, it may be asleep. Wake it, or drop --remote to run locally." >&2
         exit 1
     fi
     # remote_args is intentionally expanded locally (it is this script's
