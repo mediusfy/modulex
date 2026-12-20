@@ -3,11 +3,26 @@ package engine
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func commitAll(t *testing.T, dir, msg string) {
+	t.Helper()
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", msg}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+}
 
 // TestModulexReviewAdversarial exercises untrusted-PR attack vectors against
 // the hosted review engine in one table: policy tampering, rename evasion,
@@ -90,8 +105,7 @@ func TestModulexReviewAdversarial(t *testing.T) {
 			dir := gitRepo(t, tt.baseFiles, tt.headFiles)
 			if tt.headSetup != nil {
 				tt.headSetup(t, dir)
-				runGit(t, dir, "add", "-A")
-				runGit(t, dir, "commit", "-q", "-m", "adversarial-setup")
+				commitAll(t, dir, "adversarial-setup")
 			}
 
 			start := time.Now()
