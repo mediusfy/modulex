@@ -205,24 +205,29 @@ func TestCheckGeneratedFiles(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.mutate(t)
 			drifted, err := CheckGeneratedFiles(root, c)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatal("want an error for an unreadable generated file, got drift instead")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(drifted) != len(tt.wantDrifted) {
-				t.Fatalf("drifted = %v, want %v", drifted, tt.wantDrifted)
-			}
-			for i := range tt.wantDrifted {
-				if drifted[i] != tt.wantDrifted[i] {
-					t.Fatalf("drifted = %v, want %v", drifted, tt.wantDrifted)
-				}
-			}
+			assertCheckGeneratedFilesResult(t, drifted, err, tt.wantDrifted, tt.wantErr)
 		})
+	}
+}
+
+func assertCheckGeneratedFilesResult(t *testing.T, drifted []string, err error, wantDrifted []string, wantErr bool) {
+	t.Helper()
+	if wantErr {
+		if err == nil {
+			t.Fatal("want an error for an unreadable generated file, got drift instead")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(drifted) != len(wantDrifted) {
+		t.Fatalf("drifted = %v, want %v", drifted, wantDrifted)
+	}
+	for i := range wantDrifted {
+		if drifted[i] != wantDrifted[i] {
+			t.Fatalf("drifted = %v, want %v", drifted, wantDrifted)
+		}
 	}
 }
 
@@ -245,18 +250,23 @@ func TestVerify_PlansAndGatesWithoutRunningBlockedChecks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(results) == 0 {
-				t.Fatal("expected results for the full gate set")
-			}
-			for _, r := range results {
-				if r.Status == provenance.StatusFail {
-					t.Errorf("check %q = fail; with no tools discovered nothing should have run at all (message: %s)", r.Name, r.Message)
-				}
-				if r.Status == "" {
-					t.Errorf("check %q has an empty status", r.Name)
-				}
-			}
+			assertVerifyResultsNonFailing(t, results)
 		})
+	}
+}
+
+func assertVerifyResultsNonFailing(t *testing.T, results []provenance.VerificationResult) {
+	t.Helper()
+	if len(results) == 0 {
+		t.Fatal("expected results for the full gate set")
+	}
+	for _, r := range results {
+		if r.Status == provenance.StatusFail {
+			t.Errorf("check %q = fail; with no tools discovered nothing should have run at all (message: %s)", r.Name, r.Message)
+		}
+		if r.Status == "" {
+			t.Errorf("check %q has an empty status", r.Name)
+		}
 	}
 }
 
