@@ -381,6 +381,7 @@ func fetchAndDiffOffline(t *testing.T, origin string) string {
 	}
 	runGit(t, origin, "config", "uploadpack.allowFilter", "true")
 	runGit(t, origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+	allowFileTransport(t)
 	headSHA := strings.TrimSpace(runGit(t, origin, "rev-parse", "feature"))
 
 	const token = "regression-fixture-token" // nosecret: test fixture, not a real credential
@@ -414,4 +415,55 @@ func runGit(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
 	return string(out)
+}
+
+// allowFileTransport lets git use file:// remotes for the rest of the test.
+// The fixtures fetch from a local origin, and git's default
+// protocol.file.allow=user blocks file:// for the lazy promisor fetches a
+// blobless clone makes, so on some hosts the test would otherwise fail
+// for reasons unrelated to the code under test. It goes through the
+// environment so it reaches the git processes GitFetcher starts (which
+// keep the host's GIT_CONFIG_* entries; see withGitConfigEnv).
+func allowFileTransport(t *testing.T) {
+	t.Helper()
+	for _, kv := range withGitConfigEnv(os.Environ(), "protocol.file.allow", "always") {
+		if !strings.HasPrefix(kv, "GIT_CONFIG_") {
+			continue
+		}
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+}
+
+func TestWithGitConfigEnv(t *testing.T) {
+	tests := []struct {
+		name string
+		env  []string
+		want []string
+	}{
+		{
+			name: "no existing entries",
+			env:  []string{"HOME=/h"},
+			want: []string{"HOME=/h", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=k", "GIT_CONFIG_VALUE_0=v"},
+		},
+		{
+			name: "host entries are kept",
+			env:  []string{"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=a", "GIT_CONFIG_VALUE_0=1", "GIT_CONFIG_KEY_1=b", "GIT_CONFIG_VALUE_1=2"},
+			want: []string{"GIT_CONFIG_KEY_0=a", "GIT_CONFIG_VALUE_0=1", "GIT_CONFIG_KEY_1=b", "GIT_CONFIG_VALUE_1=2",
+				"GIT_CONFIG_COUNT=3", "GIT_CONFIG_KEY_2=k", "GIT_CONFIG_VALUE_2=v"},
+		},
+		{
+			name: "invalid count is treated as zero",
+			env:  []string{"GIT_CONFIG_COUNT=x"},
+			want: []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=k", "GIT_CONFIG_VALUE_0=v"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := withGitConfigEnv(tt.env, "k", "v")
+			if strings.Join(got, "\n") != strings.Join(tt.want, "\n") {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
 }

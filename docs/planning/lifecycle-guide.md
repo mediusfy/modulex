@@ -83,7 +83,8 @@ Errors from the failed init and from rollback stops are joined.
    topological order.
 3. If any module fails, stop modules that already started, plus the module
    whose own `Start` failed (it may have partially acquired a resource), for
-   those that implement `modulex.Stopper`, in reverse order.
+   those that implement `modulex.Stopper`, in reverse order, along with
+   every initialized module the phase did not reach.
 
 ### Rollback on start failure
 
@@ -94,9 +95,11 @@ a goroutine), so `Stop` must tolerate being called on a module whose `Start`
 did not complete. The original start error and any rollback stop errors are
 joined.
 
-Modules that were never reached are not started and are not stopped. If the
-phase was cancelled before a module was attempted, that module is not
-stopped either.
+Modules that were never reached are not started, but they are stopped: they
+were initialized, and `Init` may have acquired resources that only `Stop`
+releases. The manager ends in `stopped`, so a later `StopModules` is a no-op
+and could not release them. The same applies when the phase is cancelled
+before a module is attempted.
 
 ## Shutdown
 

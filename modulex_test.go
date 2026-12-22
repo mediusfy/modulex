@@ -1599,18 +1599,17 @@ func TestStartFailureReverseStop(t *testing.T) {
 	}
 }
 
-// TestStartFailureDoesNotStopUnattemptedModule is a regression test for a
-// bug where the module whose Start actually failed was excluded from
-// rollback, while this test locks in the companion invariant: a module the
-// phase never reached at all (because an earlier sibling's Start already
-// failed) must never have Stop called on it, since its Start was never
-// attempted and it never acquired anything to release.
-func TestStartFailureDoesNotStopUnattemptedModule(t *testing.T) {
+// TestStartFailureStopsEveryInitializedModule locks in that a failed
+// StartModules rolls back every initialized module, including the one whose
+// Start failed and the ones the phase never reached: those were initialized,
+// Init may have acquired resources only Stop releases, and the manager ends
+// in StateStopped, so nothing else would ever stop them.
+func TestStartFailureStopsEveryInitializedModule(t *testing.T) {
 	tests := []struct {
 		name string
 		run  func(t *testing.T)
 	}{
-		{name: "start failure does not stop unattempted module", run: func(t *testing.T) {
+		{name: "start failure stops the failed and the unreached module", run: func(t *testing.T) {
 			manager := newTestManager(nil)
 
 			stopCalls := registerStopRecorderPair(t, manager, "module-a start failed")
@@ -1620,10 +1619,8 @@ func TestStartFailureDoesNotStopUnattemptedModule(t *testing.T) {
 			require.Error(t, err)
 			assert.ErrorContains(t, err, "module-a start failed")
 
-			// module-a's own Start failed, so it is stopped (it may have partially
-			// acquired something); module-b's Start was never reached and must not
-			// be stopped.
-			assert.Equal(t, []string{"module-a"}, *stopCalls)
+			// Reverse topological order: module-b (never started) first.
+			assert.Equal(t, []string{"module-b", "module-a"}, *stopCalls)
 			assert.Equal(t, modulex.StateStopped, manager.State())
 		}},
 	}

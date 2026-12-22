@@ -15,6 +15,7 @@ import (
 	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/internal/busshutdown"
 	"github.com/mediusfy/modulex/internal/handlerpanic"
+	"github.com/mediusfy/modulex/internal/subscope"
 	"github.com/mediusfy/modulex/workerpool"
 )
 
@@ -142,6 +143,10 @@ func WithLogger(logger *slog.Logger) Option {
 // write and the broker's disk fsync can silently lose the message. Set
 // WithPublisherConfirms when a caller needs Publish's successful return to
 // mean the broker has confirmed the message.
+//
+// Each confirmed Publish costs one broker round trip before it returns, so
+// a caller publishing many messages from one goroutine is bounded by
+// latency; use PublishBatch to wait for many confirms at once.
 func WithPublisherConfirms() Option {
 	return func(r *EventBus) {
 		r.publisherConfirms = true
@@ -197,23 +202,8 @@ func (r *EventBus) Publish(ctx context.Context, topic string, payload []byte) er
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
-	if r.publisherConfirms {
-		r.confirmOnce.Do(func() {
-			r.confirmErr = r.ch.Confirm(false)
-		})
-		if r.confirmErr != nil {
-			return fmt.Errorf("failed to enable publisher confirms for queue %q: %w", topic, r.confirmErr)
-		}
-	}
-
-	headers := make(amqp.Table)
-	otel.GetTextMapPropagator().Inject(ctx, amqpHeadersCarrier(headers))
-	publishing := amqp.Publishing{
-		ContentType:  "application/octet-stream",
-		DeliveryMode: amqp.Persistent,
-		Headers:      headers,
-		Body:         payload,
+	if err := r.enableConfirms(topic); err != nil {
+		return err
 	}
 
 	if !r.publisherConfirms {
@@ -222,7 +212,7 @@ func (r *EventBus) Publish(ctx context.Context, topic string, payload []byte) er
 			topic, // routing key == queue name on the default exchange
 			false, // mandatory
 			false, // immediate
-			publishing,
+			r.publishing(ctx, payload),
 		)
 	}
 
@@ -231,11 +221,93 @@ func (r *EventBus) Publish(ctx context.Context, topic string, payload []byte) er
 		topic, // routing key == queue name on the default exchange
 		false, // mandatory
 		false, // immediate
-		publishing,
+		r.publishing(ctx, payload),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to publish to queue %q: %w", topic, err)
 	}
+	return waitConfirm(ctx, topic, confirmation)
+}
+
+// PublishBatch publishes payloads to topic in order, with the same message
+// properties as Publish.
+//
+// With WithPublisherConfirms, it is much faster than calling Publish in a
+// loop: Publish waits one broker round trip per message for its confirm,
+// while PublishBatch writes every message first and then waits for all of
+// their confirms, so the whole batch costs about one round trip. It
+// returns nil only when the broker has confirmed every message. On error,
+// messages before the failing one may have been delivered; the error says
+// which index failed. Without confirms, it behaves like Publish in a loop
+// and stops at the first error.
+func (r *EventBus) PublishBatch(ctx context.Context, topic string, payloads [][]byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(payloads) == 0 {
+		return nil
+	}
+	if err := r.enableConfirms(topic); err != nil {
+		return err
+	}
+
+	if !r.publisherConfirms {
+		for i, payload := range payloads {
+			if err := r.ch.PublishWithContext(ctx, "", topic, false, false, r.publishing(ctx, payload)); err != nil {
+				return fmt.Errorf("failed to publish message %d of %d to queue %q: %w", i, len(payloads), topic, err)
+			}
+		}
+		return nil
+	}
+
+	confirmations := make([]*amqp.DeferredConfirmation, 0, len(payloads))
+	var errs []error
+	for i, payload := range payloads {
+		c, err := r.ch.PublishWithDeferredConfirmWithContext(ctx, "", topic, false, false, r.publishing(ctx, payload))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("failed to publish message %d of %d to queue %q (later messages not sent): %w", i, len(payloads), topic, err))
+			break
+		}
+		confirmations = append(confirmations, c)
+	}
+	for i, c := range confirmations {
+		if err := waitConfirm(ctx, topic, c); err != nil {
+			errs = append(errs, fmt.Errorf("message %d of %d: %w", i, len(payloads), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// enableConfirms switches the channel into confirm mode once, before the
+// first publish, when WithPublisherConfirms is set.
+func (r *EventBus) enableConfirms(topic string) error {
+	if !r.publisherConfirms {
+		return nil
+	}
+	r.confirmOnce.Do(func() {
+		r.confirmErr = r.ch.Confirm(false)
+	})
+	if r.confirmErr != nil {
+		return fmt.Errorf("failed to enable publisher confirms for queue %q: %w", topic, r.confirmErr)
+	}
+	return nil
+}
+
+// publishing builds the AMQP message for payload, carrying ctx's trace
+// context in its headers.
+func (r *EventBus) publishing(ctx context.Context, payload []byte) amqp.Publishing {
+	headers := make(amqp.Table)
+	otel.GetTextMapPropagator().Inject(ctx, amqpHeadersCarrier(headers))
+	return amqp.Publishing{
+		ContentType:  "application/octet-stream",
+		DeliveryMode: amqp.Persistent,
+		Headers:      headers,
+		Body:         payload,
+	}
+}
+
+// waitConfirm waits for the broker's ack or nack of one published message.
+func waitConfirm(ctx context.Context, topic string, confirmation *amqp.DeferredConfirmation) error {
 	ok, err := confirmation.WaitContext(ctx)
 	if err != nil {
 		return fmt.Errorf("failed waiting for publisher confirm on queue %q: %w", topic, err)
@@ -350,7 +422,11 @@ func (r *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 		return fmt.Errorf("failed to subscribe to queue %q: %w", topic, err)
 	}
 
-	go r.consumeLoop(subCtx, tag, topic, handler, msgs, cancel, stopped, processor)
+	subscope.WarnIfBounded(ctx, r.logger, slog.String(logKeyQueue, topic))
+	go func() {
+		r.consumeLoop(subCtx, tag, topic, handler, msgs, cancel, stopped, processor)
+		subscope.NoteStopped(ctx, r.logger, slog.String(logKeyQueue, topic))
+	}()
 	return nil
 }
 

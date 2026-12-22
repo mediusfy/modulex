@@ -86,14 +86,16 @@ func (n *NATS) Enqueue(ctx context.Context, req webhook.ReviewRequest) error {
 // "reviews": max_attempts 8, min_backoff 10s, max_backoff 600s). The
 // approximation is not exact: the adapter's redelivery backoff doubles
 // from WithDurableAckWait and caps at a fixed 5 minutes (not the Cloud
-// Tasks queue's 600s), and that same AckWait value also bounds how long
-// JetStream waits before considering an un-acked delivery lost and
-// redelivering it — a redelivery that can race a still-legitimately-
-// running review. Both are safe here because the store's per-PR lease
-// (store.AcquireDecision), not the queue's delivery timing, is what
-// actually serializes concurrent processing of one PR: a spurious
-// redelivery while a review is genuinely in flight just re-enters Handle,
-// which sees the lease held and returns store.ActionSkip.
+// Tasks queue's 600s). AckWait does not bound how long a review may run:
+// the adapter sends in-progress acks while a message is handled (or waits
+// in its fetched batch), so a long review is not redelivered mid-flight.
+// That matters for correctness, not only for wasted work: a mid-flight
+// redelivery would re-enter Handle, see the lease held, return
+// store.ActionSkip and ack the message, and the original delivery's Nack
+// on failure would then land on an already-acked message, losing the
+// retry. AckWait only decides how soon a message comes back after the
+// worker holding it dies; the store's per-PR lease (store.AcquireDecision)
+// still serializes concurrent processing of one PR.
 //
 // A malformed task body (one that will never become well-formed) is
 // terminated via modulex.DeadLetter rather than redelivered, matching

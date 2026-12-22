@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -768,6 +769,69 @@ func TestJetStreamEventBus_SubscribeDurable_ReplayPolicyChangeOnExistingConsumer
 
 			require.NoError(t, eb2.Publish(context.Background(), topic, []byte("after")))
 			assert.Equal(t, []byte("after"), recvMsg(t, received, "message on re-subscribed consumer").Payload)
+		})
+	}
+}
+
+// Messages must not be redelivered while this loop still owns them: neither
+// a handler slower than AckWait (which competing loops would otherwise pick
+// up mid-flight) nor messages waiting behind slow ones in the same fetched
+// batch (which the loop's own next Fetch would otherwise get back).
+func TestJetStreamEventBus_SubscribeDurable_NoRedeliveryWhileOwned(t *testing.T) {
+	const ackWait = 500 * time.Millisecond
+	tests := []struct {
+		name      string
+		loops     int
+		batchSize int
+		payloads  []string
+		perMsg    time.Duration
+	}{
+		{name: "slow handler with an idle competing loop", loops: 2, batchSize: 1, payloads: []string{"a"}, perMsg: 3 * ackWait},
+		{name: "messages queued behind slow ones in a batch", loops: 1, batchSize: 3, payloads: []string{"a", "b", "c"}, perMsg: 4 * ackWait / 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			js := newJetStream(t)
+			topic := durableTestSubject(t, js)
+			eb := newDurableBus(t, js,
+				natsadapter.WithDurableAckWait(ackWait),
+				natsadapter.WithDurableBatchSize(tt.batchSize),
+			)
+			for _, p := range tt.payloads {
+				require.NoError(t, eb.Publish(context.Background(), topic, []byte(p)))
+			}
+
+			var mu sync.Mutex
+			var seen []string
+			handler := func(_ context.Context, dm modulex.DurableMessage) modulex.AckDecision {
+				mu.Lock()
+				seen = append(seen, fmt.Sprintf("%s#%d", dm.Payload, dm.DeliveryCount))
+				mu.Unlock()
+				time.Sleep(tt.perMsg)
+				return modulex.Ack
+			}
+			for range tt.loops {
+				subscribeDurable(t, eb, topic, "owned", handler)
+			}
+
+			stream, err := js.StreamNameBySubject(topic)
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				info, err := js.ConsumerInfo(stream, "owned")
+				return err == nil && info.AckFloor.Stream >= uint64(len(tt.payloads))
+			}, 15*time.Second, 50*time.Millisecond)
+			// Leave time for a stale redelivery to reach a handler.
+			time.Sleep(4 * ackWait)
+
+			info, err := js.ConsumerInfo(stream, "owned")
+			require.NoError(t, err)
+			assert.Zero(t, info.NumRedelivered, "messages were redelivered while still owned")
+			mu.Lock()
+			defer mu.Unlock()
+			for _, s := range seen {
+				assert.True(t, strings.HasSuffix(s, "#1"), "redelivered: %v", seen)
+			}
+			assert.Len(t, seen, len(tt.payloads))
 		})
 	}
 }

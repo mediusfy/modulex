@@ -93,3 +93,23 @@ func TestRun(t *testing.T) {
 		})
 	}
 }
+
+// A check that ignores its context must not hold the whole run open past
+// the timeout, and must be reported as failed rather than passing late.
+func TestRun_ReturnsAtTimeoutWhenCheckIgnoresContext(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	checks := map[string]func(context.Context) error{
+		"stuck": func(context.Context) error { <-release; return nil },
+		"ok":    func(context.Context) error { return nil },
+	}
+
+	start := time.Now()
+	results, ok := Run(context.Background(), checks, 50*time.Millisecond)
+	elapsed := time.Since(start)
+
+	assert.False(t, ok)
+	assert.Less(t, elapsed, time.Second, "Run waited for a check that ignores its context")
+	assert.ErrorIs(t, results["stuck"].Err, context.DeadlineExceeded)
+	assert.True(t, results["ok"].Passed())
+}

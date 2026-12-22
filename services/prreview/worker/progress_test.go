@@ -337,10 +337,13 @@ func TestProgressRecoversCreatedID(t *testing.T) {
 	if !jobs.failed || len(f.comments.created) != 1 || !strings.Contains(f.comments.history[len(f.comments.history)-1], "completed") {
 		t.Fatal(f.comments.history)
 	}
+	// A duplicate task for the already-reviewed head is a no-op: it must
+	// neither re-run the review (the failing reviewer would surface as an
+	// error) nor replace the completed comment.
 	f.reviewer.err = context.DeadlineExceeded
 	count := len(f.comments.history)
-	if err := f.w.Handle(t.Context(), req()); err == nil || len(f.comments.history) != count {
-		t.Fatal("rerun replaced the prior result")
+	if err := f.w.Handle(t.Context(), req()); err != nil || len(f.comments.history) != count {
+		t.Fatalf("duplicate task re-ran the review or replaced the prior result: %v", err)
 	}
 }
 

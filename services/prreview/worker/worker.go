@@ -110,6 +110,10 @@ func (w *Worker) Handle(ctx context.Context, req webhook.ReviewRequest) error {
 	if err != nil {
 		return fmt.Errorf("acquiring lease for %s: %w", key, err)
 	}
+	if action == store.ActionDone {
+		w.Log.Info("head already reviewed; nothing to do", logKeyJob, key.String(), logKeySHA, req.HeadSHA)
+		return nil
+	}
 	if action == store.ActionSkip {
 		w.Log.Info("review already running; target advanced", logKeyJob, key.String(), logKeySHA, req.HeadSHA)
 		return nil

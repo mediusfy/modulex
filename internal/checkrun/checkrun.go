@@ -4,6 +4,7 @@ package checkrun
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -54,21 +55,44 @@ func Run(ctx context.Context, checks map[string]func(context.Context) error, tim
 	return results, allOK
 }
 
-func runOne(ctx context.Context, check func(context.Context) error, timeout time.Duration) (res Result) {
+// runOne runs a single check under its own timeout. It returns as soon as
+// the check finishes or its context ends, whichever comes first: a check
+// that ignores its context keeps running in its goroutine, but no longer
+// holds the probe open, and is reported as failed with the context's error.
+func runOne(ctx context.Context, check func(context.Context) error, timeout time.Duration) Result {
 	if check == nil {
 		return Result{NilCheck: true}
 	}
 
+	checkCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	done := make(chan Result, 1) // buffered: an abandoned check never blocks on send
+	go func() { done <- invoke(checkCtx, check) }()
+
+	select {
+	case res := <-done:
+		return res
+	case <-checkCtx.Done():
+		select {
+		case res := <-done: // finished at the same instant: keep its result
+			return res
+		default:
+		}
+		err := fmt.Errorf("check did not return within %s: %w", timeout, checkCtx.Err())
+		return Result{Err: err, ErrMsg: err.Error()}
+	}
+}
+
+// invoke calls check, converting a panic (including one raised by a
+// typed-nil error's Error method) into a failed Result.
+func invoke(ctx context.Context, check func(context.Context) error) (res Result) {
 	defer func() {
 		if r := recover(); r != nil {
 			res = Result{Panic: r, Panicked: true}
 		}
 	}()
-
-	checkCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	if err := check(checkCtx); err != nil {
+	if err := check(ctx); err != nil {
 		return Result{Err: err, ErrMsg: err.Error()}
 	}
 	return Result{}

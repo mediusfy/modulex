@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -96,14 +97,10 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	authHeader := "Authorization: Basic " +
 		basicAuth("x-access-token", token)
-	authEnv := []string{
-		"GIT_CONFIG_COUNT=1",
-		"GIT_CONFIG_KEY_0=http." + cloneURL + ".extraheader",
-		"GIT_CONFIG_VALUE_0=" + authHeader,
-	}
+	gitEnv := withGitConfigEnv(os.Environ(), "http."+cloneURL+".extraheader", authHeader)
 	run := func(args ...string) error {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(), authEnv...)
+		cmd.Env = gitEnv
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, redactToken(string(out), token))
@@ -186,6 +183,31 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 // BaseRefName is the local ref GitFetcher creates for the PR's base, which
 // the worker passes to the engine as the diff base.
 const BaseRefName = "prreview-base"
+
+// withGitConfigEnv returns env with one git config entry added through
+// git's GIT_CONFIG_COUNT/KEY_n/VALUE_n environment protocol. The entry is
+// appended after any the host environment already passes that way (a
+// proxy, url.insteadOf, CA settings), instead of resetting the count to 1
+// and silently dropping them.
+func withGitConfigEnv(env []string, key, value string) []string {
+	count := 0
+	out := make([]string, 0, len(env)+3)
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "GIT_CONFIG_COUNT="); ok {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				count = n
+			}
+			continue // re-added below with the new count
+		}
+		out = append(out, kv)
+	}
+	idx := strconv.Itoa(count)
+	return append(out,
+		"GIT_CONFIG_COUNT="+strconv.Itoa(count+1),
+		"GIT_CONFIG_KEY_"+idx+"="+key,
+		"GIT_CONFIG_VALUE_"+idx+"="+value,
+	)
+}
 
 func basicAuth(user, token string) string {
 	return base64.StdEncoding.EncodeToString([]byte(user + ":" + token))

@@ -1,8 +1,11 @@
 package nats_test
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -274,4 +277,54 @@ func TestEventBus_CloseWaitsForInFlightHandler(t *testing.T) {
 			assert.True(t, handlerFinished.Load(), "Close must wait for the in-flight handler to finish before returning")
 		})
 	}
+}
+
+// When the context passed to Subscribe ends, the subscription stops
+// receiving messages instead of handing them to handlers with an already
+// cancelled context, and the stop is logged.
+func TestEventBus_SubscribeStopsWhenContextEnds(t *testing.T) {
+	s := natsserver.RunRandClientPortServer()
+	t.Cleanup(s.Shutdown)
+	conn, err := nats.Connect(s.ClientURL())
+	require.NoError(t, err)
+	t.Cleanup(conn.Close)
+
+	logs := &syncBuffer{}
+	eb := natsadapter.NewEventBus(conn, natsadapter.WithLogger(slog.New(slog.NewTextHandler(logs, nil))))
+	t.Cleanup(func() { _ = eb.Close(context.Background()) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	var calls atomic.Int32
+	require.NoError(t, eb.Subscribe(ctx, "scoped", func(context.Context, []byte) error {
+		calls.Add(1)
+		return nil
+	}))
+	<-ctx.Done()
+	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "subscription stopped") }, time.Second, 10*time.Millisecond)
+
+	require.NoError(t, eb.Publish(context.Background(), "scoped", []byte("late")))
+	require.NoError(t, conn.Flush())
+	time.Sleep(100 * time.Millisecond)
+	assert.Zero(t, calls.Load())
+	assert.Contains(t, logs.String(), "has a deadline")
+}
+
+// syncBuffer is a bytes.Buffer safe for a logger writing from another
+// goroutine while the test reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

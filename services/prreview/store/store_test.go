@@ -75,6 +75,21 @@ func TestAcquireDecision(t *testing.T) {
 				LastReviewedSHA: "sha1", CommentID: 7, ReviewCount: 1,
 			},
 		},
+		{
+			name: "duplicate task for the reviewed head does nothing",
+			job: Job{
+				Status: StatusIdle, TargetSHA: "sha1",
+				LastReviewedSHA: "sha1", CommentID: 7, ReviewCount: 1,
+			},
+			now:        t0,
+			headSHA:    "sha1",
+			owner:      "w4",
+			wantAction: ActionDone,
+			wantJob: Job{
+				Status: StatusIdle, TargetSHA: "sha1",
+				LastReviewedSHA: "sha1", CommentID: 7, ReviewCount: 1,
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -222,9 +222,48 @@ func runCommand(ctx context.Context, command, dir string) (string, error) {
 	}
 	cmd := exec.CommandContext(ctx, shPath, "-c", command)
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	// When ctx ends, kill the whole process tree, not only sh: the real
+	// work (make, go test and the test binaries) runs in grandchildren that
+	// would otherwise keep running and keep the output pipe open, so the
+	// call would block well past the deadline.
+	killProcessTreeOnCancel(cmd)
+	// Backstop: stop waiting for output this long after the kill, even if
+	// some process escaped the group and still holds the pipe.
+	cmd.WaitDelay = commandWaitDelay
+	// Keep only the tail that truncateOutput reports, instead of buffering
+	// the whole (possibly very large) output of a full test run.
+	out := &tailBuffer{limit: maxOutputBytes + 1}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	err = cmd.Run()
+	return out.String(), err
 }
+
+// commandWaitDelay bounds how long runCommand waits for output after its
+// context ends and the process tree has been killed.
+const commandWaitDelay = 2 * time.Second
+
+// tailBuffer is an io.Writer that keeps only the last limit bytes written.
+// exec.Cmd serializes writes when Stdout and Stderr are the same writer.
+type tailBuffer struct {
+	limit int
+	buf   []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(p) >= t.limit {
+		t.buf = append(t.buf[:0], p[len(p)-t.limit:]...)
+		return n, nil
+	}
+	t.buf = append(t.buf, p...)
+	if over := len(t.buf) - t.limit; over > 0 {
+		t.buf = append(t.buf[:0], t.buf[over:]...)
+	}
+	return n, nil
+}
+
+func (t *tailBuffer) String() string { return string(t.buf) }
 
 // truncateOutput bounds s to maxOutputBytes, keeping the tail (where a
 // failure or panic is most often reported) and prefixing a marker when
