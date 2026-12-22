@@ -12,7 +12,8 @@ import (
 // here (rather than exported) since this file needs package grpc itself to
 // reach the unexported defaultCheckTimeout var.
 type internalStaticChecker struct {
-	health map[string]func(context.Context) error
+	health    map[string]func(context.Context) error
+	readiness map[string]func(context.Context) error
 }
 
 func (c *internalStaticChecker) HealthChecks() map[string]func(context.Context) error {
@@ -20,7 +21,7 @@ func (c *internalStaticChecker) HealthChecks() map[string]func(context.Context) 
 }
 
 func (c *internalStaticChecker) ReadinessChecks() map[string]func(context.Context) error {
-	return nil
+	return c.readiness
 }
 
 // TestEvaluateChecksBoundsAHungCheck proves evaluateChecks never blocks
@@ -69,5 +70,37 @@ func TestEvaluateChecksBoundsAHungCheck(t *testing.T) {
 				t.Fatal("Check did not return within 2s of a hung check and a 10ms timeout — evaluateChecks is not bounding it")
 			}
 		})
+	}
+}
+
+// A readiness check stuck past its timeout must not decide a liveness probe
+// for a liveness check of the same name: the two sets are run separately.
+func TestCheckKeepsLivenessAndReadinessApart(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	checker := &internalStaticChecker{
+		health: map[string]func(context.Context) error{
+			"db": func(context.Context) error { return nil },
+		},
+		readiness: map[string]func(context.Context) error{
+			"db": func(context.Context) error { <-release; return nil }, // ignores ctx
+		},
+	}
+	server := NewHealthServer(checker)
+	server.checkTimeout = 20 * time.Millisecond
+
+	resp, err := server.Check(context.Background(), &healthpb.HealthCheckRequest{Service: ReadinessService})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resp.GetStatus(); got != healthpb.HealthCheckResponse_NOT_SERVING {
+		t.Fatalf("readiness: got %v, want NOT_SERVING", got)
+	}
+	resp, err = server.Check(context.Background(), &healthpb.HealthCheckRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := resp.GetStatus(); got != healthpb.HealthCheckResponse_SERVING {
+		t.Fatalf("liveness: got %v, want SERVING", got)
 	}
 }

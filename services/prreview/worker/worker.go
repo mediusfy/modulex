@@ -109,8 +109,10 @@ func (w *Worker) handle(ctx context.Context, req webhook.ReviewRequest, followHe
 
 	var action store.AcquireAction
 	job, err := w.Jobs.Mutate(ctx, key, func(j store.Job) store.Job {
-		// A reopened PR asks for a fresh review even of the same head.
-		if !req.Reopened() && store.AlreadyReviewed(j, req.HeadSHA) {
+		// A reopened PR asks for a fresh review even of the same head. A
+		// task queued before requests carried their action is not known
+		// to be a plain duplicate, so it is reviewed as before.
+		if req.Action != "" && !req.Reopened() && store.AlreadyReviewed(j, req.HeadSHA) {
 			action = store.ActionDone
 			return j
 		}
@@ -147,7 +149,9 @@ func (w *Worker) handleReviewedHead(ctx context.Context, key store.JobKey, req w
 		head, err := w.currentHead(ctx, req)
 		switch {
 		case err != nil:
-			w.Log.WarnContext(ctx, "PR head lookup failed; treating task as duplicate", logKeyJob, key.String(), logKeyError, err)
+			// Without the true head this may be the last task able to
+			// reach a newer one: fail it so the queue retries it.
+			return fmt.Errorf("checking PR head for already-reviewed task %s: %w", key, err)
 		case head != "" && head != req.HeadSHA:
 			w.Log.InfoContext(ctx, "task head already reviewed; following PR head", logKeyJob, key.String(), logKeySHA, req.HeadSHA, logKeyHead, head)
 			next := req

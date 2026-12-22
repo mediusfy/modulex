@@ -23,21 +23,24 @@ func (r Result) Passed() bool {
 	return !r.NilCheck && !r.Panicked && r.Err == nil
 }
 
-// Runner runs checks. It remembers a check whose last run outlived its
-// timeout, and until that run returns, later runs of the same check (by
-// name) wait on it instead of starting another copy. A check that ignores
-// its context therefore costs at most one stuck goroutine per name, however
-// often it is probed. A probe that joins a stuck run reports that run's
-// result if it finishes within the probe's own timeout, and a timeout
-// error otherwise. The zero value is ready to use; a Runner must not be
-// copied after first use.
+// Runner runs checks. At most one run of a check (by name) is in flight at
+// a time: a probe that finds the check already running waits for that run,
+// up to its own timeout, instead of starting another copy. A check that
+// ignores its context therefore costs at most one stuck goroutine per name,
+// however often it is probed, and overlapping probes share one run. A probe
+// that joins a run reports that run's result if it finishes within the
+// probe's timeout, and a timeout error otherwise.
+//
+// Names are the only key, so checks from different sets (liveness and
+// readiness) that may share a name need separate Runners. The zero value
+// is ready to use; a Runner must not be copied after first use.
 type Runner struct {
-	mu    sync.Mutex
-	stuck map[string]*call
+	mu       sync.Mutex
+	inflight map[string]*call
+	onJoin   func() // test hook: called when a probe joins a running check
 }
 
-// call is one run of a check. done is closed, with Runner.mu held, once res
-// is set.
+// call is one run of a check. done is closed once res is set.
 type call struct {
 	done chan struct{}
 	res  Result
@@ -75,63 +78,57 @@ func (r *Runner) Run(ctx context.Context, checks map[string]func(context.Context
 	return results, allOK
 }
 
-// runOne runs a single check under its own timeout. It returns as soon as
-// the check finishes or its context ends, whichever comes first: a check
-// that ignores its context keeps running in its goroutine, but no longer
-// holds the probe open, and is reported as failed with the context's error.
-// If an earlier run of the same check is still stuck, runOne waits on that
-// run, up to the timeout, instead of starting a new one.
+// runOne runs a single check under its own timeout, or joins the run of
+// that check already in flight. It returns as soon as the run finishes or
+// the timeout (or ctx) ends, whichever comes first: a check that ignores
+// its context keeps running in its goroutine, but no longer holds the probe
+// open, and is reported as failed with the context's error.
 func (r *Runner) runOne(ctx context.Context, name string, check func(context.Context) error, timeout time.Duration) Result {
 	if check == nil {
 		return Result{NilCheck: true}
 	}
 
-	checkCtx, cancel := context.WithTimeout(ctx, timeout)
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	r.mu.Lock()
-	c, joined := r.stuck[name]
-	r.mu.Unlock()
+	c, joined := r.inflight[name]
 	if !joined {
 		c = &call{done: make(chan struct{})}
+		if r.inflight == nil {
+			r.inflight = make(map[string]*call)
+		}
+		r.inflight[name] = c
+		// The run carries the starting probe's context and timeout, as a
+		// check run per probe would; probes that join it share its fate.
 		go func() {
-			res := invoke(checkCtx, check)
+			res := invoke(waitCtx, check)
 			r.mu.Lock()
 			c.res = res
 			close(c.done)
-			if r.stuck[name] == c {
-				delete(r.stuck, name)
-			}
+			delete(r.inflight, name)
 			r.mu.Unlock()
 		}()
+	} else if r.onJoin != nil {
+		r.onJoin()
 	}
+	r.mu.Unlock()
 
 	select {
 	case <-c.done:
 		return c.res
-	case <-checkCtx.Done():
+	case <-waitCtx.Done():
 	}
-
-	r.mu.Lock()
 	select {
 	case <-c.done: // finished at the same instant: keep its result
-		r.mu.Unlock()
 		return c.res
 	default:
 	}
-	if !joined {
-		if r.stuck == nil {
-			r.stuck = make(map[string]*call)
-		}
-		r.stuck[name] = c
-	}
-	r.mu.Unlock()
-
 	if joined {
-		err := fmt.Errorf("check did not return within %s; an earlier run is still in progress: %w", timeout, checkCtx.Err())
+		err := fmt.Errorf("check did not return within %s; it was already running: %w", timeout, waitCtx.Err())
 		return Result{Err: err, ErrMsg: err.Error()}
 	}
-	err := fmt.Errorf("check did not return within %s: %w", timeout, checkCtx.Err())
+	err := fmt.Errorf("check did not return within %s: %w", timeout, waitCtx.Err())
 	return Result{Err: err, ErrMsg: err.Error()}
 }
 

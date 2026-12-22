@@ -140,17 +140,27 @@ func TestRunner_DoesNotStackStuckRuns(t *testing.T) {
 	}
 	assert.Equal(t, int32(1), calls.Load(), "a stuck check must not be started again while it is still running")
 
-	// The stuck run finishing within a later probe's timeout answers it.
+	// A probe that joins the stuck run gets its result once it finishes.
+	joined := make(chan struct{}, 1)
+	r.onJoin = func() { joined <- struct{}{} }
+	type outcome struct {
+		results map[string]Result
+		ok      bool
+	}
+	done := make(chan outcome, 1)
 	go func() {
-		time.Sleep(10 * time.Millisecond)
-		close(release)
+		results, ok := r.Run(context.Background(), checks, 5*time.Second)
+		done <- outcome{results, ok}
 	}()
-	results, ok := r.Run(context.Background(), checks, 2*time.Second)
-	require.True(t, ok, "result: %+v", results["stuck"])
+	<-joined
+	close(release)
+	out := <-done
+	require.True(t, out.ok, "result: %+v", out.results["stuck"])
 	assert.Equal(t, int32(1), calls.Load())
+	r.onJoin = nil
 
 	// With nothing stuck, the check runs again.
-	_, ok = r.Run(context.Background(), checks, time.Second)
+	_, ok := r.Run(context.Background(), checks, time.Second)
 	require.True(t, ok)
 	assert.Equal(t, int32(2), calls.Load())
 }

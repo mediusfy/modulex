@@ -10,4 +10,4 @@ import "os/exec"
 func killProcessGroupOnCancel(*exec.Cmd) {}
 
 // killProcessGroup is a no-op where there are no process groups.
-func killProcessGroup(*exec.Cmd) error { return nil }
+func killProcessGroup(*exec.Cmd) (bool, error) { return false, nil }

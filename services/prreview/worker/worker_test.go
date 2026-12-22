@@ -99,7 +99,7 @@ func req() webhook.ReviewRequest {
 	return webhook.ReviewRequest{
 		InstallationID: 42, Owner: "mediusfy", Repo: "demo", PRNumber: 7,
 		HeadSHA: "sha-1", BaseRef: "main",
-		CloneURL: "https://github.com/mediusfy/demo.git", DeliveryID: "d1",
+		CloneURL: "https://github.com/mediusfy/demo.git", DeliveryID: "d1", Action: "synchronize",
 	}
 }
 
@@ -470,7 +470,9 @@ func TestHandleTaskForReviewedHead(t *testing.T) {
 	tests := []struct {
 		name        string
 		action      string
-		prHead      string // "" leaves the PR reader unset
+		prHead      string // "" (and no prErr) leaves the PR reader unset
+		prErr       error
+		wantErr     bool
 		wantFetches int
 		wantLastSHA string
 	}{
@@ -478,6 +480,8 @@ func TestHandleTaskForReviewedHead(t *testing.T) {
 		{name: "duplicate with an unchanged PR head is dropped", action: "synchronize", prHead: "sha-1", wantFetches: 0, wantLastSHA: "sha-1"},
 		{name: "reopened PR is reviewed again", action: "reopened", wantFetches: 1, wantLastSHA: "sha-1"},
 		{name: "late task follows the moved PR head", action: "synchronize", prHead: "sha-2", wantFetches: 1, wantLastSHA: "sha-2"},
+		{name: "task without an action is reviewed again", wantFetches: 1, wantLastSHA: "sha-1"},
+		{name: "failed head lookup leaves the task to retry", action: "synchronize", prErr: errors.New("token mint failed"), wantErr: true, wantLastSHA: "sha-1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -486,14 +490,14 @@ func TestHandleTaskForReviewedHead(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.fetcher.baseRefs = nil
-			if tt.prHead != "" {
-				f.w.PRs = &fakePRReader{head: tt.prHead}
+			if tt.prHead != "" || tt.prErr != nil {
+				f.w.PRs = &fakePRReader{head: tt.prHead, err: tt.prErr}
 			}
 
 			r := req()
 			r.Action = tt.action
-			if err := f.w.Handle(t.Context(), r); err != nil {
-				t.Fatal(err)
+			if err := f.w.Handle(t.Context(), r); (err != nil) != tt.wantErr {
+				t.Fatalf("Handle error = %v, want error: %v", err, tt.wantErr)
 			}
 			if got := len(f.fetcher.baseRefs); got != tt.wantFetches {
 				t.Fatalf("reviews run: got %d, want %d", got, tt.wantFetches)

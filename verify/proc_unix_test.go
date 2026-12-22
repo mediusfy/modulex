@@ -29,8 +29,11 @@ func TestRunCommand_CancelKillsProcessGroup(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
 			start := time.Now()
-			out, _ := runCommand(ctx, tt.command, t.TempDir())
+			out, runErr := runCommand(ctx, tt.command, t.TempDir())
 			elapsed := time.Since(start)
+			if runErr == nil {
+				t.Error("runCommand reported success for a command cut short by its deadline")
+			}
 
 			// The descendant printed its pid, so it did start.
 			pid, err := strconv.Atoi(strings.TrimSpace(out))

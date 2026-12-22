@@ -253,22 +253,29 @@ func runCommand(ctx context.Context, command, dir string) (string, error) {
 	var (
 		mu     sync.Mutex
 		waited bool
+		killed bool
 	)
 	stop := context.AfterFunc(ctx, func() {
 		mu.Lock()
 		defer mu.Unlock()
 		if !waited {
-			_ = killProcessGroup(cmd)
+			killed, _ = killProcessGroup(cmd)
 		}
 	})
 	err = cmd.Wait()
 	mu.Lock()
 	waited = true
+	deadlineKill := killed
 	mu.Unlock()
 	stop()
+	if err == nil && deadlineKill {
+		// sh itself exited 0 before the deadline, so Wait reports success,
+		// but the command's work was cut short: report the cancellation.
+		err = fmt.Errorf("command killed when its context ended: %w", context.Cause(ctx))
+	}
 	if errors.Is(err, exec.ErrWaitDelay) {
 		// A descendant held the pipe past WaitDelay: don't leave it running.
-		_ = killProcessGroup(cmd)
+		_, _ = killProcessGroup(cmd)
 	}
 	return out.String(), err
 }

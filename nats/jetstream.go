@@ -646,20 +646,26 @@ func (j *JetStreamEventBus) startBatchKeepAlive(ctx context.Context, topic, cons
 			defer ticker.Stop()
 			tick = ticker.C
 		}
+		onReleaseErr := func(err error) {
+			j.logger.WarnContext(ctx, "failed to hand back unprocessed durable message",
+				slog.String(logKeyTopic, topic),
+				slog.String(logKeyConsumer, consumerName),
+				slog.Any(logKeyError, err),
+			)
+		}
 		ctxDone := ctx.Done()
 		for {
 			select {
 			case <-ka.done:
+				// select picks at random when ctx ended at the same time,
+				// so hand back here too (release is idempotent).
+				if ctx.Err() != nil {
+					ka.release(onReleaseErr)
+				}
 				return
 			case <-ctxDone:
 				ctxDone = nil
-				ka.release(func(err error) {
-					j.logger.WarnContext(ctx, "failed to hand back unprocessed durable message",
-						slog.String(logKeyTopic, topic),
-						slog.String(logKeyConsumer, consumerName),
-						slog.Any(logKeyError, err),
-					)
-				})
+				ka.release(onReleaseErr)
 			case <-tick:
 				ka.heartbeat(func(err error) {
 					j.logger.WarnContext(ctx, "failed to extend ack deadline of durable message",
