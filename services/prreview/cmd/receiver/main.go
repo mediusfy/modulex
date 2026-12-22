@@ -32,7 +32,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strconv"
 	"time"
 
 	cloudtasks "cloud.google.com/go/cloudtasks/apiv2"
@@ -51,11 +50,9 @@ func main() {
 // run wires the receiver from the environment and serves until ctx is
 // cancelled.
 func run(ctx context.Context, log *slog.Logger) error {
-	limit := 60
-	if v := os.Getenv("RATE_LIMIT_PER_HOUR"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			limit = n
-		}
+	limit, err := bootstrap.EnvInt("RATE_LIMIT_PER_HOUR", 60, 0)
+	if err != nil {
+		return err
 	}
 
 	secret, err := bootstrap.RequireEnv("WEBHOOK_SECRET")

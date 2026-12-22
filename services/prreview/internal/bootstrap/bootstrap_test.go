@@ -142,6 +142,59 @@ func TestRequireEnvs(t *testing.T) {
 	}
 }
 
+func TestEnvInt(t *testing.T) {
+	for _, tc := range []struct {
+		value   string
+		want    int
+		wantErr bool
+	}{
+		{value: "", want: 5},
+		{value: "8", want: 8},
+		{value: "1", want: 1},
+		{value: "0", wantErr: true},
+		{value: "-3", wantErr: true},
+		{value: "five", wantErr: true},
+	} {
+		t.Setenv("PRREVIEW_TEST_INT", tc.value)
+		got, err := EnvInt("PRREVIEW_TEST_INT", 5, 1)
+		if tc.wantErr {
+			if !errors.Is(err, ErrInvalidEnv) {
+				t.Errorf("EnvInt(%q) error %v, want ErrInvalidEnv", tc.value, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("EnvInt(%q) = %d, %v; want %d", tc.value, got, err, tc.want)
+		}
+	}
+}
+
+func TestEnvDuration(t *testing.T) {
+	for _, tc := range []struct {
+		value   string
+		want    time.Duration
+		wantErr bool
+	}{
+		{value: "", want: 20 * time.Minute},
+		{value: "90s", want: 90 * time.Second},
+		{value: "0s", wantErr: true},
+		{value: "-1m", wantErr: true},
+		{value: "20", wantErr: true},
+	} {
+		t.Setenv("PRREVIEW_TEST_DURATION", tc.value)
+		got, err := EnvDuration("PRREVIEW_TEST_DURATION", 20*time.Minute)
+		if tc.wantErr {
+			if !errors.Is(err, ErrInvalidEnv) {
+				t.Errorf("EnvDuration(%q) error %v, want ErrInvalidEnv", tc.value, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("EnvDuration(%q) = %v, %v; want %v", tc.value, got, err, tc.want)
+		}
+	}
+}
+
 func TestRun_ExitCode(t *testing.T) {
 	if code := Run("test", func(context.Context, *slog.Logger) error { return nil }); code != 0 {
 		t.Fatalf("Run(nil error) = %d, want 0", code)
