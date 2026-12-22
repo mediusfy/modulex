@@ -93,10 +93,18 @@ func TestWrapRecordsCallsAndDelegates(t *testing.T) {
 			if err := wrapped.Init(context.Background(), nil); err != nil {
 				t.Fatalf("Init: %v", err)
 			}
-			if err := wrapped.(modulex.Starter).Start(context.Background()); err != nil {
+			starter, ok := wrapped.(modulex.Starter)
+			if !ok {
+				t.Fatal("Wrap dropped modulex.Starter")
+			}
+			stopper, ok := wrapped.(modulex.Stopper)
+			if !ok {
+				t.Fatal("Wrap dropped modulex.Stopper")
+			}
+			if err := starter.Start(context.Background()); err != nil {
 				t.Fatalf("Start: %v", err)
 			}
-			if err := wrapped.(modulex.Stopper).Stop(context.Background()); err != nil {
+			if err := stopper.Stop(context.Background()); err != nil {
 				t.Fatalf("Stop: %v", err)
 			}
 

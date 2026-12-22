@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -56,7 +57,7 @@ func main() {
 	server := &http.Server{Addr: ":" + port, Handler: router}
 	go func() {
 		logger.Info("starting notification server", slog.String("port", port))
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server exited", slog.Any("error", err))
 		}
 	}()

@@ -182,14 +182,20 @@ type starterTracker struct{ *orderTracker }
 
 func (o starterTracker) Start(ctx context.Context) error {
 	o.rec.record(o.mod.Name(), PhaseStart.String())
-	return o.mod.(modulex.Starter).Start(ctx)
+	if s, ok := o.mod.(modulex.Starter); ok {
+		return s.Start(ctx)
+	}
+	return nil
 }
 
 type stopperTracker struct{ *orderTracker }
 
 func (o stopperTracker) Stop(ctx context.Context) error {
 	o.rec.record(o.mod.Name(), PhaseStop.String())
-	return o.mod.(modulex.Stopper).Stop(ctx)
+	if s, ok := o.mod.(modulex.Stopper); ok {
+		return s.Stop(ctx)
+	}
+	return nil
 }
 
 type starterStopperTracker struct {

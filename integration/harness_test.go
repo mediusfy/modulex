@@ -315,7 +315,11 @@ func freePort(t *testing.T) int {
 		t.Fatalf("pick free port: %v", err)
 	}
 	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+	addr, ok := l.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("pick free port: unexpected address type %T", l.Addr())
+	}
+	return addr.Port
 }
 
 var probeClient = &http.Client{Timeout: 2 * time.Second}
