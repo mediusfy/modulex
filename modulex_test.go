@@ -385,6 +385,7 @@ func TestRegisterHealthCheckValidation(t *testing.T) {
 	tests := []struct {
 		name       string
 		act        func(t *testing.T, manager *modulex.Manager) error
+		wantErr    error
 		wantErrSub string
 	}{
 		{
@@ -393,16 +394,19 @@ func TestRegisterHealthCheckValidation(t *testing.T) {
 				require.NoError(t, manager.RegisterHealthCheck("db", func(context.Context) error { return nil }))
 				return manager.RegisterHealthCheck("db", func(context.Context) error { return nil })
 			},
+			wantErr:    modulex.ErrDuplicateHealthCheck,
 			wantErrSub: `health check already registered: "db"`,
 		},
 		{
 			name:       "empty health check name",
 			act:        func(_ *testing.T, manager *modulex.Manager) error { return manager.RegisterHealthCheck(" ", nil) },
+			wantErr:    modulex.ErrInvalidHealthCheckName,
 			wantErrSub: "health check name must not be empty",
 		},
 		{
 			name:       "nil health check function",
 			act:        func(_ *testing.T, manager *modulex.Manager) error { return manager.RegisterHealthCheck("db", nil) },
+			wantErr:    modulex.ErrHealthCheckNil,
 			wantErrSub: "health check function must not be nil",
 		},
 	}
@@ -411,6 +415,9 @@ func TestRegisterHealthCheckValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			manager := newTestManager(nil)
 			err := tt.act(t, manager)
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+			}
 			assert.ErrorContains(t, err, tt.wantErrSub)
 		})
 	}
@@ -516,6 +523,7 @@ func TestRegisterReadinessCheckValidation(t *testing.T) {
 	tests := []struct {
 		name       string
 		act        func(t *testing.T, manager *modulex.Manager) error
+		wantErr    error
 		wantErrSub string
 	}{
 		{
@@ -524,11 +532,13 @@ func TestRegisterReadinessCheckValidation(t *testing.T) {
 				require.NoError(t, manager.RegisterReadinessCheck("cache", func(context.Context) error { return nil }))
 				return manager.RegisterReadinessCheck("cache", func(context.Context) error { return nil })
 			},
+			wantErr:    modulex.ErrDuplicateReadinessCheck,
 			wantErrSub: `readiness check already registered: "cache"`,
 		},
 		{
 			name:       "empty readiness check name",
 			act:        func(_ *testing.T, manager *modulex.Manager) error { return manager.RegisterReadinessCheck(" ", nil) },
+			wantErr:    modulex.ErrInvalidReadinessCheckName,
 			wantErrSub: "readiness check name must not be empty",
 		},
 		{
@@ -536,6 +546,7 @@ func TestRegisterReadinessCheckValidation(t *testing.T) {
 			act: func(_ *testing.T, manager *modulex.Manager) error {
 				return manager.RegisterReadinessCheck("cache", nil)
 			},
+			wantErr:    modulex.ErrReadinessCheckNil,
 			wantErrSub: "readiness check function must not be nil",
 		},
 	}
@@ -544,6 +555,9 @@ func TestRegisterReadinessCheckValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			manager := newTestManager(nil)
 			err := tt.act(t, manager)
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+			}
 			assert.ErrorContains(t, err, tt.wantErrSub)
 		})
 	}
