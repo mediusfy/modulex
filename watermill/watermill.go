@@ -109,7 +109,7 @@ func (w *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 // call returns.
 func (w *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handler modulex.EventHandler, options workerpool.Options) error {
 	if handler == nil {
-		return fmt.Errorf("watermill subscription failed: handler must not be nil")
+		return fmt.Errorf("watermill subscription failed: %w", modulex.ErrHandlerNil)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -127,7 +127,7 @@ func (w *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handl
 
 func (w *EventBus) subscribe(ctx context.Context, topic string, handler modulex.EventHandler, processor *workerpool.Processor) error {
 	if handler == nil {
-		return fmt.Errorf("watermill subscription failed: handler must not be nil")
+		return fmt.Errorf("watermill subscription failed: %w", modulex.ErrHandlerNil)
 	}
 	if err := ctx.Err(); err != nil {
 		return err

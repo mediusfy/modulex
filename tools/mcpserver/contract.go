@@ -9,6 +9,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/mediusfy/modulex/contract"
+	"github.com/mediusfy/modulex/discovery"
 )
 
 // ReadContractIn is read_contract's input.
@@ -69,7 +70,7 @@ func readContract(root string) (ReadContractOut, error) {
 		return ReadContractOut{}, fmt.Errorf("read_contract: %w", err)
 	}
 	if !info.IsDir() {
-		return ReadContractOut{}, fmt.Errorf("read_contract: root %q is not a directory", root)
+		return ReadContractOut{}, fmt.Errorf("read_contract: root %q: %w", root, discovery.ErrNotDirectory)
 	}
 
 	c, err := contract.Load(resolvedRoot)

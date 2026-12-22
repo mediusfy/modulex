@@ -37,7 +37,12 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/mediusfy/modulex/apperrors"
 )
+
+// ErrNotDirectory is returned by Discover when root is not a directory.
+const ErrNotDirectory apperrors.Error = "not a directory"
 
 // GoModule describes one discovered Go module: its path relative to the
 // discovery root ("." for the root module itself) and the module path
@@ -174,7 +179,7 @@ func Discover(root string) (Repository, error) {
 		return Repository{}, fmt.Errorf("discovery: root %q: %w", root, err)
 	}
 	if !info.IsDir() {
-		return Repository{}, fmt.Errorf("discovery: root %q is not a directory", root)
+		return Repository{}, fmt.Errorf("discovery: root %q: %w", root, ErrNotDirectory)
 	}
 
 	modules, err := discoverModules(absRoot)

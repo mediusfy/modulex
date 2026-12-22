@@ -13,10 +13,21 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/internal/busshutdown"
 	"github.com/mediusfy/modulex/internal/handlerpanic"
 	"github.com/mediusfy/modulex/internal/subscope"
 	"github.com/mediusfy/modulex/workerpool"
+)
+
+// Publish and subscribe errors.
+const (
+	// ErrPublishNacked is returned by Publish when the broker nacks the
+	// message.
+	ErrPublishNacked apperrors.Error = "broker nacked publish"
+	// ErrPrefetchChanged is returned by Subscribe after a
+	// SubscribeWithOptions call has changed the channel's default prefetch.
+	ErrPrefetchChanged apperrors.Error = "a SubscribeWithOptions call has already changed this channel's default prefetch"
 )
 
 const (
@@ -322,7 +333,7 @@ func waitConfirm(ctx context.Context, topic string, confirmation *amqp.DeferredC
 		return fmt.Errorf("failed waiting for publisher confirm on queue %q: %w", topic, err)
 	}
 	if !ok {
-		return fmt.Errorf("broker nacked publish to queue %q", topic)
+		return fmt.Errorf("%w to queue %q", ErrPublishNacked, topic)
 	}
 	return nil
 }
@@ -366,7 +377,7 @@ func (r *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 // after this one is rejected.
 func (r *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handler modulex.EventHandler, options workerpool.Options) error {
 	if handler == nil {
-		return fmt.Errorf("failed to subscribe to queue %q: handler must not be nil", topic)
+		return fmt.Errorf("failed to subscribe to queue %q: %w", topic, modulex.ErrHandlerNil)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -398,7 +409,7 @@ func (r *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handl
 // Consume.
 func (r *EventBus) subscribe(ctx context.Context, topic string, handler modulex.EventHandler, processor *workerpool.Processor, prefetch int) error {
 	if handler == nil {
-		return fmt.Errorf("failed to subscribe to queue %q: handler must not be nil", topic)
+		return fmt.Errorf("failed to subscribe to queue %q: %w", topic, modulex.ErrHandlerNil)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -443,7 +454,7 @@ func (r *EventBus) checkClosed() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closing {
-		return fmt.Errorf("event bus is closed")
+		return modulex.ErrEventBusClosed
 	}
 	return nil
 }
@@ -490,10 +501,9 @@ func (r *EventBus) startConsumer(ctx context.Context, topic string, prefetch int
 		// permanent for this channel.
 		r.qosOwnedByPool = true
 	} else if r.qosOwnedByPool {
-		return "", nil, fmt.Errorf("failed to consume queue %q: a SubscribeWithOptions call has already changed this "+
-			"channel's default prefetch; a plain Subscribe consumer created now would silently inherit it instead of "+
-			"the channel's original prefetch. Use a dedicated *amqp.Channel for plain Subscribe calls made after "+
-			"SubscribeWithOptions on this EventBus", topic)
+		return "", nil, fmt.Errorf("failed to consume queue %q: %w; a plain Subscribe consumer created now would silently inherit it "+
+			"instead of the channel's original prefetch. Use a dedicated *amqp.Channel for plain Subscribe calls made after "+
+			"SubscribeWithOptions on this EventBus", topic, ErrPrefetchChanged)
 	}
 
 	msgs, err := r.ch.Consume(
@@ -515,7 +525,7 @@ func (r *EventBus) registerConsumer(tag string, cancel context.CancelFunc) (chan
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closing {
-		return nil, fmt.Errorf("event bus is closed")
+		return nil, modulex.ErrEventBusClosed
 	}
 	if r.active == 0 {
 		r.stopped = make(chan struct{})

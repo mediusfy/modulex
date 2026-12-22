@@ -4,12 +4,19 @@ package workerpool
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
 
 	"github.com/mediusfy/modulex/apperrors"
+)
+
+// Processor errors.
+const (
+	// ErrInvalidOptions is returned by New for out-of-range Options.
+	ErrInvalidOptions apperrors.Error = "invalid workerpool options"
+	// ErrNilTask is returned by Submit for a nil task.
+	ErrNilTask apperrors.Error = "task must not be nil"
 )
 
 const (
@@ -108,10 +115,10 @@ type Processor struct {
 // New creates a bounded processor and starts its workers.
 func New(options Options) (*Processor, error) {
 	if options.Workers <= 0 {
-		return nil, fmt.Errorf("workers must be positive: got %d", options.Workers)
+		return nil, fmt.Errorf("%w: workers must be positive: got %d", ErrInvalidOptions, options.Workers)
 	}
 	if options.QueueCapacity < 0 {
-		return nil, fmt.Errorf("queue capacity must not be negative: got %d", options.QueueCapacity)
+		return nil, fmt.Errorf("%w: queue capacity must not be negative: got %d", ErrInvalidOptions, options.QueueCapacity)
 	}
 
 	p := &Processor{
@@ -133,7 +140,7 @@ func New(options Options) (*Processor, error) {
 // be awaited before acknowledging a broker message.
 func (p *Processor) Submit(ctx context.Context, fn Task) (*Handle, error) {
 	if fn == nil {
-		return nil, errors.New("task must not be nil")
+		return nil, ErrNilTask
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -97,13 +97,18 @@ package semindex
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/mediusfy/modulex/apperrors"
 )
+
+// ErrNoWorktreeRoot is returned when git reports an empty worktree root and
+// no fallback root was given.
+const ErrNoWorktreeRoot apperrors.Error = "semindex: git rev-parse returned an empty root and no fallback root was given"
 
 // MarkerFileName is the well-known filename this package's built-in
 // convention uses for an index's root-declaration marker file, written
@@ -410,7 +415,7 @@ func ResolveWorktreeRoot(dir, fallbackRoot string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("semindex: resolving worktree root for %s: %w", dir, err)
 		}
-		return "", errors.New("semindex: git rev-parse returned an empty root and no fallback root was given")
+		return "", ErrNoWorktreeRoot
 	}
 	return root, nil
 }

@@ -20,10 +20,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/discovery"
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/review"
 )
+
+// ErrInvalidHandoff is returned when the assembled handoff envelope fails
+// provenance validation.
+const ErrInvalidHandoff apperrors.Error = "assembled handoff failed validation"
 
 // Review runs the repository's review checks (boundary, compatibility,
 // changelog, secret scan, and protected-paths) over the baseRef...headRef diff
@@ -88,7 +93,7 @@ func Envelope(ctx context.Context, repo discovery.Repository, agentName, tool st
 	}
 	env.Redact()
 	if err := env.Validate(); err != nil {
-		return provenance.Envelope{}, fmt.Errorf("assembled handoff failed validation: %s",
+		return provenance.Envelope{}, fmt.Errorf("%w: %s", ErrInvalidHandoff,
 			strings.Join(flattenErrors(err), "; "))
 	}
 	return env, nil

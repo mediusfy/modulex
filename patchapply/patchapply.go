@@ -175,6 +175,22 @@ const ErrApprovalRequired apperrors.Error = "patchapply: approval required"
 // and unrelated edits".
 const ErrPriorContentMismatch apperrors.Error = "patchapply: prior content mismatch"
 
+// ErrNotDirectory is returned when targetDir, or a parent directory a
+// change needs, exists but is not a directory.
+const ErrNotDirectory apperrors.Error = "is not a directory"
+
+// ErrDuplicateTarget is returned when two changes in one Apply target the
+// same path.
+const ErrDuplicateTarget apperrors.Error = "both target"
+
+// ErrJournalMismatch is returned when a Journal is replayed against a
+// different targetDir than the one it was produced for.
+const ErrJournalMismatch apperrors.Error = "patchapply: journal was produced for a different targetDir"
+
+// ErrRestoreMismatch marks a Verify entry whose file does not match
+// the journal's recorded original.
+const ErrRestoreMismatch apperrors.Error = "restore mismatch"
+
 // ErrJournalNotRestorable is returned (wrapped) by [Rollback] when a
 // [JournalEntry] claims a path existed before [Apply] touched it
 // (ExistedBefore is true) but carries no OriginalContent to restore. See
@@ -448,7 +464,7 @@ func Apply(targetDir string, changes []FileChange, opts ApplyOptions) (Journal, 
 		return Journal{}, err
 	}
 	if !info.IsDir() {
-		return Journal{}, fmt.Errorf("patchapply: targetDir %q is not a directory", targetDir)
+		return Journal{}, fmt.Errorf("patchapply: targetDir %q: %w", targetDir, ErrNotDirectory)
 	}
 
 	// Step 1: validate every path before touching anything.
@@ -509,7 +525,7 @@ func validateChangePaths(realTargetDir string, changes []FileChange) ([]string, 
 			return nil, fmt.Errorf("patchapply: change %d (%q): %w", i, c.Path, err)
 		}
 		if prev, dup := seen[full]; dup {
-			return nil, fmt.Errorf("patchapply: change %d and change %d both target %q", prev, i, c.Path)
+			return nil, fmt.Errorf("patchapply: change %d and change %d: %w %q", prev, i, ErrDuplicateTarget, c.Path)
 		}
 		seen[full] = i
 		fullPaths[i] = full
@@ -759,7 +775,7 @@ func ensureDir(dir string) (string, error) {
 	info, err := os.Stat(dir)
 	if err == nil {
 		if !info.IsDir() {
-			return "", fmt.Errorf("patchapply: %q exists and is not a directory", dir)
+			return "", fmt.Errorf("patchapply: %q exists and %w", dir, ErrNotDirectory)
 		}
 		return "", nil
 	}
@@ -841,7 +857,7 @@ func Rollback(targetDir string, j Journal, opts RollbackOptions) error {
 		return fmt.Errorf("patchapply: resolving targetDir %q: %w", targetDir, err)
 	}
 	if j.TargetDir != "" && j.TargetDir != realTargetDir {
-		return fmt.Errorf("patchapply: journal was produced for targetDir %q, not %q", j.TargetDir, realTargetDir)
+		return fmt.Errorf("%w: %q, not %q", ErrJournalMismatch, j.TargetDir, realTargetDir)
 	}
 
 	// Step 1 (mirroring Apply's own ordering guarantee): validate every
@@ -1038,7 +1054,7 @@ func Verify(targetDir string, j Journal) error {
 		return fmt.Errorf("patchapply: resolving targetDir %q: %w", targetDir, err)
 	}
 	if j.TargetDir != "" && j.TargetDir != realTargetDir {
-		return fmt.Errorf("patchapply: journal was produced for targetDir %q, not %q", j.TargetDir, realTargetDir)
+		return fmt.Errorf("%w: %q, not %q", ErrJournalMismatch, j.TargetDir, realTargetDir)
 	}
 
 	var errs []error
@@ -1054,17 +1070,17 @@ func Verify(targetDir string, j Journal) error {
 			continue
 		}
 		if existed != e.ExistedBefore {
-			errs = append(errs, fmt.Errorf("patchapply: verifying %q: expected existed=%t, found existed=%t",
-				e.Path, e.ExistedBefore, existed))
+			errs = append(errs, fmt.Errorf("patchapply: verifying %q: %w: expected existed=%t, found existed=%t",
+				e.Path, ErrRestoreMismatch, e.ExistedBefore, existed))
 			continue
 		}
 		if !bytes.Equal(current, e.OriginalContent) {
-			errs = append(errs, fmt.Errorf("patchapply: verifying %q: content mismatch: expected %s, found %s",
-				e.Path, previewContent(e.OriginalContent), previewContent(current)))
+			errs = append(errs, fmt.Errorf("patchapply: verifying %q: %w: content: expected %s, found %s",
+				e.Path, ErrRestoreMismatch, previewContent(e.OriginalContent), previewContent(current)))
 		}
 		if existed && e.OriginalMode != 0 && mode != e.OriginalMode {
-			errs = append(errs, fmt.Errorf("patchapply: verifying %q: mode mismatch: expected %#o, found %#o",
-				e.Path, e.OriginalMode, mode))
+			errs = append(errs, fmt.Errorf("patchapply: verifying %q: %w: mode: expected %#o, found %#o",
+				e.Path, ErrRestoreMismatch, e.OriginalMode, mode))
 		}
 	}
 	return errors.Join(errs...)

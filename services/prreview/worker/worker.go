@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/services/prreview/ai"
 	"github.com/mediusfy/modulex/services/prreview/engine"
@@ -30,6 +31,10 @@ import (
 	"github.com/mediusfy/modulex/services/prreview/tenants"
 	"github.com/mediusfy/modulex/services/prreview/webhook"
 )
+
+// errCommentConflict marks a PR comment that another attempt took over or
+// moved while this one was writing it.
+const errCommentConflict apperrors.Error = "comment conflict"
 
 // Structured-log attribute keys.
 const (
@@ -386,11 +391,11 @@ func (w *Worker) ensureComment(ctx context.Context, p *publication, token, body 
 		return fmt.Errorf("persisting comment id: %w", err)
 	}
 	if current.CommentID != p.createdID || current.LeaseOwner != p.owner {
-		return fmt.Errorf("comment ownership changed for %s", p.key)
+		return fmt.Errorf("%w: ownership changed for %s", errCommentConflict, p.key)
 	}
 	if existing {
 		if current.TargetSHA != p.sha {
-			return fmt.Errorf("target changed while recovering comment for %s", p.key)
+			return fmt.Errorf("%w: target changed while recovering comment for %s", errCommentConflict, p.key)
 		}
 		if err := w.Comments.UpdateComment(ctx, token, p.key.Owner, p.key.Repo, p.createdID, body); err != nil {
 			return fmt.Errorf("recovering comment: %w", err)
@@ -416,7 +421,7 @@ func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, token, body st
 		return false, nil
 	}
 	if current.CommentID != previous.CommentID {
-		return false, fmt.Errorf("comment identity changed during retry for %s", key)
+		return false, fmt.Errorf("%w: identity changed during retry for %s", errCommentConflict, key)
 	}
 	if err := w.Comments.UpdateComment(ctx, token, key.Owner, key.Repo, current.CommentID, body); err != nil {
 		return false, fmt.Errorf("retrying comment update: %w", err)

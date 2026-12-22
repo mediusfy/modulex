@@ -139,8 +139,13 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/contract"
 )
+
+// ErrUnknownTarget is returned for a target that is not one of the Target
+// constants.
+const ErrUnknownTarget apperrors.Error = "unknown target"
 
 // Target names one provider-specific rendering of a contract.Contract.
 type Target string
@@ -230,8 +235,8 @@ func framingFor(target Target) (targetFraming, error) {
 				"AGENTS.md's exact filename.",
 		}, nil
 	default:
-		return targetFraming{}, fmt.Errorf("agentdocs: unknown target %q (must be one of %q, %q, %q, %q)",
-			target, TargetAGENTS, TargetCLAUDE, TargetKimi, TargetCodex)
+		return targetFraming{}, fmt.Errorf("agentdocs: %w %q (must be one of %q, %q, %q, %q)",
+			ErrUnknownTarget, target, TargetAGENTS, TargetCLAUDE, TargetKimi, TargetCodex)
 	}
 }
 

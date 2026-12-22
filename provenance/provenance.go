@@ -39,6 +39,18 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/mediusfy/modulex/apperrors"
+)
+
+// Validation errors. Validate joins one error per problem; each wraps one
+// of these, so callers can test for a kind of problem with errors.Is.
+const (
+	// ErrRequired marks a required field that is missing or empty.
+	ErrRequired apperrors.Error = "is required"
+	// ErrUnredactedSecret marks a free-text field that still holds a
+	// secret-shaped value after redaction.
+	ErrUnredactedSecret apperrors.Error = "contains an unredacted secret-shaped value"
 )
 
 // SchemaVersion is the current version of the Envelope schema, using a
@@ -457,16 +469,16 @@ func (e *Envelope) Validate() error {
 	var errs []error
 
 	if e.SchemaVersion == "" {
-		errs = append(errs, errors.New("schema_version is required"))
+		errs = append(errs, fmt.Errorf("schema_version %w", ErrRequired))
 	}
 	if e.Repository.Path == "" {
-		errs = append(errs, errors.New("repository.path is required"))
+		errs = append(errs, fmt.Errorf("repository.path %w", ErrRequired))
 	}
 	if e.Repository.Commit == "" {
-		errs = append(errs, errors.New("repository.commit is required"))
+		errs = append(errs, fmt.Errorf("repository.commit %w", ErrRequired))
 	}
 	if e.CreatedAt.IsZero() {
-		errs = append(errs, errors.New("created_at is required"))
+		errs = append(errs, fmt.Errorf("created_at %w", ErrRequired))
 	}
 
 	for i, c := range e.Commands {
@@ -477,11 +489,11 @@ func (e *Envelope) Validate() error {
 	}
 	for i, a := range e.Approvals {
 		if containsSecret(a.Notes) {
-			errs = append(errs, fmt.Errorf("approvals[%d] (%s): notes contains an unredacted secret-shaped value", i, a.Action))
+			errs = append(errs, fmt.Errorf("approvals[%d] (%s): notes %w", i, a.Action, ErrUnredactedSecret))
 		}
 	}
 	if e.Rollback != nil && containsSecret(e.Rollback.Notes) {
-		errs = append(errs, errors.New("rollback: notes contains an unredacted secret-shaped value"))
+		errs = append(errs, fmt.Errorf("rollback: notes %w", ErrUnredactedSecret))
 	}
 
 	return errors.Join(errs...)
@@ -495,17 +507,17 @@ func requiresReason(status Status) bool {
 func validateCommand(i int, c CommandResult) []error {
 	var errs []error
 	if requiresReason(c.Status) && strings.TrimSpace(c.Reason) == "" {
-		errs = append(errs, fmt.Errorf("commands[%d] (%s): reason is required when status is %q", i, c.Name, c.Status))
+		errs = append(errs, fmt.Errorf("commands[%d] (%s): reason %w when status is %q", i, c.Name, ErrRequired, c.Status))
 	}
 	if containsSecret(c.Output) {
-		errs = append(errs, fmt.Errorf("commands[%d] (%s): output contains an unredacted secret-shaped value", i, c.Name))
+		errs = append(errs, fmt.Errorf("commands[%d] (%s): output %w", i, c.Name, ErrUnredactedSecret))
 	}
 	if containsSecret(c.Reason) {
-		errs = append(errs, fmt.Errorf("commands[%d] (%s): reason contains an unredacted secret-shaped value", i, c.Name))
+		errs = append(errs, fmt.Errorf("commands[%d] (%s): reason %w", i, c.Name, ErrUnredactedSecret))
 	}
 	for _, arg := range c.Args {
 		if containsSecret(arg) {
-			errs = append(errs, fmt.Errorf("commands[%d] (%s): args contains an unredacted secret-shaped value", i, c.Name))
+			errs = append(errs, fmt.Errorf("commands[%d] (%s): args %w", i, c.Name, ErrUnredactedSecret))
 			break
 		}
 	}
@@ -515,13 +527,13 @@ func validateCommand(i int, c CommandResult) []error {
 func validateVerification(i int, v VerificationResult) []error {
 	var errs []error
 	if requiresReason(v.Status) && strings.TrimSpace(v.Reason) == "" {
-		errs = append(errs, fmt.Errorf("verification[%d] (%s): reason is required when status is %q", i, v.Name, v.Status))
+		errs = append(errs, fmt.Errorf("verification[%d] (%s): reason %w when status is %q", i, v.Name, ErrRequired, v.Status))
 	}
 	if containsSecret(v.Message) {
-		errs = append(errs, fmt.Errorf("verification[%d] (%s): message contains an unredacted secret-shaped value", i, v.Name))
+		errs = append(errs, fmt.Errorf("verification[%d] (%s): message %w", i, v.Name, ErrUnredactedSecret))
 	}
 	if containsSecret(v.Reason) {
-		errs = append(errs, fmt.Errorf("verification[%d] (%s): reason contains an unredacted secret-shaped value", i, v.Name))
+		errs = append(errs, fmt.Errorf("verification[%d] (%s): reason %w", i, v.Name, ErrUnredactedSecret))
 	}
 	return errs
 }

@@ -107,7 +107,7 @@ func (n *EventBus) Publish(ctx context.Context, topic string, payload []byte) er
 // up.
 func (n *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.EventHandler) error {
 	if handler == nil {
-		return fmt.Errorf("failed to subscribe to %s: handler must not be nil", topic)
+		return fmt.Errorf("failed to subscribe to %s: %w", topic, modulex.ErrHandlerNil)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -116,7 +116,7 @@ func (n *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 	n.subsMu.Lock()
 	defer n.subsMu.Unlock()
 	if n.closed {
-		return fmt.Errorf("failed to subscribe to %s: event bus is closed", topic)
+		return fmt.Errorf("failed to subscribe to %s: %w", topic, modulex.ErrEventBusClosed)
 	}
 
 	subCtx, cancel := context.WithCancel(ctx)

@@ -228,7 +228,7 @@ func (cfg *options) startModules(ctx context.Context, mgr *modulex.Manager, modu
 
 	for i, mod := range modules {
 		if mod == nil {
-			return fmt.Errorf("app: module at index %d must not be nil", i)
+			return fmt.Errorf("app: module at index %d: %w", i, modulex.ErrModuleNil)
 		}
 		if err := mgr.RegisterModule(mod); err != nil {
 			return fmt.Errorf("app: failed to register module %q: %w", mod.Name(), err)

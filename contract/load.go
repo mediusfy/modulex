@@ -69,7 +69,7 @@ func Load(root string) (*Contract, error) {
 		return nil, fmt.Errorf("reading %s: %w", FileName, statErr)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("reading %s: refusing to read non-regular file (mode %v)", FileName, info.Mode())
+		return nil, fmt.Errorf("reading %s: %w (mode %v)", FileName, ErrNotRegularFile, info.Mode())
 	}
 
 	f, openErr := os.Open(path)
@@ -86,7 +86,7 @@ func Load(root string) (*Contract, error) {
 		return nil, fmt.Errorf("reading %s: %w", FileName, readErr)
 	}
 	if len(data) > maxFileSize {
-		return nil, fmt.Errorf("reading %s: exceeds %d byte limit", FileName, maxFileSize)
+		return nil, fmt.Errorf("reading %s: %w (%d bytes)", FileName, ErrFileTooLarge, maxFileSize)
 	}
 
 	return Unmarshal(data)

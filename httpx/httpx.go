@@ -14,7 +14,14 @@ import (
 	"time"
 
 	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/internal/checkrun"
+)
+
+// Serve argument errors.
+const (
+	ErrNilSpawner apperrors.Error = "httpx: spawner must not be nil"
+	ErrNilServer  apperrors.Error = "httpx: server must not be nil"
 )
 
 const defaultCheckTimeout = 5 * time.Second
@@ -205,10 +212,10 @@ func ReadinessHandler(p modulex.ReadinessProvider, opts ...HandlerOption) http.H
 func Serve(ctx context.Context, spawner modulex.TaskSpawner, name string, server *http.Server,
 	shutdownTimeout time.Duration) (*modulex.TaskHandle, error) {
 	if spawner == nil {
-		return nil, fmt.Errorf("httpx: spawner must not be nil")
+		return nil, ErrNilSpawner
 	}
 	if server == nil {
-		return nil, fmt.Errorf("httpx: server must not be nil")
+		return nil, ErrNilServer
 	}
 
 	addr := server.Addr

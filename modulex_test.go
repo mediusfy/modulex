@@ -393,7 +393,7 @@ func TestRegisterHealthCheckValidation(t *testing.T) {
 				require.NoError(t, manager.RegisterHealthCheck("db", func(context.Context) error { return nil }))
 				return manager.RegisterHealthCheck("db", func(context.Context) error { return nil })
 			},
-			wantErrSub: `health check "db" already registered`,
+			wantErrSub: `health check already registered: "db"`,
 		},
 		{
 			name:       "empty health check name",
@@ -524,7 +524,7 @@ func TestRegisterReadinessCheckValidation(t *testing.T) {
 				require.NoError(t, manager.RegisterReadinessCheck("cache", func(context.Context) error { return nil }))
 				return manager.RegisterReadinessCheck("cache", func(context.Context) error { return nil })
 			},
-			wantErrSub: `readiness check "cache" already registered`,
+			wantErrSub: `readiness check already registered: "cache"`,
 		},
 		{
 			name:       "empty readiness check name",

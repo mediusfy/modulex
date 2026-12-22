@@ -2,7 +2,6 @@ package eventbustest
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -31,7 +30,7 @@ func RunPublishSubscribeTests(t *testing.T, newBus func() modulex.EventBus, topi
 		{
 			name:       "handler error is tolerated",
 			payloads:   [][]byte{[]byte("payload")},
-			handlerErr: errors.New("handler failed"),
+			handlerErr: errHandlerFailed,
 		},
 	}
 

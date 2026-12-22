@@ -64,7 +64,28 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/provenance"
+)
+
+// Validation errors. Validate joins one error per problem; each wraps one
+// of these, so callers can test for a kind of problem with errors.Is.
+const (
+	// ErrRequired marks a required field that is missing or empty.
+	ErrRequired apperrors.Error = "is required"
+	// ErrUnknownCommandClass marks a command whose class is not a known
+	// CommandClass.
+	ErrUnknownCommandClass apperrors.Error = "unknown command class"
+	// ErrLimitExceeded marks a value over one of the contract's size limits.
+	ErrLimitExceeded apperrors.Error = "exceeds the limit"
+	// ErrSecretValue marks a field that looks like it holds a live secret.
+	ErrSecretValue apperrors.Error = "contains a value that looks like a secret"
+	// ErrNotRegularFile is returned by Load when the contract file is a
+	// symlink, device, FIFO or other non-regular file.
+	ErrNotRegularFile apperrors.Error = "refusing to read non-regular file"
+	// ErrFileTooLarge is returned by Load when the contract file is larger
+	// than the read limit.
+	ErrFileTooLarge apperrors.Error = "exceeds byte limit"
 )
 
 // SchemaVersion is the current version of the Contract schema, using a
@@ -326,26 +347,26 @@ func (c *Contract) Validate() error {
 	var errs []error
 
 	if strings.TrimSpace(c.SchemaVersion) == "" {
-		errs = append(errs, errors.New("schema_version is required"))
+		errs = append(errs, fmt.Errorf("schema_version %w", ErrRequired))
 	}
 
 	if len(c.Projects) == 0 {
-		errs = append(errs, errors.New("projects: at least one project is required"))
+		errs = append(errs, fmt.Errorf("projects: at least one project %w", ErrRequired))
 	}
 	for i, p := range c.Projects {
 		if strings.TrimSpace(p.Name) == "" {
-			errs = append(errs, fmt.Errorf("projects[%d]: name is required", i))
+			errs = append(errs, fmt.Errorf("projects[%d]: name %w", i, ErrRequired))
 		}
 		if strings.TrimSpace(p.Path) == "" {
-			errs = append(errs, fmt.Errorf("projects[%d] (%q): path is required", i, p.Name))
+			errs = append(errs, fmt.Errorf("projects[%d] (%q): path %w", i, p.Name, ErrRequired))
 		}
 	}
 
 	for i, cmd := range c.Commands {
 		if !validCommandClasses[cmd.Class] {
 			errs = append(errs, fmt.Errorf(
-				"commands[%d] (%q): unknown command class %q; must be one of: %s",
-				i, cmd.Name, cmd.Class, validCommandClassNames,
+				"commands[%d] (%q): %w %q; must be one of: %s",
+				i, cmd.Name, ErrUnknownCommandClass, cmd.Class, validCommandClassNames,
 			))
 		}
 	}
@@ -361,13 +382,13 @@ func (c *Contract) Validate() error {
 	// that review workers evaluate once per changed file. Bounding the list
 	// keeps that product bounded even if a future matcher regresses.
 	if n := len(c.ProtectedPaths); n > MaxProtectedPaths {
-		errs = append(errs, fmt.Errorf("protected_paths: %d patterns exceeds the limit of %d", n, MaxProtectedPaths))
+		errs = append(errs, fmt.Errorf("protected_paths: %d patterns %w of %d", n, ErrLimitExceeded, MaxProtectedPaths))
 	}
 	for i, p := range c.ProtectedPaths {
 		if len(p) > MaxProtectedPathLength {
 			errs = append(errs, fmt.Errorf(
-				"protected_paths[%d]: pattern length %d exceeds the limit of %d",
-				i, len(p), MaxProtectedPathLength,
+				"protected_paths[%d]: pattern length %d %w of %d",
+				i, len(p), ErrLimitExceeded, MaxProtectedPathLength,
 			))
 			continue
 		}

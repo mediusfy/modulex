@@ -21,8 +21,12 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/tools/provenanceci"
 )
+
+// errInvalidJobFlag is returned for a -job value not shaped name=result.
+const errInvalidJobFlag apperrors.Error = "invalid -job value"
 
 // jobFlags implements flag.Value to collect repeated -job name=result
 // flags into a []provenanceci.JobResult.
@@ -42,7 +46,7 @@ func (j *jobFlags) String() string {
 func (j *jobFlags) Set(value string) error {
 	name, result, ok := strings.Cut(value, "=")
 	if !ok || name == "" || result == "" {
-		return fmt.Errorf("invalid -job value %q, want name=result", value)
+		return fmt.Errorf("%w %q, want name=result", errInvalidJobFlag, value)
 	}
 	*j = append(*j, provenanceci.JobResult{Name: name, Result: result})
 	return nil
