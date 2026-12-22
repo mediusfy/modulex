@@ -27,7 +27,9 @@ func (r Result) Passed() bool {
 // timeout, and until that run returns, later runs of the same check (by
 // name) wait on it instead of starting another copy. A check that ignores
 // its context therefore costs at most one stuck goroutine per name, however
-// often it is probed. The zero value is ready to use; a Runner must not be
+// often it is probed. A probe that joins a stuck run reports that run's
+// result if it finishes within the probe's own timeout, and a timeout
+// error otherwise. The zero value is ready to use; a Runner must not be
 // copied after first use.
 type Runner struct {
 	mu    sync.Mutex

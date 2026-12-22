@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mediusfy/modulex/discovery"
@@ -244,8 +245,23 @@ func runCommand(ctx context.Context, command, dir string) (string, error) {
 	// descendant can still hold the output pipe after that. Keep the
 	// deadline in force until Wait returns, so such a descendant is killed
 	// at the deadline instead of outliving the call.
-	stop := context.AfterFunc(ctx, func() { _ = killProcessGroup(cmd) })
+	// waited guards against a kill racing with the end of Wait: once Wait
+	// has reaped sh, its pid (and so the group id) may be reused.
+	var (
+		mu     sync.Mutex
+		waited bool
+	)
+	stop := context.AfterFunc(ctx, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !waited {
+			_ = killProcessGroup(cmd)
+		}
+	})
 	err = cmd.Wait()
+	mu.Lock()
+	waited = true
+	mu.Unlock()
 	stop()
 	if errors.Is(err, exec.ErrWaitDelay) {
 		// A descendant held the pipe past WaitDelay: don't leave it running.
