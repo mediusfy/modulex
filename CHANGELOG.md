@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `services/prreview`: `GitFetcher.Fetch` rejects a head SHA that is not a
   full commit SHA, and a clone URL or base ref that starts with `-` or
   contains whitespace or control characters.
+- `services/prreview`: `GitFetcher.Fetch` now passes every task-supplied value
+  after `--` and inside `+src:dst` refspecs, and checks out a fixed local
+  `prreview-head` branch, so no webhook or task value can be read as a git
+  option.
 - `tools/modboundary` registers its flags without an `init` function.
 - Library logging in `app`, `httpx` and `grpc` uses the `*Context` slog
   variants.

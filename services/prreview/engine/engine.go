@@ -127,23 +127,22 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 	// the full commit graph small; the changed-file blobs are then
 	// materialized up front by an authenticated warm-up diff after
 	// checkout, below, rather than left to fetch on demand while diffing.
-	baseFetch := []string{"fetch", "--quiet", "--filter=blob:none", "origin",
-		"+refs/heads/" + baseRef + ":refs/heads/" + BaseRefName}
-	baseBranch := []string(nil)
+	//
+	// No task-supplied value is ever parsed as a git option: every fetch
+	// ends option parsing with "--" and names what it fetches through a
+	// "+src:dst" refspec (which cannot start with "-"), the remote is
+	// added after "--", and checkout uses a fixed local ref name.
+	baseSrc := "refs/heads/" + baseRef
 	if isCommitSHA(baseRef) {
-		baseFetch = []string{"fetch", "--quiet", "--filter=blob:none", "origin", baseRef}
-		baseBranch = []string{"branch", "--quiet", BaseRefName, baseRef}
+		baseSrc = baseRef
 	}
 	steps := [][]string{
 		{"init", "--quiet"},
-		{"remote", "add", "origin", cloneURL},
-		{"fetch", "--quiet", "--filter=blob:none", "origin", headSHA},
-		baseFetch,
+		{"remote", "add", "--", "origin", cloneURL},
+		{"fetch", "--quiet", "--filter=blob:none", "--", "origin", "+" + headSHA + ":refs/heads/" + HeadRefName},
+		{"fetch", "--quiet", "--filter=blob:none", "--", "origin", "+" + baseSrc + ":refs/heads/" + BaseRefName},
+		{"checkout", "--quiet", HeadRefName},
 	}
-	if baseBranch != nil {
-		steps = append(steps, baseBranch)
-	}
-	steps = append(steps, []string{"checkout", "--quiet", headSHA})
 	for _, step := range steps {
 		if err := run(step...); err != nil {
 			cleanup()
@@ -191,6 +190,9 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 // BaseRefName is the local ref GitFetcher creates for the PR's base, which
 // the worker passes to the engine as the diff base.
 const BaseRefName = "prreview-base"
+
+// HeadRefName is the local branch Fetch checks out at the PR head SHA.
+const HeadRefName = "prreview-head"
 
 func basicAuth(user, token string) string {
 	return base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
