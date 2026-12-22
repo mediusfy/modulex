@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `discovery.ClassificationRules`, `review.Checks`,
+  `verify.FullGates` and `semindex.DefaultMarkerReader` are now functions
+  that return copies. Callers add `()`. Changing the result no longer changes
+  which commands `ClassifyCommand` treats as safe, what `Review` runs or what
+  `PlanFor` recommends (#271).
+- Errors that callers inspect now wrap exported `apperrors.Error` sentinels,
+  so they work with `errors.Is` (for example `modulex.ErrDuplicateHealthCheck`,
+  `modulex.ErrTaskPanic`, `grpc.ErrAlreadyStarted`, `workerpool.ErrNilTask`).
+  Duplicate health and readiness check errors now read
+  `health check already registered: "name"`. `.golangci.yml` enables `err113`
+  and errcheck `check-type-assertions` (#271).
+- `services/prreview`: start-up fails when `LEASE_TTL`,
+  `NATS_WORKER_CONCURRENCY` or `RATE_LIMIT_PER_HOUR` is set to an invalid
+  value, instead of silently using the default (#271).
+- `httpx` logs a failed health/readiness response write instead of dropping
+  it, and the rabbitmq/watermill worker pools drain on a context that keeps
+  the subscription's values (#271).
+- Mock files are named after their interfaces (`mocks/EventBus.go`,
+  `Module.go`, `Registry.go`), matching `.mockery.yaml` (#271).
+
 ## [0.16.0] - 2026-12-22
 
 ### Added

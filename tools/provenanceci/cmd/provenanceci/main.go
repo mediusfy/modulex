@@ -104,8 +104,8 @@ func main() {
 
 // isDirty reports whether `git status --porcelain` in repoPath reports any
 // uncommitted changes, treating a git error (e.g. repoPath is not a git
-// repository) as "not dirty" rather than failing the whole tool over a
-// best-effort signal.
+// repository, or ctx being cancelled) as "not dirty" rather than failing
+// the whole tool over a best-effort signal.
 func isDirty(ctx context.Context, repoPath string) bool {
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
