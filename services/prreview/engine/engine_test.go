@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -413,4 +414,29 @@ func runGit(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
 	return string(out)
+}
+
+func TestGitFetcher_RejectsOptionLikeArguments(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	tests := []struct {
+		name                       string
+		cloneURL, baseRef, headSHA string
+	}{
+		{name: "head is an option", cloneURL: "https://github.com/o/r.git", baseRef: "main", headSHA: "--upload-pack=touch /tmp/pwned"},
+		{name: "head is a short sha", cloneURL: "https://github.com/o/r.git", baseRef: "main", headSHA: "abc123"},
+		{name: "clone url is an option", cloneURL: "--mirror", baseRef: "main", headSHA: sha},
+		{name: "base ref is an option", cloneURL: "https://github.com/o/r.git", baseRef: "-x", headSHA: sha},
+		{name: "empty base ref", cloneURL: "https://github.com/o/r.git", baseRef: "", headSHA: sha},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, cleanup, err := GitFetcher{}.Fetch(context.Background(), tc.cloneURL, "tok", tc.baseRef, tc.headSHA)
+			if cleanup != nil {
+				cleanup()
+			}
+			if !errors.Is(err, ErrUnsafeGitArg) {
+				t.Fatalf("Fetch error %v, want ErrUnsafeGitArg", err)
+			}
+		})
+	}
 }

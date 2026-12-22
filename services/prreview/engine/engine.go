@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/review"
 )
@@ -89,6 +90,9 @@ type Fetcher interface {
 type GitFetcher struct{}
 
 func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA string) (string, func(), error) {
+	if err := validateFetchArgs(cloneURL, baseRef, headSHA); err != nil {
+		return "", nil, err
+	}
 	dir, err := os.MkdirTemp("", "prreview-*")
 	if err != nil {
 		return "", nil, err
@@ -189,6 +193,27 @@ const BaseRefName = "prreview-base"
 
 func basicAuth(user, token string) string {
 	return base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
+}
+
+// ErrUnsafeGitArg rejects a Fetch argument that git could read as an
+// option instead of a value.
+const ErrUnsafeGitArg apperrors.Error = "unsafe git argument"
+
+// validateFetchArgs keeps task-supplied values out of git's option parsing:
+// headSHA reaches `git fetch` and `git checkout` as a bare argument, so it
+// must be a full commit SHA, and cloneURL and baseRef must not start with
+// "-". The values come from HMAC-verified webhooks or IAM-authenticated
+// tasks, so this is defense in depth rather than the only gate.
+func validateFetchArgs(cloneURL, baseRef, headSHA string) error {
+	switch {
+	case !isCommitSHA(headSHA):
+		return fmt.Errorf("%w: head SHA %q is not a full commit SHA", ErrUnsafeGitArg, headSHA)
+	case cloneURL == "" || strings.HasPrefix(cloneURL, "-"):
+		return fmt.Errorf("%w: clone URL %q", ErrUnsafeGitArg, cloneURL)
+	case baseRef == "" || strings.HasPrefix(baseRef, "-"):
+		return fmt.Errorf("%w: base ref %q", ErrUnsafeGitArg, baseRef)
+	}
+	return nil
 }
 
 func isCommitSHA(ref string) bool {
