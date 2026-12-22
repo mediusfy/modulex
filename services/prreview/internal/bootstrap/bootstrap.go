@@ -14,6 +14,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"cloud.google.com/go/firestore"
@@ -60,6 +62,39 @@ func RequireEnv(name string) (string, error) {
 		return "", fmt.Errorf("%w: %s", ErrMissingEnv, name)
 	}
 	return v, nil
+}
+
+// RequireEnvs returns the named environment variables in order, or the
+// first RequireEnv error.
+func RequireEnvs(names ...string) ([]string, error) {
+	values := make([]string, len(names))
+	for i, name := range names {
+		v, err := RequireEnv(name)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = v
+	}
+	return values, nil
+}
+
+// Run is a command's whole lifecycle: it builds the JSON logger, runs run
+// with a context that SIGINT or SIGTERM cancels (how Cloud Run and k8s ask
+// the process to stop, which starts Serve's graceful shutdown), logs any
+// error, and returns the process exit code. main passes the code to
+// os.Exit, so a command has exactly one exit point and every deferred
+// cleanup inside run has already happened.
+func Run(name string, run func(context.Context, *slog.Logger) error) int {
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, log); err != nil {
+		// ctx may already be cancelled by the signal; keep its values
+		// (trace correlation) but not its cancellation for this last line.
+		log.ErrorContext(context.WithoutCancel(ctx), name+" exited", LogKeyError, err)
+		return 1
+	}
+	return 0
 }
 
 // EnvOr returns the named environment variable, or def if it is unset or

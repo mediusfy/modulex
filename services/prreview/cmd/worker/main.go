@@ -48,9 +48,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
 	"strconv"
-	"syscall"
 	"time"
 
 	cloudtasks "cloud.google.com/go/cloudtasks/apiv2"
@@ -84,18 +82,7 @@ const (
 )
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	// SIGTERM is how Cloud Run and k8s ask the process to stop; cancelling
-	// ctx starts the graceful shutdown in bootstrap.Serve.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, log)
-	stop()
-	if err != nil {
-		// ctx may already be cancelled by the signal; keep its values
-		// (trace correlation) but not its cancellation for this last line.
-		log.ErrorContext(context.WithoutCancel(ctx), "worker exited", bootstrap.LogKeyError, err)
-		os.Exit(1)
-	}
+	os.Exit(bootstrap.Run("worker", run))
 }
 
 // run wires the worker from the environment and serves until ctx is
@@ -189,18 +176,14 @@ func runCloudTasksWorker(ctx context.Context, w *worker.Worker, log *slog.Logger
 		return fmt.Errorf("cloud tasks client: %w", err)
 	}
 	defer func() { _ = tasks.Close() }()
-	queuePath, err := bootstrap.RequireEnv("TASKS_QUEUE_PATH")
-	if err != nil {
-		return err
-	}
-	invoker, err := bootstrap.RequireEnv("INVOKER_SERVICE_ACCOUNT")
+	env, err := bootstrap.RequireEnvs("TASKS_QUEUE_PATH", "INVOKER_SERVICE_ACCOUNT")
 	if err != nil {
 		return err
 	}
 	queueTemplate := queue.CloudTasks{
 		Client:                tasks,
-		QueuePath:             queuePath,
-		InvokerServiceAccount: invoker,
+		QueuePath:             env[0],
+		InvokerServiceAccount: env[1],
 		// WorkerURL is set per request from the incoming task's Host: the
 		// service cannot know its own Cloud Run URL at deploy time without
 		// a Terraform self-reference cycle, and the URL the task actually

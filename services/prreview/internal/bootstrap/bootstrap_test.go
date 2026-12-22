@@ -11,59 +11,87 @@ import (
 	"time"
 )
 
-// TestServe_DrainsInFlightRequestOnShutdown is the SIGTERM case: the
-// context is cancelled while a request is still running, and that request
-// must complete with its real response before serve returns cleanly.
-func TestServe_DrainsInFlightRequestOnShutdown(t *testing.T) {
-	started := make(chan struct{})
-	release := make(chan struct{})
+// blockingServer serves path with a handler that signals started and then
+// waits for release, on a fresh loopback listener, until the returned
+// cancel is called. served receives serve's result.
+type blockingServer struct {
+	addr    string
+	started chan struct{}
+	release chan struct{}
+	cancel  context.CancelFunc
+	served  chan error
+	ctxErr  chan error // the request context's error when the handler resumed
+}
+
+func startBlockingServer(t *testing.T, path string, timeout time.Duration) *blockingServer {
+	t.Helper()
+	bs := &blockingServer{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		served:  make(chan error, 1),
+		ctxErr:  make(chan error, 1),
+	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		<-release
-		if r.Context().Err() != nil {
-			t.Error("request context was cancelled by the shutdown signal")
-		}
+	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		close(bs.started)
+		<-bs.release
+		bs.ctxErr <- r.Context().Err()
 		_, _ = io.WriteString(w, "done")
 	})
-
 	ln := listen(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	served := make(chan error, 1)
-	go func() { served <- serve(ctx, ln, newServer(mux), slog.New(slog.DiscardHandler), 5*time.Second) }()
+	bs.addr = ln.Addr().String()
+	var ctx context.Context
+	ctx, bs.cancel = context.WithCancel(context.Background())
+	t.Cleanup(bs.cancel)
+	go func() { bs.served <- serve(ctx, ln, newServer(mux), slog.New(slog.DiscardHandler), timeout) }()
+	return bs
+}
 
-	type result struct {
-		body string
-		err  error
-	}
-	got := make(chan result, 1)
+type getResult struct {
+	body string
+	err  error
+}
+
+// get requests path from bs in the background.
+func (bs *blockingServer) get(path string) <-chan getResult {
+	got := make(chan getResult, 1)
 	go func() {
-		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+ln.Addr().String()+"/slow", nil)
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+bs.addr+path, nil)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			got <- result{err: err}
+			got <- getResult{err: err}
 			return
 		}
 		defer func() { _ = resp.Body.Close() }()
 		b, err := io.ReadAll(resp.Body)
-		got <- result{body: string(b), err: err}
+		got <- getResult{body: string(b), err: err}
 	}()
+	return got
+}
 
-	<-started
-	cancel() // the shutdown signal arrives mid-request
+// TestServe_DrainsInFlightRequestOnShutdown is the SIGTERM case: the
+// context is cancelled while a request is still running, and that request
+// must complete with its real response before serve returns cleanly.
+func TestServe_DrainsInFlightRequestOnShutdown(t *testing.T) {
+	bs := startBlockingServer(t, "/slow", 5*time.Second)
+	got := bs.get("/slow")
+
+	<-bs.started
+	bs.cancel() // the shutdown signal arrives mid-request
 	select {
-	case err := <-served:
+	case err := <-bs.served:
 		t.Fatalf("serve returned %v before the in-flight request finished", err)
 	case <-time.After(100 * time.Millisecond):
 	}
-	close(release)
+	close(bs.release)
 
-	r := <-got
-	if r.err != nil || r.body != "done" {
+	if err := <-bs.ctxErr; err != nil {
+		t.Fatalf("request context was cancelled by the shutdown signal: %v", err)
+	}
+	if r := <-got; r.err != nil || r.body != "done" {
 		t.Fatalf("in-flight request: body %q, err %v; want \"done\", nil", r.body, r.err)
 	}
-	if err := <-served; err != nil {
+	if err := <-bs.served; err != nil {
 		t.Fatalf("serve after clean shutdown: %v, want nil", err)
 	}
 }
@@ -71,29 +99,13 @@ func TestServe_DrainsInFlightRequestOnShutdown(t *testing.T) {
 // TestServe_ShutdownTimeout reports a request that outlives the shutdown
 // window instead of hanging forever.
 func TestServe_ShutdownTimeout(t *testing.T) {
-	started := make(chan struct{})
-	release := make(chan struct{})
-	defer close(release)
-	mux := http.NewServeMux()
-	mux.HandleFunc("/stuck", func(http.ResponseWriter, *http.Request) {
-		close(started)
-		<-release
-	})
+	bs := startBlockingServer(t, "/stuck", 50*time.Millisecond)
+	defer close(bs.release)
+	bs.get("/stuck")
 
-	ln := listen(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	served := make(chan error, 1)
-	go func() { served <- serve(ctx, ln, newServer(mux), slog.New(slog.DiscardHandler), 50*time.Millisecond) }()
-	go func() {
-		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+ln.Addr().String()+"/stuck", nil)
-		if resp, err := http.DefaultClient.Do(req); err == nil {
-			_ = resp.Body.Close()
-		}
-	}()
-
-	<-started
-	cancel()
-	if err := <-served; !errors.Is(err, context.DeadlineExceeded) {
+	<-bs.started
+	bs.cancel()
+	if err := <-bs.served; !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("serve error %v, want one wrapping context.DeadlineExceeded", err)
 	}
 }
@@ -115,6 +127,27 @@ func TestRequireEnv(t *testing.T) {
 	}
 	if _, err := RequireEnv("PRREVIEW_TEST_EMPTY"); !errors.Is(err, ErrMissingEnv) {
 		t.Fatalf("RequireEnv(empty) error %v, want ErrMissingEnv", err)
+	}
+}
+
+func TestRequireEnvs(t *testing.T) {
+	t.Setenv("PRREVIEW_TEST_A", "a")
+	t.Setenv("PRREVIEW_TEST_B", "b")
+	t.Setenv("PRREVIEW_TEST_EMPTY", "")
+	if v, err := RequireEnvs("PRREVIEW_TEST_A", "PRREVIEW_TEST_B"); err != nil || len(v) != 2 || v[0] != "a" || v[1] != "b" {
+		t.Fatalf("RequireEnvs = %q, %v", v, err)
+	}
+	if _, err := RequireEnvs("PRREVIEW_TEST_A", "PRREVIEW_TEST_EMPTY"); !errors.Is(err, ErrMissingEnv) {
+		t.Fatalf("RequireEnvs error %v, want ErrMissingEnv", err)
+	}
+}
+
+func TestRun_ExitCode(t *testing.T) {
+	if code := Run("test", func(context.Context, *slog.Logger) error { return nil }); code != 0 {
+		t.Fatalf("Run(nil error) = %d, want 0", code)
+	}
+	if code := Run("test", func(context.Context, *slog.Logger) error { return ErrMissingEnv }); code != 1 {
+		t.Fatalf("Run(error) = %d, want 1", code)
 	}
 }
 

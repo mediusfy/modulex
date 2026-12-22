@@ -32,9 +32,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/signal"
 	"strconv"
-	"syscall"
 	"time"
 
 	cloudtasks "cloud.google.com/go/cloudtasks/apiv2"
@@ -47,19 +45,7 @@ import (
 )
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	// SIGTERM is how Cloud Run and k8s ask the process to stop; cancelling
-	// ctx starts the graceful shutdown in bootstrap.Serve, so a delivery
-	// being deduped and enqueued is answered instead of dropped.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, log)
-	stop()
-	if err != nil {
-		// ctx may already be cancelled by the signal; keep its values
-		// (trace correlation) but not its cancellation for this last line.
-		log.ErrorContext(context.WithoutCancel(ctx), "receiver exited", bootstrap.LogKeyError, err)
-		os.Exit(1)
-	}
+	os.Exit(bootstrap.Run("receiver", run))
 }
 
 // run wires the receiver from the environment and serves until ctx is
@@ -106,15 +92,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 func newEnqueuer(ctx context.Context, log *slog.Logger) (queue.Enqueuer, func(), error) {
 	switch backend := bootstrap.EnvOr("QUEUE_BACKEND", "cloudtasks"); backend {
 	case "cloudtasks":
-		queuePath, err := bootstrap.RequireEnv("TASKS_QUEUE_PATH")
-		if err != nil {
-			return nil, nil, err
-		}
-		workerURL, err := bootstrap.RequireEnv("WORKER_URL")
-		if err != nil {
-			return nil, nil, err
-		}
-		invoker, err := bootstrap.RequireEnv("INVOKER_SERVICE_ACCOUNT")
+		env, err := bootstrap.RequireEnvs("TASKS_QUEUE_PATH", "WORKER_URL", "INVOKER_SERVICE_ACCOUNT")
 		if err != nil {
 			return nil, nil, err
 		}
@@ -124,9 +102,9 @@ func newEnqueuer(ctx context.Context, log *slog.Logger) (queue.Enqueuer, func(),
 		}
 		return &queue.CloudTasks{
 			Client:                tasks,
-			QueuePath:             queuePath,
-			WorkerURL:             workerURL,
-			InvokerServiceAccount: invoker,
+			QueuePath:             env[0],
+			WorkerURL:             env[1],
+			InvokerServiceAccount: env[2],
 		}, func() { _ = tasks.Close() }, nil
 	case "nats":
 		conn, js, err := bootstrap.ConnectJetStream()
