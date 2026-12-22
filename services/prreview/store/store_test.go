@@ -76,6 +76,15 @@ func TestAcquireDecision(t *testing.T) {
 			},
 		},
 		{
+			name:       "running review of the reviewed head still skips",
+			job:        Job{Status: StatusRunning, TargetSHA: "sha1", LastReviewedSHA: "sha1", LeaseExpiry: t0.Add(5 * time.Minute), LeaseOwner: "w1"},
+			now:        t0,
+			headSHA:    "sha1",
+			owner:      "w5",
+			wantAction: ActionSkip,
+			wantJob:    Job{Status: StatusRunning, TargetSHA: "sha1", LastReviewedSHA: "sha1", LeaseExpiry: t0.Add(5 * time.Minute), LeaseOwner: "w1"},
+		},
+		{
 			name: "duplicate task for the reviewed head does nothing",
 			job: Job{
 				Status: StatusIdle, TargetSHA: "sha1",

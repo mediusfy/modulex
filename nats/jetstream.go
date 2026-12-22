@@ -157,7 +157,9 @@ func WithDurableMaxDeliver(n int) JetStreamOption {
 // being handled, or waits behind earlier messages of its fetched batch, the
 // consume loop sends an in-progress ack every AckWait/2 to keep JetStream
 // from redelivering it. AckWait is how quickly a message is redelivered
-// after the process holding it dies.
+// after the process holding it dies. A consequence: a handler that hangs
+// holds its message (and the rest of its batch) for as long as it hangs,
+// so handlers must honor their ctx and bound their own work.
 func WithDurableAckWait(d time.Duration) JetStreamOption {
 	return func(j *JetStreamEventBus) {
 		if d > 0 {

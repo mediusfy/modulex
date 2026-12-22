@@ -1623,6 +1623,20 @@ func TestStartFailureStopsEveryInitializedModule(t *testing.T) {
 			assert.Equal(t, []string{"module-b", "module-a"}, *stopCalls)
 			assert.Equal(t, modulex.StateStopped, manager.State())
 		}},
+		{name: "start cancelled before any module stops every initialized module", run: func(t *testing.T) {
+			manager := newTestManager(nil)
+
+			stopCalls := registerStopRecorderPair(t, manager, "")
+			require.NoError(t, manager.InitModules(context.Background()))
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			err := manager.StartModules(ctx)
+			require.ErrorIs(t, err, context.Canceled)
+
+			assert.Equal(t, []string{"module-b", "module-a"}, *stopCalls)
+			assert.Equal(t, modulex.StateStopped, manager.State())
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, tt.run)

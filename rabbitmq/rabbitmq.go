@@ -236,9 +236,12 @@ func (r *EventBus) Publish(ctx context.Context, topic string, payload []byte) er
 // loop: Publish waits one broker round trip per message for its confirm,
 // while PublishBatch writes every message first and then waits for all of
 // their confirms, so the whole batch costs about one round trip. It
-// returns nil only when the broker has confirmed every message. On error,
-// messages before the failing one may have been delivered; the error says
-// which index failed. Without confirms, it behaves like Publish in a loop
+// returns nil only when the broker has confirmed every message. If a
+// publish fails, later messages are not sent; the earlier ones were sent
+// and their confirms are still awaited, and each one the broker did not
+// confirm is listed in the returned error by index. A message whose
+// confirm wait itself failed (for example ctx expired) may or may not
+// have been delivered. Without confirms, it behaves like Publish in a loop
 // and stops at the first error.
 func (r *EventBus) PublishBatch(ctx context.Context, topic string, payloads [][]byte) error {
 	if err := ctx.Err(); err != nil {
