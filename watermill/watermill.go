@@ -119,7 +119,9 @@ func (w *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handl
 		return fmt.Errorf("watermill subscription failed: invalid worker options: %w", err)
 	}
 	if err := w.subscribe(ctx, topic, handler, processor); err != nil {
-		_ = processor.Close(context.Background())
+		// Nothing was ever submitted, so Close returns at once; WithoutCancel
+		// keeps ctx's values without letting its cancellation cut that short.
+		_ = processor.Close(context.WithoutCancel(ctx))
 		return err
 	}
 	return nil
@@ -174,7 +176,10 @@ func (w *EventBus) consume(subCtx context.Context, subID uint64, cancel context.
 		delete(w.subs, subID)
 		w.mu.Unlock()
 		if processor != nil {
-			_ = processor.Close(context.Background())
+			// subCtx is usually already cancelled here (that is why the loop
+			// exited), so drain in-flight messages on a context that keeps
+			// its values but not its cancellation.
+			_ = processor.Close(context.WithoutCancel(subCtx))
 		}
 		w.wg.Done()
 	}()

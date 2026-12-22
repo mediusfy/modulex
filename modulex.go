@@ -1162,6 +1162,10 @@ func (m *Manager) Go(ctx context.Context, taskName string, fn func(ctx context.C
 	taskCtx, taskCancel := context.WithCancel(m.taskCtx)
 	m.taskMu.Unlock()
 
+	// The task deliberately does not inherit ctx: ctx belongs to the caller
+	// of StartTask and usually ends long before the task should, so the task
+	// derives from the Manager's taskCtx (cancelled by StopModules) and only
+	// carries ctx's span over for trace correlation.
 	spanCtx := m.tracer.SpanContextFromContext(ctx)
 	bgCtx := m.tracer.ContextWithSpanContext(taskCtx, spanCtx)
 

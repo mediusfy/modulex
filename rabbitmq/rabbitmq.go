@@ -390,7 +390,9 @@ func (r *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handl
 		return fmt.Errorf("failed to subscribe to queue %q: invalid worker options: %w", topic, err)
 	}
 	if err := r.subscribe(ctx, topic, handler, processor, options.Workers+options.QueueCapacity); err != nil {
-		_ = processor.Close(context.Background())
+		// Nothing was ever submitted, so Close returns at once; WithoutCancel
+		// keeps ctx's values without letting its cancellation cut that short.
+		_ = processor.Close(context.WithoutCancel(ctx))
 		return err
 	}
 	return nil
@@ -556,7 +558,10 @@ func (r *EventBus) consumeLoop(ctx context.Context, tag, topic string, handler m
 		// channel).
 		_ = r.ch.Cancel(tag, false)
 		if processor != nil {
-			_ = processor.Close(context.Background())
+			// ctx is usually already cancelled here (that is why the loop
+			// exited), so drain in-flight deliveries on a context that keeps
+			// its values but not its cancellation.
+			_ = processor.Close(context.WithoutCancel(ctx))
 		}
 		r.mu.Lock()
 		r.active--
