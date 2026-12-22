@@ -66,7 +66,7 @@ func (m *GRPCServerModule) DependsOn() []string { return []string{"notification"
 // binds the listener. The server is not started here — Start does that —
 // but binding the listener in Init means a bad address fails fast during
 // InitModules rather than silently during StartModules.
-func (m *GRPCServerModule) Init(_ context.Context, reg modulex.Registry) error {
+func (m *GRPCServerModule) Init(ctx context.Context, reg modulex.Registry) error {
 	svc, err := modulex.Resolve(reg, ports.ServiceKey)
 	if err != nil {
 		return err
@@ -76,7 +76,8 @@ func (m *GRPCServerModule) Init(_ context.Context, reg modulex.Registry) error {
 	notificationpb.RegisterNotificationServer(m.grpcServer, adapters.NewGRPCServer(svc))
 	healthpb.RegisterHealthServer(m.grpcServer, modulexgrpc.NewHealthServer(reg))
 
-	listener, err := net.Listen("tcp", m.addr)
+	var lc net.ListenConfig
+	listener, err := lc.Listen(ctx, "tcp", m.addr)
 	if err != nil {
 		return fmt.Errorf("notification-grpc-server: failed to listen on %s: %w", m.addr, err)
 	}

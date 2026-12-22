@@ -14,6 +14,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -80,7 +81,7 @@ func main() {
 		RepoPath: *repoPath,
 		Commit:   *commit,
 		Branch:   *branch,
-		Dirty:    isDirty(*repoPath),
+		Dirty:    isDirty(context.Background(), *repoPath),
 		Jobs:     jobs,
 	})
 	if err != nil {
@@ -105,12 +106,12 @@ func main() {
 // uncommitted changes, treating a git error (e.g. repoPath is not a git
 // repository) as "not dirty" rather than failing the whole tool over a
 // best-effort signal.
-func isDirty(repoPath string) bool {
+func isDirty(ctx context.Context, repoPath string) bool {
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		return false
 	}
-	cmd := exec.Command(gitPath, "-C", repoPath, "status", "--porcelain")
+	cmd := exec.CommandContext(ctx, gitPath, "-C", repoPath, "status", "--porcelain")
 	out, err := cmd.Output()
 	if err != nil {
 		return false
