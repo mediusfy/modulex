@@ -10,6 +10,7 @@ import (
 	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/internal/busshutdown"
 	"github.com/mediusfy/modulex/internal/handlerpanic"
+	"github.com/mediusfy/modulex/internal/subscope"
 	"github.com/nats-io/nats.go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -156,6 +157,25 @@ func (n *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 
 	n.subs = append(n.subs, sub)
 	n.cancels = append(n.cancels, cancel)
+
+	// The subscription lives until Close or until ctx ends. Unsubscribe
+	// when ctx ends, rather than keep delivering messages to handlers whose
+	// context is already cancelled, and say so in the log.
+	subscope.WarnIfBounded(ctx, n.logger, slog.String(logKeyTopic, topic))
+	stop := context.AfterFunc(ctx, func() {
+		n.subsMu.Lock()
+		closed := n.closed
+		if !closed {
+			_ = sub.Unsubscribe()
+		}
+		n.subsMu.Unlock()
+		if !closed {
+			subscope.NoteStopped(ctx, n.logger, slog.String(logKeyTopic, topic))
+		}
+	})
+	// Close unregisters the callback, so a closed bus is not kept reachable
+	// by a long-lived ctx (stop's bool result is not needed).
+	n.cancels = append(n.cancels, func() { stop() })
 	return nil
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/internal/busshutdown"
 	"github.com/mediusfy/modulex/internal/handlerpanic"
+	"github.com/mediusfy/modulex/internal/subscope"
 	"github.com/mediusfy/modulex/workerpool"
 )
 
@@ -148,8 +149,16 @@ func (w *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 	w.subs[subID] = subscription{cancel: cancel, processor: processor}
 	w.mu.Unlock()
 
+	if endsIn, bounded := subscope.Bounded(ctx); bounded {
+		w.logger.Info(subscope.BoundedMessage, watermill.LogFields{"topic": topic, "ends_in": endsIn.String()})
+	}
 	w.wg.Add(1)
-	go w.consume(subCtx, subID, cancel, messages, handler, processor)
+	go func() {
+		w.consume(subCtx, subID, cancel, messages, handler, processor)
+		if err := ctx.Err(); err != nil {
+			w.logger.Error(subscope.StoppedMessage, err, watermill.LogFields{"topic": topic})
+		}
+	}()
 
 	return nil
 }

@@ -72,6 +72,7 @@ func TestParsePullRequestEvent(t *testing.T) {
 				BaseRef:        "main",
 				CloneURL:       "https://github.com/mediusfy/modulex.git",
 				DeliveryID:     "d-1",
+				Action:         "synchronize",
 			},
 		},
 		{

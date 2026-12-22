@@ -93,6 +93,12 @@ func (w *Worker) newOwner() string {
 
 // Handle processes one review task.
 func (w *Worker) Handle(ctx context.Context, req webhook.ReviewRequest) error {
+	return w.handle(ctx, req, true)
+}
+
+// handle processes one review task. followHead allows one re-run for the
+// PR's true head when the task's own head turns out to be reviewed already.
+func (w *Worker) handle(ctx context.Context, req webhook.ReviewRequest, followHead bool) error {
 	key := store.JobKey{
 		InstallationID: req.InstallationID,
 		Owner:          req.Owner,
@@ -103,12 +109,22 @@ func (w *Worker) Handle(ctx context.Context, req webhook.ReviewRequest) error {
 
 	var action store.AcquireAction
 	job, err := w.Jobs.Mutate(ctx, key, func(j store.Job) store.Job {
+		// A reopened PR asks for a fresh review even of the same head. A
+		// task queued before requests carried their action is not known
+		// to be a plain duplicate, so it is reviewed as before.
+		if req.Action != "" && !req.Reopened() && store.AlreadyReviewed(j, req.HeadSHA) {
+			action = store.ActionDone
+			return j
+		}
 		j2, a := store.AcquireDecision(j, w.now(), req.HeadSHA, w.LeaseTTL, owner)
 		action = a
 		return j2
 	})
 	if err != nil {
 		return fmt.Errorf("acquiring lease for %s: %w", key, err)
+	}
+	if action == store.ActionDone {
+		return w.handleReviewedHead(ctx, key, req, followHead)
 	}
 	if action == store.ActionSkip {
 		w.Log.InfoContext(ctx, "review already running; target advanced", logKeyJob, key.String(), logKeySHA, req.HeadSHA)
@@ -121,6 +137,38 @@ func (w *Worker) Handle(ctx context.Context, req webhook.ReviewRequest) error {
 		return err
 	}
 	return nil
+}
+
+// handleReviewedHead finishes a task whose head is already reviewed. The
+// task may be a duplicate, or a late one for an old head that GitHub has
+// since moved past; in that case, if the newer head's own task was lost,
+// this task is the only one left to review it. So check the PR's true head
+// and, if it moved, handle the task as a delivery for that head.
+func (w *Worker) handleReviewedHead(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, followHead bool) error {
+	if followHead && w.PRs != nil {
+		head, err := w.currentHead(ctx, req)
+		switch {
+		case err != nil:
+			// Without the true head this may be the last task able to
+			// reach a newer one: fail it so the queue retries it.
+			return fmt.Errorf("checking PR head for already-reviewed task %s: %w", key, err)
+		case head != "" && head != req.HeadSHA:
+			w.Log.InfoContext(ctx, "task head already reviewed; following PR head", logKeyJob, key.String(), logKeySHA, req.HeadSHA, logKeyHead, head)
+			next := req
+			next.HeadSHA = head
+			return w.handle(ctx, next, false)
+		}
+	}
+	w.Log.InfoContext(ctx, "head already reviewed; nothing to do", logKeyJob, key.String(), logKeySHA, req.HeadSHA)
+	return nil
+}
+
+func (w *Worker) currentHead(ctx context.Context, req webhook.ReviewRequest) (string, error) {
+	token, err := w.Tokens.InstallationToken(ctx, req.InstallationID, req.Owner, req.Repo)
+	if err != nil {
+		return "", fmt.Errorf("minting installation token: %w", err)
+	}
+	return w.PRs.PRHead(ctx, token, req.Owner, req.Repo, req.PRNumber)
 }
 
 func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, reviewedSHA, owner string) error {

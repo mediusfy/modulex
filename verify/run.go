@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mediusfy/modulex/discovery"
@@ -222,9 +223,90 @@ func runCommand(ctx context.Context, command, dir string) (string, error) {
 	}
 	cmd := exec.CommandContext(ctx, shPath, "-c", command)
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	// On Unix, when ctx ends, kill the whole process group, not only sh:
+	// the real work (make, go test and the test binaries) runs in
+	// grandchildren that would otherwise keep running and keep the output
+	// pipe open, so the call would block well past the deadline.
+	killProcessGroupOnCancel(cmd)
+	// Backstop: stop waiting for output this long after sh exits or the
+	// context ends, even if some process escaped the group and still holds
+	// the pipe.
+	cmd.WaitDelay = commandWaitDelay
+	// Keep only the tail that truncateOutput reports, instead of buffering
+	// the whole (possibly very large) output of a full test run.
+	out := &tailBuffer{limit: maxOutputBytes + 1}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	// exec stops watching ctx once sh itself exits, but a background
+	// descendant can still hold the output pipe after that. Keep the
+	// deadline in force until Wait returns, so such a descendant is killed
+	// at the deadline instead of outliving the call.
+	// waited stops a late deadline from signalling the group after Wait has
+	// returned. Wait reaps sh slightly before waited is set, so this narrows
+	// rather than closes the window; what remains is benign, because a
+	// process group id is not reused while any member of the group is
+	// alive, and signalling an empty group just fails with ESRCH.
+	var (
+		mu     sync.Mutex
+		waited bool
+		killed bool
+	)
+	stop := context.AfterFunc(ctx, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if !waited {
+			killed, _ = killProcessGroup(cmd)
+		}
+	})
+	err = cmd.Wait()
+	mu.Lock()
+	waited = true
+	deadlineKill := killed
+	mu.Unlock()
+	stop()
+	if err == nil && deadlineKill {
+		// sh itself exited 0 before the deadline, so Wait reports success,
+		// but the command's work was cut short: report the cancellation.
+		err = fmt.Errorf("command killed when its context ended: %w", context.Cause(ctx))
+	}
+	if err != nil {
+		// A descendant may still be running: one that held the pipe past
+		// WaitDelay, or one left behind by a shell that failed (whose exit
+		// status Wait reports instead of ErrWaitDelay). Don't leave it
+		// running. Signalling an empty group just fails with ESRCH.
+		_, _ = killProcessGroup(cmd)
+	}
+	return out.String(), err
 }
+
+// commandWaitDelay bounds how long runCommand waits for output after its
+// context ends and the process tree has been killed.
+const commandWaitDelay = 2 * time.Second
+
+// tailBuffer is an io.Writer that keeps only the last limit bytes written.
+// exec.Cmd serializes writes when Stdout and Stderr are the same writer.
+type tailBuffer struct {
+	limit int
+	buf   []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(p) >= t.limit {
+		t.buf = append(t.buf[:0], p[len(p)-t.limit:]...)
+		return n, nil
+	}
+	t.buf = append(t.buf, p...)
+	if over := len(t.buf) - t.limit; over > 0 {
+		t.buf = append(t.buf[:0], t.buf[over:]...)
+	}
+	return n, nil
+}
+
+func (t *tailBuffer) String() string { return string(t.buf) }
 
 // truncateOutput bounds s to maxOutputBytes, keeping the tail (where a
 // failure or panic is most often reported) and prefixing a marker when

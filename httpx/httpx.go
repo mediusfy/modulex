@@ -47,6 +47,7 @@ const genericCheckFailureMessage = "failed"
 type handlerConfig struct {
 	detailed bool
 	logger   *slog.Logger
+	runner   *checkrun.Runner
 }
 
 // HandlerOption configures HealthHandler and ReadinessHandler.
@@ -73,7 +74,7 @@ func WithHandlerLogger(logger *slog.Logger) HandlerOption {
 }
 
 func newHandlerConfig(opts []HandlerOption) *handlerConfig {
-	cfg := &handlerConfig{logger: slog.Default()}
+	cfg := &handlerConfig{logger: slog.Default(), runner: &checkrun.Runner{}}
 	for _, opt := range opts {
 		opt(cfg)
 	}
@@ -90,7 +91,7 @@ type checkResponse struct {
 }
 
 func runChecks(ctx context.Context, checks map[string]func(context.Context) error, cfg *handlerConfig) (map[string]string, bool) {
-	outcomes, allOK := checkrun.Run(ctx, checks, defaultCheckTimeout)
+	outcomes, allOK := cfg.runner.Run(ctx, checks, defaultCheckTimeout)
 	results := make(map[string]string, len(outcomes))
 
 	for name, out := range outcomes {

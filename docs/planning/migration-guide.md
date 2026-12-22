@@ -157,7 +157,10 @@ import (
     modulexotel "github.com/mediusfy/modulex/otel"
 )
 
-mgr, err := modulex.NewManager(eb, logger, configLoader,
+mgr, err := modulex.NewManager(
+    modulex.WithEventBus(eb),
+    modulex.WithLogger(logger),
+    modulex.WithConfigLoader(configLoader),
     modulex.WithTracer(modulexotel.NewTracer(tp)),
 )
 if err != nil {

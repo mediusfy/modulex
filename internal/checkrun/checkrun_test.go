@@ -3,6 +3,7 @@ package checkrun
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,11 +86,81 @@ func TestRun(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			results, ok := Run(context.Background(), tt.checks, tt.timeout)
+			results, ok := (&Runner{}).Run(context.Background(), tt.checks, tt.timeout)
 			assert.Equal(t, tt.wantOK, ok)
 			if tt.validate != nil {
 				tt.validate(t, results)
 			}
 		})
 	}
+}
+
+// A check that ignores its context must not hold the whole run open past
+// the timeout, and must be reported as failed rather than passing late.
+func TestRun_ReturnsAtTimeoutWhenCheckIgnoresContext(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	checks := map[string]func(context.Context) error{
+		"stuck": func(context.Context) error { <-release; return nil },
+		"ok":    func(context.Context) error { return nil },
+	}
+
+	start := time.Now()
+	results, ok := (&Runner{}).Run(context.Background(), checks, 50*time.Millisecond)
+	elapsed := time.Since(start)
+
+	assert.False(t, ok)
+	assert.Less(t, elapsed, time.Second, "Run waited for a check that ignores its context")
+	assert.ErrorIs(t, results["stuck"].Err, context.DeadlineExceeded)
+	assert.True(t, results["ok"].Passed())
+}
+
+// A check that ignores its context must not pile up goroutines: while one
+// run is stuck, later probes of that check wait on it instead of starting
+// another, and once it returns the next probe runs the check afresh.
+func TestRunner_DoesNotStackStuckRuns(t *testing.T) {
+	var (
+		calls   atomic.Int32
+		release = make(chan struct{})
+	)
+	checks := map[string]func(context.Context) error{
+		"stuck": func(context.Context) error {
+			if calls.Add(1) == 1 {
+				<-release // ignores ctx
+			}
+			return nil
+		},
+	}
+	var r Runner
+
+	for range 5 {
+		results, ok := r.Run(context.Background(), checks, 20*time.Millisecond)
+		require.False(t, ok)
+		require.Error(t, results["stuck"].Err)
+	}
+	assert.Equal(t, int32(1), calls.Load(), "a stuck check must not be started again while it is still running")
+
+	// A probe that joins the stuck run gets its result once it finishes.
+	joined := make(chan struct{}, 1)
+	r.onJoin = func() { joined <- struct{}{} }
+	type outcome struct {
+		results map[string]Result
+		ok      bool
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		results, ok := r.Run(context.Background(), checks, 5*time.Second)
+		done <- outcome{results, ok}
+	}()
+	<-joined
+	close(release)
+	out := <-done
+	require.True(t, out.ok, "result: %+v", out.results["stuck"])
+	assert.Equal(t, int32(1), calls.Load())
+	r.onJoin = nil
+
+	// With nothing stuck, the check runs again.
+	_, ok := r.Run(context.Background(), checks, time.Second)
+	require.True(t, ok)
+	assert.Equal(t, int32(2), calls.Load())
 }

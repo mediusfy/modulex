@@ -324,6 +324,26 @@ func WithConfigLoader(loader func(target any) error) ManagerOption {
 	}
 }
 
+// WithTaskErrorHandler registers fn to be called each time a task started
+// with Manager.Go fails, as the failure happens: when the task returns a
+// non-nil error or panics. Returning context.Canceled after the manager
+// cancelled the task (normal shutdown) is not a failure and does not call
+// fn. Use it to alert, record metrics, or begin shutdown when a background
+// task such as an HTTP server dies at runtime. fn runs on the task's
+// goroutine after its TaskHandle is finished; it should not block for long.
+func WithTaskErrorHandler(fn func(ctx context.Context, taskName string, err error)) ManagerOption {
+	return func(m *Manager) {
+		m.taskErrorHandler = fn
+	}
+}
+
+// maxStoredTaskErrors bounds how many task errors the manager keeps for
+// StopModules to report, so a task restarted in a loop that keeps failing
+// cannot grow memory without limit. Errors past the cap are counted and
+// reported as one summary error; every failure is still logged and passed
+// to the WithTaskErrorHandler hook.
+const maxStoredTaskErrors = 100
+
 // WithTracer injects a Tracer implementation into the Manager. If nil, a no-op
 // tracer is used so tracing remains optional for core consumers.
 func WithTracer(tracer Tracer) ManagerOption {
@@ -347,6 +367,14 @@ type EventBus interface {
 	// received. The adapter determines how handler errors affect
 	// acknowledgment, retry, and redelivery; see the adapter documentation for
 	// its policy.
+	//
+	// Lifetime: the subscription lasts until Close is called or ctx ends,
+	// whichever comes first. Pass a context that lives as long as the
+	// subscriber (the application's root or signal context), not a
+	// timeout-bounded Init or Start context: the subscription would stop
+	// as soon as that deadline passes. The adapters in this module log a
+	// warning when ctx has a deadline and when a subscription stops
+	// because ctx ended.
 	Subscribe(ctx context.Context, topic string, handler EventHandler) (err error)
 
 	// Close gracefully disconnects from the broker, shutting down active subscribers.
@@ -566,6 +594,10 @@ type DurableConsumer interface {
 	// SubscribeDurable registers handler as the durable consumer for topic
 	// under the identity and options given. opts must include
 	// WithConsumerName; an adapter rejects a call without one.
+	//
+	// Lifetime: as for EventBus.Subscribe, the subscription lasts until the
+	// bus is closed or ctx ends, so ctx should live as long as the
+	// subscriber.
 	SubscribeDurable(ctx context.Context, topic string, handler DurableHandler, opts ...DurableSubscribeOption) (err error)
 }
 
@@ -755,6 +787,12 @@ type Manager struct {
 	panicPolicy  PanicPolicy
 	tasks        map[string]*TaskHandle
 	taskErrs     []error
+	// taskErrsDropped counts task errors not kept in taskErrs because it
+	// already held maxStoredTaskErrors; reported as one summary error.
+	taskErrsDropped int
+	// taskErrorHandler, if set via WithTaskErrorHandler, is called for
+	// every task failure as it happens.
+	taskErrorHandler func(ctx context.Context, taskName string, err error)
 	// taskCtx/taskCancel are not request-scoped data threaded through a call
 	// chain; together they are the current cancellation "generation" shared by
 	// every supervised task started via Go, protected by taskMu, and swapped
@@ -1106,16 +1144,74 @@ func (m *Manager) Go(ctx context.Context, taskName string, fn func(ctx context.C
 	return handle, nil
 }
 
+// onlyCanceled reports whether err is context.Canceled, possibly wrapped,
+// with no other cause. For a joined error (errors.Join, or fmt.Errorf with
+// several %w verbs) every branch must be a cancellation.
+func onlyCanceled(err error) bool {
+	if err == nil {
+		return false
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		errs := joined.Unwrap()
+		if len(errs) == 0 {
+			return false
+		}
+		for _, e := range errs {
+			if e != nil && !onlyCanceled(e) {
+				return false
+			}
+		}
+		return true
+	}
+	if errors.Is(err, context.Canceled) {
+		// A single-wrap chain: walk it so that a joined error further
+		// down (fmt.Errorf("stop: %w", errors.Join(...))) is checked too.
+		if inner := errors.Unwrap(err); inner != nil {
+			return onlyCanceled(inner)
+		}
+		return true
+	}
+	return false
+}
+
+// storeTaskErrLocked records a task's error, up to maxStoredTaskErrors;
+// later errors are only counted. A nil error is ignored. m.taskMu must be
+// held.
+func (m *Manager) storeTaskErrLocked(taskName string, err error) {
+	if err == nil {
+		return
+	}
+	if len(m.taskErrs) >= maxStoredTaskErrors {
+		m.taskErrsDropped++
+		return
+	}
+	m.taskErrs = append(m.taskErrs, fmt.Errorf("task %q failed: %w", taskName, err))
+}
+
 // superviseTask runs fn as the body of a task started by Go. It records the
 // outcome on handle, removes the task from the registry, applies the panic
 // policy, and finally cancels the task context via taskCancel.
 func (m *Manager) superviseTask(bgCtx context.Context, taskName string, handle *TaskHandle, taskCancel context.CancelFunc, fn func(ctx context.Context) error) {
-	var taskErr error
+	var (
+		taskErr  error
+		panicked bool
+		execCtx  = bgCtx
+	)
 	defer func() {
-		m.taskMu.Lock()
-		if taskErr != nil {
-			m.taskErrs = append(m.taskErrs, fmt.Errorf("task %q failed: %w", taskName, taskErr))
+		// A task that returns only context.Canceled because the manager
+		// cancelled it is shutting down normally, not failing. An error
+		// that joins the cancellation with another cause (for example a
+		// failed flush on the way out) is still a failure.
+		shutdown := execCtx.Err() != nil && onlyCanceled(taskErr)
+		failed := taskErr != nil && !shutdown
+		if failed && !panicked {
+			m.loggerCtx.ErrorContext(execCtx, "background task failed",
+				slog.String(logKeyTask, taskName),
+				slog.Any(logKeyError, taskErr),
+			)
 		}
+		m.taskMu.Lock()
+		m.storeTaskErrLocked(taskName, taskErr)
 		delete(m.tasks, taskName)
 		// handle.finish must happen before taskMu is released, while
 		// this task's removal from m.tasks is still part of the same
@@ -1132,6 +1228,9 @@ func (m *Manager) superviseTask(bgCtx context.Context, taskName string, handle *
 		// guaranteed to also see handle.Done() == true.
 		handle.finish(taskErr)
 		m.taskMu.Unlock()
+		if failed && m.taskErrorHandler != nil {
+			m.callTaskErrorHandler(context.WithoutCancel(execCtx), taskName, taskErr)
+		}
 		taskCancel()
 	}()
 
@@ -1147,6 +1246,7 @@ func (m *Manager) superviseTask(bgCtx context.Context, taskName string, handle *
 				slog.Any(logKeyPanic, r),
 			)
 			taskErr = err
+			panicked = true
 			if m.panicPolicy == PanicPolicyPropagate {
 				panic(r)
 			}
@@ -1155,6 +1255,33 @@ func (m *Manager) superviseTask(bgCtx context.Context, taskName string, handle *
 
 	taskErr = fn(execCtx)
 
+}
+
+// callTaskErrorHandler runs the WithTaskErrorHandler hook, containing a
+// panic in the hook so it cannot take down the task's goroutine.
+func (m *Manager) callTaskErrorHandler(ctx context.Context, taskName string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			m.loggerCtx.ErrorContext(ctx, "task error handler panicked",
+				slog.String(logKeyTask, taskName),
+				slog.Any(logKeyPanic, r),
+			)
+		}
+	}()
+	m.taskErrorHandler(ctx, taskName, err)
+}
+
+// drainTaskErrsLocked returns and clears the stored task errors, adding a
+// summary error for any dropped past maxStoredTaskErrors. Callers hold
+// taskMu.
+func (m *Manager) drainTaskErrsLocked() []error {
+	errs := append([]error(nil), m.taskErrs...)
+	if m.taskErrsDropped > 0 {
+		errs = append(errs, fmt.Errorf("%d more task errors were not kept (limit %d); see the logs", m.taskErrsDropped, maxStoredTaskErrors))
+	}
+	m.taskErrs = nil
+	m.taskErrsDropped = 0
+	return errs
 }
 
 // mermaidSafeIDPattern matches a module name that is already safe to use
@@ -1366,12 +1493,9 @@ func sortedModuleTimings(in map[string]time.Duration) []ModuleTiming {
 // cancellation message; moduleSpanPrefix names each per-module span; action
 // appears in error messages ("init", "start", etc.).
 //
-// The "attempted" return value matters to callers that roll back on
-// failure: a module whose runFn call actually returned the error may have
-// partially acquired a resource before returning it (e.g. Start spawned a
-// goroutine or bound a listener), so it must be included in the rollback
-// stop-set; a module the phase never reached because the context was
-// already cancelled was never attempted and must not be.
+// The "attempted" return value reports whether the error came from a
+// module's runFn rather than from the context being cancelled before the
+// next module.
 func (m *Manager) runPhase(
 	ctx context.Context,
 	phase string,
@@ -1512,22 +1636,18 @@ func (m *Manager) StartModules(ctx context.Context) error {
 	m.mu.RUnlock()
 
 	phaseStart := time.Now()
-	startedCount, moduleTimings, startAttempted, startErr := m.runPhase(ctx, "StartModules", "StartModule", "start", mods, m.startModule)
+	_, moduleTimings, _, startErr := m.runPhase(ctx, "StartModules", "StartModule", "start", mods, m.startModule)
 	m.recordStartTiming(time.Since(phaseStart), moduleTimings)
 	if startErr != nil {
-		// stopCount includes the module whose Start itself failed (when its
-		// Start was actually invoked, as opposed to the phase being
-		// cancelled before reaching it) so that a Start which partially
-		// acquired a resource (a goroutine, a listener) before returning its
-		// error still gets a matching Stop call during rollback. See the
-		// Stopper doc comment: Stop must tolerate being called on a module
-		// whose own Start failed.
-		stopCount := startedCount
-		if startAttempted && stopCount < len(mods) {
-			stopCount++
-		}
+		// Roll back every module, not only the ones that started: all of
+		// them were initialized, and Init may have acquired resources (a
+		// pool, a listener) that only Stop releases. The manager ends in
+		// StateStopped, so a later StopModules is a no-op and could not
+		// release them either. This matches init-failure rollback and
+		// shutdown from StateInitialized; see the Stopper doc comment for
+		// the states Stop must tolerate.
 		return m.finalizeFailure(ctx, startErr,
-			func(ctx context.Context) error { return m.rollback(ctx, mods[:stopCount], "start rollback") },
+			func(ctx context.Context) error { return m.rollback(ctx, mods, "start rollback") },
 			nil,
 		)
 	}
@@ -1598,9 +1718,7 @@ func (m *Manager) waitForTasks(ctx context.Context) error {
 
 	if len(tasks) == 0 {
 		m.taskMu.Lock()
-		var errs []error
-		errs = append(errs, m.taskErrs...)
-		m.taskErrs = nil
+		errs := m.drainTaskErrsLocked()
 		m.taskMu.Unlock()
 		m.resetTaskCtx()
 		return errors.Join(errs...)
@@ -1642,8 +1760,7 @@ func (m *Manager) waitForTasks(ctx context.Context) error {
 	// path, so m.tasks at this moment only ever contains genuinely
 	// still-running tasks.
 	m.taskMu.Lock()
-	errs := append([]error(nil), m.taskErrs...)
-	m.taskErrs = nil
+	errs := m.drainTaskErrsLocked()
 	var pending []string
 	for name := range m.tasks {
 		pending = append(pending, name)

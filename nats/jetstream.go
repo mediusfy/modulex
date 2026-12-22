@@ -12,6 +12,7 @@ import (
 	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/internal/busshutdown"
+	"github.com/mediusfy/modulex/internal/subscope"
 	"github.com/nats-io/nats.go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -151,6 +152,14 @@ func WithDurableMaxDeliver(n int) JetStreamOption {
 // redelivery, for all SubscribeDurable subscriptions on this
 // JetStreamEventBus. d must be positive; non-positive values are ignored
 // and the default (30s) is used.
+//
+// AckWait does not cap how long a handler may run: while a message is
+// being handled, or waits behind earlier messages of its fetched batch, the
+// consume loop sends an in-progress ack every AckWait/2 to keep JetStream
+// from redelivering it. AckWait is how quickly a message is redelivered
+// after the process holding it dies. A consequence: a handler that hangs
+// holds its message (and the rest of its batch) for as long as it hangs,
+// so handlers must honor their ctx and bound their own work.
 func WithDurableAckWait(d time.Duration) JetStreamOption {
 	return func(j *JetStreamEventBus) {
 		if d > 0 {
@@ -288,7 +297,8 @@ func (j *JetStreamEventBus) Subscribe(context.Context, string, modulex.EventHand
 // SubscribeDurable call — it fetches a batch, resolves (ack/nack/dead-
 // letter) every message in the batch in order, and only then fetches the
 // next batch — so relative delivery order is preserved for that
-// subscription. If multiple SubscribeDurable calls share one ConsumerName,
+// subscription. Messages are kept alive with in-progress acks while they
+// wait or run, so a slow handler is not redelivered mid-flight. If multiple SubscribeDurable calls share one ConsumerName,
 // JetStream load-balances deliveries across them and order across those
 // concurrent pull loops is not guaranteed.
 //
@@ -378,7 +388,11 @@ func (j *JetStreamEventBus) SubscribeDurable(ctx context.Context, topic string, 
 	j.durableWG.Add(1)
 	j.mu.Unlock()
 
-	go j.durableConsumeLoop(subCtx, stream, topic, o.ConsumerName, sub, handler)
+	subscope.WarnIfBounded(ctx, j.logger, slog.String(logKeyTopic, topic), slog.String(logKeyConsumer, o.ConsumerName))
+	go func() {
+		j.durableConsumeLoop(subCtx, stream, topic, o.ConsumerName, sub, handler)
+		subscope.NoteStopped(ctx, j.logger, slog.String(logKeyTopic, topic), slog.String(logKeyConsumer, o.ConsumerName))
+	}()
 	return nil
 }
 
@@ -573,14 +587,160 @@ func (j *JetStreamEventBus) classifyTerminalFetchError(ctx context.Context, stre
 // handleDurableBatch handles each fetched message in order and reports
 // whether the consume loop should keep running; it returns false as soon as
 // ctx is done after a message.
+//
+// Every message of the batch is kept alive with in-progress acks while it
+// waits or runs (see batchKeepAlive): JetStream starts each message's
+// AckWait clock at delivery, so without them a handler slower than AckWait,
+// or a later message waiting behind slow ones, would be redelivered to a
+// competing pull loop while this loop still owns it.
 func (j *JetStreamEventBus) handleDurableBatch(ctx context.Context, topic, consumerName string, msgs []*nats.Msg, handler modulex.DurableHandler) (keepGoing bool) {
-	for _, msg := range msgs {
-		j.handleDurableMessage(ctx, topic, consumerName, msg, handler)
+	ka := j.startBatchKeepAlive(ctx, topic, consumerName, msgs)
+	defer ka.stop()
+	for i, msg := range msgs {
+		// begin fails once ctx has ended: the rest of the batch was
+		// handed back to the server.
+		if !ka.begin(i) {
+			return false
+		}
+		j.handleDurableMessage(ctx, topic, consumerName, msg, handler, func() { ka.resolve(i) })
 		if ctx.Err() != nil {
 			return false
 		}
 	}
 	return true
+}
+
+// batchKeepAlive periodically sends msg.InProgress for every message of one
+// fetched batch that has not been resolved yet, resetting its AckWait timer.
+// When the subscription context ends, the messages the loop has not started
+// are nacked at once, so another consumer can take them without waiting for
+// AckWait; only the message whose handler is still running stays extended.
+type batchKeepAlive struct {
+	mu       sync.Mutex
+	pending  []*nats.Msg // nil once resolved or handed back
+	current  int         // index of the message being handled; -1 before the first
+	released bool        // ctx ended: messages after current were handed back
+	done     chan struct{}
+	finished chan struct{}
+}
+
+// durableKeepAliveInterval is how often in-progress acks are sent: half of
+// AckWait, so one lost or late heartbeat still lands before the deadline.
+func (j *JetStreamEventBus) durableKeepAliveInterval() time.Duration {
+	return j.durableAckWait / 2
+}
+
+func (j *JetStreamEventBus) startBatchKeepAlive(ctx context.Context, topic, consumerName string, msgs []*nats.Msg) *batchKeepAlive {
+	ka := &batchKeepAlive{
+		pending:  append([]*nats.Msg(nil), msgs...),
+		current:  -1,
+		done:     make(chan struct{}),
+		finished: make(chan struct{}),
+	}
+	interval := j.durableKeepAliveInterval()
+	go func() {
+		defer close(ka.finished)
+		var tick <-chan time.Time // nil (never fires) without an AckWait
+		if interval > 0 {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			tick = ticker.C
+		}
+		onReleaseErr := func(err error) {
+			j.logger.WarnContext(ctx, "failed to hand back unprocessed durable message",
+				slog.String(logKeyTopic, topic),
+				slog.String(logKeyConsumer, consumerName),
+				slog.Any(logKeyError, err),
+			)
+		}
+		ctxDone := ctx.Done()
+		for {
+			select {
+			case <-ka.done:
+				// select picks at random when ctx ended at the same time,
+				// so hand back here too (release is idempotent).
+				if ctx.Err() != nil {
+					ka.release(onReleaseErr)
+				}
+				return
+			case <-ctxDone:
+				ctxDone = nil
+				ka.release(onReleaseErr)
+			case <-tick:
+				ka.heartbeat(func(err error) {
+					j.logger.WarnContext(ctx, "failed to extend ack deadline of durable message",
+						slog.String(logKeyTopic, topic),
+						slog.String(logKeyConsumer, consumerName),
+						slog.Any(logKeyError, err),
+					)
+				})
+			}
+		}
+	}()
+	return ka
+}
+
+// heartbeat sends InProgress for every unresolved message. It holds mu so a
+// heartbeat can never follow the Ack/Nak/Term of the same message.
+func (ka *batchKeepAlive) heartbeat(onErr func(error)) {
+	ka.mu.Lock()
+	defer ka.mu.Unlock()
+	for _, msg := range ka.pending {
+		if msg == nil {
+			continue
+		}
+		if err := msg.InProgress(); err != nil {
+			onErr(err)
+		}
+	}
+}
+
+// begin marks message i as the one being handled. It reports false once
+// the batch has been released, in which case message i was handed back and
+// must not be handled.
+func (ka *batchKeepAlive) begin(i int) bool {
+	ka.mu.Lock()
+	defer ka.mu.Unlock()
+	if ka.released {
+		return false
+	}
+	ka.current = i
+	return true
+}
+
+// release hands every message after the current one back to the server
+// with a Nak, so it is redelivered now rather than after AckWait.
+func (ka *batchKeepAlive) release(onErr func(error)) {
+	ka.mu.Lock()
+	defer ka.mu.Unlock()
+	if ka.released {
+		return
+	}
+	ka.released = true
+	for i := ka.current + 1; i < len(ka.pending); i++ {
+		if msg := ka.pending[i]; msg != nil {
+			if err := msg.Nak(); err != nil {
+				onErr(err)
+			}
+			ka.pending[i] = nil
+		}
+	}
+}
+
+// resolve marks message i as decided; it must be called before the message
+// is acked, nacked or dead-lettered.
+func (ka *batchKeepAlive) resolve(i int) {
+	ka.mu.Lock()
+	ka.pending[i] = nil
+	ka.mu.Unlock()
+}
+
+// stop ends the heartbeat goroutine and waits for it. A message still left
+// unresolved (its handler returned without a decision because ctx ended)
+// simply stops being extended, so JetStream redelivers it after AckWait.
+func (ka *batchKeepAlive) stop() {
+	close(ka.done)
+	<-ka.finished
 }
 
 // isDurableConsumerGone checks with the JetStream server whether the durable
@@ -691,7 +851,10 @@ func (j *JetStreamEventBus) invokeDurableHandler(ctx context.Context, topic, con
 
 // handleDurableMessage invokes handler for one delivered message and
 // translates its AckDecision into the corresponding JetStream ack call.
-func (j *JetStreamEventBus) handleDurableMessage(ctx context.Context, topic, consumerName string, msg *nats.Msg, handler modulex.DurableHandler) {
+//
+// decided, if non-nil, runs after the handler returns and before any ack
+// call, so the batch keep-alive stops extending the message first.
+func (j *JetStreamEventBus) handleDurableMessage(ctx context.Context, topic, consumerName string, msg *nats.Msg, handler modulex.DurableHandler, decided func()) {
 	dm := modulex.DurableMessage{Payload: msg.Data}
 	if meta, metaErr := msg.Metadata(); metaErr == nil && meta != nil {
 		dm.DeliveryCount = int(meta.NumDelivered)
@@ -703,7 +866,11 @@ func (j *JetStreamEventBus) handleDurableMessage(ctx context.Context, topic, con
 		msgCtx = otel.GetTextMapPropagator().Extract(ctx, propagation.HeaderCarrier(msg.Header))
 	}
 
-	switch decision := j.invokeDurableHandler(msgCtx, topic, consumerName, handler, dm); decision {
+	decision := j.invokeDurableHandler(msgCtx, topic, consumerName, handler, dm)
+	if decided != nil {
+		decided()
+	}
+	switch decision {
 	case modulex.Ack:
 		if err := msg.Ack(); err != nil {
 			j.logger.ErrorContext(msgCtx, "failed to ack durable message",

@@ -232,7 +232,10 @@ import modulexotel "github.com/mediusfy/modulex/otel"
 sr := tracetest.NewSpanRecorder()
 tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
 
-mgr, err := modulex.NewManager(eb, logger, configLoader,
+mgr, err := modulex.NewManager(
+    modulex.WithEventBus(eb),
+    modulex.WithLogger(logger),
+    modulex.WithConfigLoader(configLoader),
     modulex.WithTracer(modulexotel.NewTracer(tp)),
 )
 if err != nil {
@@ -300,7 +303,8 @@ func TestTracesNoGaps(t *testing.T) {
 	sr := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
 
-	manager, err := modulex.NewManager(nil, logger, nil,
+	manager, err := modulex.NewManager(
+	    modulex.WithLogger(logger),
 	    modulex.WithTracer(modulexotel.NewTracer(tp)),
 	)
 	require.NoError(t, err)

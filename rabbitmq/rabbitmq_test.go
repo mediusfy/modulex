@@ -162,6 +162,8 @@ func TestEventBus_RejectsInvalidInputsBeforeUsingChannel(t *testing.T) {
 				cancel()
 
 				assert.ErrorIs(t, eb.Publish(ctx, "queue", []byte("payload")), context.Canceled)
+				assert.ErrorIs(t, eb.PublishBatch(ctx, "queue", [][]byte{[]byte("payload")}), context.Canceled)
+				assert.NoError(t, eb.PublishBatch(context.Background(), "queue", nil), "an empty batch must not touch the channel")
 				assert.Error(t, eb.Subscribe(context.Background(), "queue", nil))
 				assert.ErrorIs(t, eb.Subscribe(ctx, "queue", func(context.Context, []byte) error { return nil }), context.Canceled)
 			},
@@ -173,7 +175,7 @@ func TestEventBus_RejectsInvalidInputsBeforeUsingChannel(t *testing.T) {
 	}
 }
 
-func TestEventBus_RejectsSubscriptionsAfterClose(t *testing.T) {
+func TestEventBus_RejectsWorkAfterClose(t *testing.T) {
 	tests := []struct {
 		name string
 		run  func(t *testing.T)
@@ -186,6 +188,17 @@ func TestEventBus_RejectsSubscriptionsAfterClose(t *testing.T) {
 
 				err := eb.Subscribe(context.Background(), "queue", func(context.Context, []byte) error { return nil })
 				assert.ErrorContains(t, err, "event bus is closed")
+			},
+		},
+		{
+			name: "event bus rejects publishes after close",
+			run: func(t *testing.T) {
+				// A nil channel would panic if a publish reached it.
+				eb := rabbitadapter.NewEventBus(nil)
+				require.NoError(t, eb.Close(context.Background()))
+
+				assert.ErrorContains(t, eb.Publish(context.Background(), "queue", []byte("x")), "event bus is closed")
+				assert.ErrorContains(t, eb.PublishBatch(context.Background(), "queue", [][]byte{[]byte("x")}), "event bus is closed")
 			},
 		},
 	}
@@ -508,6 +521,48 @@ func TestEventBus_PublisherConfirmsRoundTrip(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, tt.run)
+	}
+}
+
+func TestEventBus_PublishBatchWithConfirms(t *testing.T) {
+	tests := []struct {
+		name     string
+		confirms bool
+	}{
+		{name: "with publisher confirms", confirms: true},
+		{name: "without publisher confirms"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, ch := connectRabbitMQ(t)
+			var opts []rabbitadapter.Option
+			if tt.confirms {
+				opts = append(opts, rabbitadapter.WithPublisherConfirms())
+			}
+			eb := rabbitadapter.NewEventBus(ch, opts...)
+			t.Cleanup(func() { _ = eb.Close(context.Background()) })
+
+			queue := fmt.Sprintf("test.queue.batch.%d", time.Now().UnixNano())
+			_, err := ch.QueueDeclare(queue, true, false, false, false, nil)
+			require.NoError(t, err)
+			// Registered after eb.Close's cleanup, so it runs first, while
+			// the channel is still open.
+			t.Cleanup(func() { _, _ = ch.QueueDelete(queue, false, false, false) })
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			payloads := [][]byte{[]byte("one"), []byte("two"), []byte("three")}
+			require.NoError(t, eb.PublishBatch(ctx, queue, payloads))
+
+			for _, want := range payloads {
+				d, ok, err := ch.Get(queue, false)
+				require.NoError(t, err)
+				require.True(t, ok, "message %q must have landed in the queue", want)
+				require.NoError(t, d.Ack(false))
+				assert.Equal(t, want, d.Body)
+				assert.Equal(t, uint8(amqp.Persistent), d.DeliveryMode)
+			}
+		})
 	}
 }
 
