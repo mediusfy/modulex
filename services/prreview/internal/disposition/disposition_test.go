@@ -22,7 +22,7 @@ func TestWriteHTTPResponse(t *testing.T) {
 		wantLevel  string
 	}{
 		{name: "unmarked error is a retryable 500", err: errBase, wantStatus: http.StatusInternalServerError, wantBody: "Internal Server Error", wantLevel: "ERROR"},
-		{name: "reject is 400 with its message", err: Mark(errors.New("malformed task"), Reject), wantStatus: http.StatusBadRequest, wantBody: "Bad Request", wantLevel: "DEBUG"},
+		{name: "reject is 400 with status text only", err: Mark(errors.New("malformed task"), Reject), wantStatus: http.StatusBadRequest, wantBody: "Bad Request", wantLevel: "DEBUG"},
 		{name: "unauthenticated is 401", err: Mark(errors.New("bad signature"), Unauthenticated), wantStatus: http.StatusUnauthorized, wantBody: "Unauthorized", wantLevel: "DEBUG"},
 		{name: "method not allowed is 405", err: Mark(errors.New("method not allowed"), MethodNotAllowed), wantStatus: http.StatusMethodNotAllowed, wantBody: "Method Not Allowed", wantLevel: "DEBUG"},
 		{name: "mark survives wrapping", err: fmt.Errorf("parsing: %w", Mark(errors.New("bad json"), Reject)), wantStatus: http.StatusBadRequest, wantBody: "Bad Request", wantLevel: "DEBUG"},
@@ -43,6 +43,12 @@ func TestWriteHTTPResponse(t *testing.T) {
 			}
 			if !strings.Contains(logs.String(), "level="+tt.wantLevel) || !strings.Contains(logs.String(), "delivery=d-1") {
 				t.Fatalf("log %q missing level=%s or the extra attribute", logs.String(), tt.wantLevel)
+			}
+			if !strings.Contains(logs.String(), tt.err.Error()) {
+				t.Fatalf("log %q missing the error detail %q", logs.String(), tt.err.Error())
+			}
+			if tt.err.Error() != tt.wantBody && strings.Contains(rec.Body.String(), tt.err.Error()) {
+				t.Fatalf("body %q leaks the error detail", rec.Body.String())
 			}
 		})
 	}
