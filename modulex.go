@@ -1144,6 +1144,36 @@ func (m *Manager) Go(ctx context.Context, taskName string, fn func(ctx context.C
 	return handle, nil
 }
 
+// onlyCanceled reports whether err is context.Canceled, possibly wrapped,
+// with no other cause. For a joined error (errors.Join, or fmt.Errorf with
+// several %w verbs) every branch must be a cancellation.
+func onlyCanceled(err error) bool {
+	if err == nil {
+		return false
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		errs := joined.Unwrap()
+		if len(errs) == 0 {
+			return false
+		}
+		for _, e := range errs {
+			if e != nil && !onlyCanceled(e) {
+				return false
+			}
+		}
+		return true
+	}
+	if errors.Is(err, context.Canceled) {
+		// A single-wrap chain: walk it so that a joined error further
+		// down (fmt.Errorf("stop: %w", errors.Join(...))) is checked too.
+		if inner := errors.Unwrap(err); inner != nil {
+			return onlyCanceled(inner)
+		}
+		return true
+	}
+	return false
+}
+
 // superviseTask runs fn as the body of a task started by Go. It records the
 // outcome on handle, removes the task from the registry, applies the panic
 // policy, and finally cancels the task context via taskCancel.
@@ -1154,9 +1184,11 @@ func (m *Manager) superviseTask(bgCtx context.Context, taskName string, handle *
 		execCtx  = bgCtx
 	)
 	defer func() {
-		// A task that returns context.Canceled because the manager
-		// cancelled it is shutting down normally, not failing.
-		shutdown := errors.Is(taskErr, context.Canceled) && execCtx.Err() != nil
+		// A task that returns only context.Canceled because the manager
+		// cancelled it is shutting down normally, not failing. An error
+		// that joins the cancellation with another cause (for example a
+		// failed flush on the way out) is still a failure.
+		shutdown := execCtx.Err() != nil && onlyCanceled(taskErr)
 		failed := taskErr != nil && !shutdown
 		if failed && !panicked {
 			m.loggerCtx.ErrorContext(execCtx, "background task failed",

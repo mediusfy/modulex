@@ -175,7 +175,7 @@ func TestEventBus_RejectsInvalidInputsBeforeUsingChannel(t *testing.T) {
 	}
 }
 
-func TestEventBus_RejectsSubscriptionsAfterClose(t *testing.T) {
+func TestEventBus_RejectsWorkAfterClose(t *testing.T) {
 	tests := []struct {
 		name string
 		run  func(t *testing.T)
@@ -188,6 +188,17 @@ func TestEventBus_RejectsSubscriptionsAfterClose(t *testing.T) {
 
 				err := eb.Subscribe(context.Background(), "queue", func(context.Context, []byte) error { return nil })
 				assert.ErrorContains(t, err, "event bus is closed")
+			},
+		},
+		{
+			name: "event bus rejects publishes after close",
+			run: func(t *testing.T) {
+				// A nil channel would panic if a publish reached it.
+				eb := rabbitadapter.NewEventBus(nil)
+				require.NoError(t, eb.Close(context.Background()))
+
+				assert.ErrorContains(t, eb.Publish(context.Background(), "queue", []byte("x")), "event bus is closed")
+				assert.ErrorContains(t, eb.PublishBatch(context.Background(), "queue", [][]byte{[]byte("x")}), "event bus is closed")
 			},
 		},
 	}
@@ -534,6 +545,9 @@ func TestEventBus_PublishBatchWithConfirms(t *testing.T) {
 			queue := fmt.Sprintf("test.queue.batch.%d", time.Now().UnixNano())
 			_, err := ch.QueueDeclare(queue, true, false, false, false, nil)
 			require.NoError(t, err)
+			// Registered after eb.Close's cleanup, so it runs first, while
+			// the channel is still open.
+			t.Cleanup(func() { _, _ = ch.QueueDelete(queue, false, false, false) })
 
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()

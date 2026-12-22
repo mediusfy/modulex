@@ -52,7 +52,16 @@ type ReviewRequest struct {
 	BaseRef        string `json:"base_ref"`
 	CloneURL       string `json:"clone_url"`
 	DeliveryID     string `json:"delivery_id"`
+	// Action is the pull_request action that triggered the request
+	// (opened, synchronize or reopened). Empty on tasks queued before the
+	// field existed.
+	Action string `json:"action,omitempty"`
 }
+
+// Reopened reports whether the request comes from a reopened PR, which
+// asks for a fresh review even when the head is unchanged (the base may
+// have moved while the PR was closed).
+func (r ReviewRequest) Reopened() bool { return r.Action == "reopened" }
 
 // ErrIgnore is returned by ParsePullRequestEvent for deliveries the service
 // deliberately does not review (wrong event type or action). The receiver
@@ -111,6 +120,7 @@ func ParsePullRequestEvent(eventType, deliveryID string, body []byte) (ReviewReq
 		BaseRef:        payload.PullRequest.Base.Ref,
 		CloneURL:       payload.Repository.CloneURL,
 		DeliveryID:     deliveryID,
+		Action:         payload.Action,
 	}
 	switch {
 	case req.InstallationID == 0:

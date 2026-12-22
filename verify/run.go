@@ -2,6 +2,7 @@ package verify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -222,20 +223,34 @@ func runCommand(ctx context.Context, command, dir string) (string, error) {
 	}
 	cmd := exec.CommandContext(ctx, shPath, "-c", command)
 	cmd.Dir = dir
-	// When ctx ends, kill the whole process tree, not only sh: the real
-	// work (make, go test and the test binaries) runs in grandchildren that
-	// would otherwise keep running and keep the output pipe open, so the
-	// call would block well past the deadline.
-	killProcessTreeOnCancel(cmd)
-	// Backstop: stop waiting for output this long after the kill, even if
-	// some process escaped the group and still holds the pipe.
+	// On Unix, when ctx ends, kill the whole process group, not only sh:
+	// the real work (make, go test and the test binaries) runs in
+	// grandchildren that would otherwise keep running and keep the output
+	// pipe open, so the call would block well past the deadline.
+	killProcessGroupOnCancel(cmd)
+	// Backstop: stop waiting for output this long after sh exits or the
+	// context ends, even if some process escaped the group and still holds
+	// the pipe.
 	cmd.WaitDelay = commandWaitDelay
 	// Keep only the tail that truncateOutput reports, instead of buffering
 	// the whole (possibly very large) output of a full test run.
 	out := &tailBuffer{limit: maxOutputBytes + 1}
 	cmd.Stdout = out
 	cmd.Stderr = out
-	err = cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	// exec stops watching ctx once sh itself exits, but a background
+	// descendant can still hold the output pipe after that. Keep the
+	// deadline in force until Wait returns, so such a descendant is killed
+	// at the deadline instead of outliving the call.
+	stop := context.AfterFunc(ctx, func() { _ = killProcessGroup(cmd) })
+	err = cmd.Wait()
+	stop()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// A descendant held the pipe past WaitDelay: don't leave it running.
+		_ = killProcessGroup(cmd)
+	}
 	return out.String(), err
 }
 

@@ -44,6 +44,15 @@ func TestManagerGo_TaskFailuresAreReportedAsTheyHappen(t *testing.T) {
 		{name: "returned error", fn: func(context.Context) error { return boom }, wantHook: true, wantLog: "background task failed"},
 		{name: "panic", fn: func(context.Context) error { panic("kaboom") }, wantHook: true, wantLog: "recovered from background task panic"},
 		{name: "cancelled at shutdown", fn: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, stop: true},
+		{name: "cancelled at shutdown, wrapped", fn: func(ctx context.Context) error { <-ctx.Done(); return fmt.Errorf("worker stopped: %w", ctx.Err()) }, stop: true},
+		{
+			name: "failure joined with cancellation at shutdown",
+			fn: func(ctx context.Context) error {
+				<-ctx.Done()
+				return errors.Join(ctx.Err(), errors.New("flush failed"))
+			},
+			stop: true, wantHook: true, wantLog: "background task failed",
+		},
 		{name: "success", fn: func(context.Context) error { return nil }},
 	}
 	for _, tt := range tests {
@@ -52,6 +61,7 @@ func TestManagerGo_TaskFailuresAreReportedAsTheyHappen(t *testing.T) {
 			var (
 				mu     sync.Mutex
 				hooked []string
+				called = make(chan struct{}, 1)
 			)
 			m, err := modulex.NewManager(
 				modulex.WithLogger(slog.New(slog.NewTextHandler(logs, nil))),
@@ -59,6 +69,10 @@ func TestManagerGo_TaskFailuresAreReportedAsTheyHappen(t *testing.T) {
 					mu.Lock()
 					hooked = append(hooked, fmt.Sprintf("%s: %v", name, err))
 					mu.Unlock()
+					select {
+					case called <- struct{}{}:
+					default:
+					}
 				}),
 			)
 			require.NoError(t, err)
@@ -71,8 +85,21 @@ func TestManagerGo_TaskFailuresAreReportedAsTheyHappen(t *testing.T) {
 				_ = m.StopModules(context.Background())
 			}
 			_ = h.Wait()
-			// The hook runs just after the handle finishes.
-			time.Sleep(50 * time.Millisecond)
+			// The hook runs just after the handle finishes, so wait for it
+			// when one is expected; otherwise give a stray call a moment to
+			// show up.
+			if tt.wantHook {
+				select {
+				case <-called:
+				case <-time.After(5 * time.Second):
+					t.Fatal("task error handler was not called")
+				}
+			} else {
+				select {
+				case <-called:
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
 
 			mu.Lock()
 			defer mu.Unlock()

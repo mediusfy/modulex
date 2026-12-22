@@ -23,9 +23,27 @@ func (r Result) Passed() bool {
 	return !r.NilCheck && !r.Panicked && r.Err == nil
 }
 
+// Runner runs checks. It remembers a check whose last run outlived its
+// timeout, and until that run returns, later runs of the same check (by
+// name) wait on it instead of starting another copy. A check that ignores
+// its context therefore costs at most one stuck goroutine per name, however
+// often it is probed. The zero value is ready to use; a Runner must not be
+// copied after first use.
+type Runner struct {
+	mu    sync.Mutex
+	stuck map[string]*call
+}
+
+// call is one run of a check. done is closed, with Runner.mu held, once res
+// is set.
+type call struct {
+	done chan struct{}
+	res  Result
+}
+
 // Run executes every check in checks concurrently, bounding each check by
 // timeout, recovering panics, and treating nil check functions as failures.
-func Run(ctx context.Context, checks map[string]func(context.Context) error, timeout time.Duration) (map[string]Result, bool) {
+func (r *Runner) Run(ctx context.Context, checks map[string]func(context.Context) error, timeout time.Duration) (map[string]Result, bool) {
 	if len(checks) == 0 {
 		return map[string]Result{}, true
 	}
@@ -40,7 +58,7 @@ func Run(ctx context.Context, checks map[string]func(context.Context) error, tim
 
 	for name, check := range checks {
 		wg.Go(func() {
-			res := runOne(ctx, check, timeout)
+			res := r.runOne(ctx, name, check, timeout)
 			mu.Lock()
 			results[name] = res
 			if !res.Passed() {
@@ -59,7 +77,9 @@ func Run(ctx context.Context, checks map[string]func(context.Context) error, tim
 // the check finishes or its context ends, whichever comes first: a check
 // that ignores its context keeps running in its goroutine, but no longer
 // holds the probe open, and is reported as failed with the context's error.
-func runOne(ctx context.Context, check func(context.Context) error, timeout time.Duration) Result {
+// If an earlier run of the same check is still stuck, runOne waits on that
+// run, up to the timeout, instead of starting a new one.
+func (r *Runner) runOne(ctx context.Context, name string, check func(context.Context) error, timeout time.Duration) Result {
 	if check == nil {
 		return Result{NilCheck: true}
 	}
@@ -67,21 +87,50 @@ func runOne(ctx context.Context, check func(context.Context) error, timeout time
 	checkCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	done := make(chan Result, 1) // buffered: an abandoned check never blocks on send
-	go func() { done <- invoke(checkCtx, check) }()
+	r.mu.Lock()
+	c, joined := r.stuck[name]
+	r.mu.Unlock()
+	if !joined {
+		c = &call{done: make(chan struct{})}
+		go func() {
+			res := invoke(checkCtx, check)
+			r.mu.Lock()
+			c.res = res
+			close(c.done)
+			if r.stuck[name] == c {
+				delete(r.stuck, name)
+			}
+			r.mu.Unlock()
+		}()
+	}
 
 	select {
-	case res := <-done:
-		return res
+	case <-c.done:
+		return c.res
 	case <-checkCtx.Done():
-		select {
-		case res := <-done: // finished at the same instant: keep its result
-			return res
-		default:
+	}
+
+	r.mu.Lock()
+	select {
+	case <-c.done: // finished at the same instant: keep its result
+		r.mu.Unlock()
+		return c.res
+	default:
+	}
+	if !joined {
+		if r.stuck == nil {
+			r.stuck = make(map[string]*call)
 		}
-		err := fmt.Errorf("check did not return within %s: %w", timeout, checkCtx.Err())
+		r.stuck[name] = c
+	}
+	r.mu.Unlock()
+
+	if joined {
+		err := fmt.Errorf("check did not return within %s; an earlier run is still in progress: %w", timeout, checkCtx.Err())
 		return Result{Err: err, ErrMsg: err.Error()}
 	}
+	err := fmt.Errorf("check did not return within %s: %w", timeout, checkCtx.Err())
+	return Result{Err: err, ErrMsg: err.Error()}
 }
 
 // invoke calls check, converting a panic (including one raised by a

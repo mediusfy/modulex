@@ -3,6 +3,7 @@ package checkrun
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,7 +86,7 @@ func TestRun(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			results, ok := Run(context.Background(), tt.checks, tt.timeout)
+			results, ok := (&Runner{}).Run(context.Background(), tt.checks, tt.timeout)
 			assert.Equal(t, tt.wantOK, ok)
 			if tt.validate != nil {
 				tt.validate(t, results)
@@ -105,11 +106,51 @@ func TestRun_ReturnsAtTimeoutWhenCheckIgnoresContext(t *testing.T) {
 	}
 
 	start := time.Now()
-	results, ok := Run(context.Background(), checks, 50*time.Millisecond)
+	results, ok := (&Runner{}).Run(context.Background(), checks, 50*time.Millisecond)
 	elapsed := time.Since(start)
 
 	assert.False(t, ok)
 	assert.Less(t, elapsed, time.Second, "Run waited for a check that ignores its context")
 	assert.ErrorIs(t, results["stuck"].Err, context.DeadlineExceeded)
 	assert.True(t, results["ok"].Passed())
+}
+
+// A check that ignores its context must not pile up goroutines: while one
+// run is stuck, later probes of that check wait on it instead of starting
+// another, and once it returns the next probe runs the check afresh.
+func TestRunner_DoesNotStackStuckRuns(t *testing.T) {
+	var (
+		calls   atomic.Int32
+		release = make(chan struct{})
+	)
+	checks := map[string]func(context.Context) error{
+		"stuck": func(context.Context) error {
+			if calls.Add(1) == 1 {
+				<-release // ignores ctx
+			}
+			return nil
+		},
+	}
+	var r Runner
+
+	for range 5 {
+		results, ok := r.Run(context.Background(), checks, 20*time.Millisecond)
+		require.False(t, ok)
+		require.Error(t, results["stuck"].Err)
+	}
+	assert.Equal(t, int32(1), calls.Load(), "a stuck check must not be started again while it is still running")
+
+	// The stuck run finishing within a later probe's timeout answers it.
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		close(release)
+	}()
+	results, ok := r.Run(context.Background(), checks, 2*time.Second)
+	require.True(t, ok, "result: %+v", results["stuck"])
+	assert.Equal(t, int32(1), calls.Load())
+
+	// With nothing stuck, the check runs again.
+	_, ok = r.Run(context.Background(), checks, time.Second)
+	require.True(t, ok)
+	assert.Equal(t, int32(2), calls.Load())
 }

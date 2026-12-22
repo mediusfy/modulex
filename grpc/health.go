@@ -82,6 +82,7 @@ type HealthServer struct {
 	checker       HealthChecker
 	watchInterval time.Duration
 	checkTimeout  time.Duration
+	runner        *checkrun.Runner
 }
 
 // HealthServerOption configures a HealthServer during construction.
@@ -97,7 +98,7 @@ func WithWatchInterval(d time.Duration) HealthServerOption {
 
 // NewHealthServer creates a HealthServer backed by checker.
 func NewHealthServer(checker HealthChecker, opts ...HealthServerOption) *HealthServer {
-	h := &HealthServer{checker: checker, watchInterval: defaultWatchInterval, checkTimeout: defaultCheckTimeout}
+	h := &HealthServer{checker: checker, watchInterval: defaultWatchInterval, checkTimeout: defaultCheckTimeout, runner: &checkrun.Runner{}}
 	for _, opt := range opts {
 		opt(h)
 	}
@@ -159,10 +160,14 @@ func (h *HealthServer) checksFor(service string) (map[string]func(context.Contex
 	}
 }
 
-// evaluateChecks runs every check concurrently via checkrun.Run, each bounded
+// evaluateChecks runs every check concurrently via h.runner, each bounded
 // by h.checkTimeout, and reports whether all of them passed.
 func (h *HealthServer) evaluateChecks(ctx context.Context, checks map[string]func(context.Context) error) bool {
-	_, healthy := checkrun.Run(ctx, checks, h.checkTimeout)
+	runner := h.runner
+	if runner == nil { // a HealthServer not built by NewHealthServer
+		runner = &checkrun.Runner{}
+	}
+	_, healthy := runner.Run(ctx, checks, h.checkTimeout)
 	return healthy
 }
 

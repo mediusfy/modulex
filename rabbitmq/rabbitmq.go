@@ -202,6 +202,9 @@ func (r *EventBus) Publish(ctx context.Context, topic string, payload []byte) er
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := r.checkClosed(); err != nil {
+		return err
+	}
 	if err := r.enableConfirms(topic); err != nil {
 		return err
 	}
@@ -245,6 +248,9 @@ func (r *EventBus) Publish(ctx context.Context, topic string, payload []byte) er
 // and stops at the first error.
 func (r *EventBus) PublishBatch(ctx context.Context, topic string, payloads [][]byte) error {
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := r.checkClosed(); err != nil {
 		return err
 	}
 	if len(payloads) == 0 {

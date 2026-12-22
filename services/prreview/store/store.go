@@ -71,9 +71,9 @@ const (
 	// delivery only advanced TargetSHA and the running worker will follow up.
 	ActionSkip AcquireAction = "skip"
 	// ActionDone means the delivery's head SHA is already reviewed and no
-	// newer target is pending: a duplicate or late retry of a finished
-	// review. Nothing changes and nothing runs, so the review (and its AI
-	// tokens) is not spent twice.
+	// newer target is pending (see AlreadyReviewed): a duplicate or late
+	// retry of a finished review. Nothing changes and nothing runs, so the
+	// review (and its AI tokens) is not spent twice.
 	ActionDone AcquireAction = "done"
 )
 
@@ -92,13 +92,10 @@ const (
 // acquiring, which is the authoritative correction for orderings this
 // rule cannot see.
 //
-// A delivery for a SHA that is already reviewed, on an idle job with no
-// newer target pending, returns ActionDone and leaves the job unchanged.
+// AcquireDecision never returns ActionDone; the worker checks
+// AlreadyReviewed first, because only it knows whether the delivery asks
+// for a fresh review of the same head.
 func AcquireDecision(job Job, now time.Time, headSHA string, leaseTTL time.Duration, owner string) (Job, AcquireAction) {
-	if job.Status != StatusRunning && headSHA != "" &&
-		headSHA == job.LastReviewedSHA && job.TargetSHA == job.LastReviewedSHA {
-		return job, ActionDone
-	}
 	if headSHA != job.LastReviewedSHA || job.TargetSHA == "" {
 		job.TargetSHA = headSHA
 	}
@@ -109,6 +106,15 @@ func AcquireDecision(job Job, now time.Time, headSHA string, leaseTTL time.Durat
 	job.LeaseExpiry = now.Add(leaseTTL)
 	job.LeaseOwner = owner
 	return job, ActionRun
+}
+
+// AlreadyReviewed reports whether a delivery for headSHA would only repeat
+// a finished review: the job is idle, headSHA is the last reviewed SHA,
+// and no newer target is pending. A duplicate or redelivered task for that
+// head can then be dropped (ActionDone) without spending a review.
+func AlreadyReviewed(job Job, headSHA string) bool {
+	return job.Status != StatusRunning && headSHA != "" &&
+		headSHA == job.LastReviewedSHA && job.TargetSHA == job.LastReviewedSHA
 }
 
 // CompleteOutcome says what the worker should do after finishing a review.

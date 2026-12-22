@@ -461,3 +461,50 @@ func TestReviewOnceAlwaysUsesFullBaseRangeForGating(t *testing.T) {
 		})
 	}
 }
+
+// A task whose head is already reviewed is dropped as a duplicate, unless it
+// is a reopened PR (which asks for a fresh review against the current base)
+// or GitHub has moved the PR past that head (the task then reviews the true
+// head, in case the newer head's own task was lost).
+func TestHandleTaskForReviewedHead(t *testing.T) {
+	tests := []struct {
+		name        string
+		action      string
+		prHead      string // "" leaves the PR reader unset
+		wantFetches int
+		wantLastSHA string
+	}{
+		{name: "duplicate is dropped", action: "synchronize", wantFetches: 0, wantLastSHA: "sha-1"},
+		{name: "duplicate with an unchanged PR head is dropped", action: "synchronize", prHead: "sha-1", wantFetches: 0, wantLastSHA: "sha-1"},
+		{name: "reopened PR is reviewed again", action: "reopened", wantFetches: 1, wantLastSHA: "sha-1"},
+		{name: "late task follows the moved PR head", action: "synchronize", prHead: "sha-2", wantFetches: 1, wantLastSHA: "sha-2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture("")
+			if err := f.w.Handle(t.Context(), req()); err != nil {
+				t.Fatal(err)
+			}
+			f.fetcher.baseRefs = nil
+			if tt.prHead != "" {
+				f.w.PRs = &fakePRReader{head: tt.prHead}
+			}
+
+			r := req()
+			r.Action = tt.action
+			if err := f.w.Handle(t.Context(), r); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(f.fetcher.baseRefs); got != tt.wantFetches {
+				t.Fatalf("reviews run: got %d, want %d", got, tt.wantFetches)
+			}
+			job, err := f.mem.Mutate(t.Context(), key(), func(j store.Job) store.Job { return j })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if job.LastReviewedSHA != tt.wantLastSHA || job.Status == store.StatusRunning {
+				t.Fatalf("job after task: %+v", job)
+			}
+		})
+	}
+}

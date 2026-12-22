@@ -4,39 +4,70 @@ package verify
 
 import (
 	"context"
+	"fmt"
 	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
-// A cancelled command must return promptly and take its grandchildren with
-// it, not wait for them to finish on their own.
-func TestRunCommand_CancelKillsProcessTree(t *testing.T) {
-	dir := t.TempDir()
-	marker := filepath.Join(dir, "survived")
-	// sh forks the sleep (it is not the last command), so sleep is a
-	// grandchild of runCommand's process.
-	command := "sleep 2; touch " + marker + "; true"
-
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err := runCommand(ctx, command, dir)
-	elapsed := time.Since(start)
-
-	if err == nil {
-		t.Fatal("runCommand succeeded after its context ended")
+// A cancelled command must return promptly and take its descendants with
+// it, whether sh is still waiting for them or has already exited and left
+// one holding the output pipe.
+func TestRunCommand_CancelKillsProcessGroup(t *testing.T) {
+	tests := []struct {
+		name    string
+		command string
+	}{
+		{name: "sh still running", command: "sleep 30 & echo $!; wait"},
+		{name: "sh exited, descendant holds the pipe", command: "sleep 30 & echo $!; exit 0"},
 	}
-	if elapsed >= time.Second {
-		t.Fatalf("runCommand waited %v for a grandchild after its context ended", elapsed)
-	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			out, _ := runCommand(ctx, tt.command, t.TempDir())
+			elapsed := time.Since(start)
 
-	time.Sleep(2500 * time.Millisecond)
-	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
-		t.Fatal("grandchild kept running after cancellation")
+			// The descendant printed its pid, so it did start.
+			pid, err := strconv.Atoi(strings.TrimSpace(out))
+			if err != nil {
+				t.Fatalf("descendant pid not printed; output %q", out)
+			}
+			if elapsed >= 1500*time.Millisecond {
+				t.Fatalf("runCommand took %v after a 300ms deadline", elapsed)
+			}
+			deadline := time.Now().Add(3 * time.Second)
+			for processAlive(pid) {
+				if time.Now().After(deadline) {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+					t.Fatalf("descendant %d still running after the deadline", pid)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		})
 	}
+}
+
+// processAlive reports whether pid names a live (non-zombie) process. An
+// orphaned child may linger as a zombie where nothing reaps it, and a zombie
+// has already exited.
+func processAlive(pid int) bool {
+	if err := syscall.Kill(pid, 0); err != nil {
+		return false
+	}
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return true // no /proc (macOS): the signal probe is all there is
+	}
+	// The state field follows the parenthesized command name.
+	if i := strings.LastIndexByte(string(stat), ')'); i >= 0 && i+2 < len(stat) {
+		return stat[i+2] != 'Z'
+	}
+	return true
 }
 
 func TestTailBuffer(t *testing.T) {

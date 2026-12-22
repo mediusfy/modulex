@@ -597,6 +597,11 @@ func (j *JetStreamEventBus) handleDurableBatch(ctx context.Context, topic, consu
 	ka := j.startBatchKeepAlive(ctx, topic, consumerName, msgs)
 	defer ka.stop()
 	for i, msg := range msgs {
+		// begin fails once ctx has ended: the rest of the batch was
+		// handed back to the server.
+		if !ka.begin(i) {
+			return false
+		}
 		j.handleDurableMessage(ctx, topic, consumerName, msg, handler, func() { ka.resolve(i) })
 		if ctx.Err() != nil {
 			return false
@@ -607,9 +612,14 @@ func (j *JetStreamEventBus) handleDurableBatch(ctx context.Context, topic, consu
 
 // batchKeepAlive periodically sends msg.InProgress for every message of one
 // fetched batch that has not been resolved yet, resetting its AckWait timer.
+// When the subscription context ends, the messages the loop has not started
+// are nacked at once, so another consumer can take them without waiting for
+// AckWait; only the message whose handler is still running stays extended.
 type batchKeepAlive struct {
 	mu       sync.Mutex
-	pending  []*nats.Msg // nil once resolved
+	pending  []*nats.Msg // nil once resolved or handed back
+	current  int         // index of the message being handled; -1 before the first
+	released bool        // ctx ended: messages after current were handed back
 	done     chan struct{}
 	finished chan struct{}
 }
@@ -623,23 +633,34 @@ func (j *JetStreamEventBus) durableKeepAliveInterval() time.Duration {
 func (j *JetStreamEventBus) startBatchKeepAlive(ctx context.Context, topic, consumerName string, msgs []*nats.Msg) *batchKeepAlive {
 	ka := &batchKeepAlive{
 		pending:  append([]*nats.Msg(nil), msgs...),
+		current:  -1,
 		done:     make(chan struct{}),
 		finished: make(chan struct{}),
 	}
 	interval := j.durableKeepAliveInterval()
 	go func() {
 		defer close(ka.finished)
-		if interval <= 0 {
-			<-ka.done
-			return
+		var tick <-chan time.Time // nil (never fires) without an AckWait
+		if interval > 0 {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			tick = ticker.C
 		}
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
+		ctxDone := ctx.Done()
 		for {
 			select {
 			case <-ka.done:
 				return
-			case <-ticker.C:
+			case <-ctxDone:
+				ctxDone = nil
+				ka.release(func(err error) {
+					j.logger.WarnContext(ctx, "failed to hand back unprocessed durable message",
+						slog.String(logKeyTopic, topic),
+						slog.String(logKeyConsumer, consumerName),
+						slog.Any(logKeyError, err),
+					)
+				})
+			case <-tick:
 				ka.heartbeat(func(err error) {
 					j.logger.WarnContext(ctx, "failed to extend ack deadline of durable message",
 						slog.String(logKeyTopic, topic),
@@ -668,6 +689,38 @@ func (ka *batchKeepAlive) heartbeat(onErr func(error)) {
 	}
 }
 
+// begin marks message i as the one being handled. It reports false once
+// the batch has been released, in which case message i was handed back and
+// must not be handled.
+func (ka *batchKeepAlive) begin(i int) bool {
+	ka.mu.Lock()
+	defer ka.mu.Unlock()
+	if ka.released {
+		return false
+	}
+	ka.current = i
+	return true
+}
+
+// release hands every message after the current one back to the server
+// with a Nak, so it is redelivered now rather than after AckWait.
+func (ka *batchKeepAlive) release(onErr func(error)) {
+	ka.mu.Lock()
+	defer ka.mu.Unlock()
+	if ka.released {
+		return
+	}
+	ka.released = true
+	for i := ka.current + 1; i < len(ka.pending); i++ {
+		if msg := ka.pending[i]; msg != nil {
+			if err := msg.Nak(); err != nil {
+				onErr(err)
+			}
+			ka.pending[i] = nil
+		}
+	}
+}
+
 // resolve marks message i as decided; it must be called before the message
 // is acked, nacked or dead-lettered.
 func (ka *batchKeepAlive) resolve(i int) {
@@ -676,9 +729,9 @@ func (ka *batchKeepAlive) resolve(i int) {
 	ka.mu.Unlock()
 }
 
-// stop ends the heartbeat goroutine and waits for it. Messages left
-// unresolved (the loop stopped mid-batch) simply stop being extended, so
-// JetStream redelivers them after AckWait.
+// stop ends the heartbeat goroutine and waits for it. A message still left
+// unresolved (its handler returned without a decision because ctx ended)
+// simply stops being extended, so JetStream redelivers it after AckWait.
 func (ka *batchKeepAlive) stop() {
 	close(ka.done)
 	<-ka.finished
