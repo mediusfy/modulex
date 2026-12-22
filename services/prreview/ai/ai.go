@@ -106,7 +106,13 @@ func buildPrompt(results []provenance.VerificationResult, diff string) string {
 // Dispatch is the production Commentary: it routes to the configured
 // provider per call — no shared client, no shared credentials, so this
 // stays caller-keyed by construction even with four providers behind it.
-type Dispatch struct{}
+// The zero value is the production configuration.
+type Dispatch struct {
+	// checkBaseURL is the SSRF check applied to a tenant-supplied
+	// base_url; nil means validateBaseURL. Only tests set it, so they can
+	// point base_url at a loopback httptest server.
+	checkBaseURL func(ctx context.Context, rawURL string) error
+}
 
 // openAIProviders drives the per-provider defaults for every OpenAI-wire
 // provider (openai, deepseek, ollama) from one table, so a new provider or a
@@ -121,7 +127,7 @@ var openAIProviders = map[string]struct {
 	"ollama":   {pathSuffix: "/v1/chat/completions"},
 }
 
-func (Dispatch) Comment(ctx context.Context, cfg Config, results []provenance.VerificationResult, diff string) (string, int64, error) {
+func (d Dispatch) Comment(ctx context.Context, cfg Config, results []provenance.VerificationResult, diff string) (string, int64, error) {
 	provider := strings.ToLower(strings.TrimSpace(cfg.Provider))
 	if provider == "" {
 		if cfg.BaseURL != "" {
@@ -148,7 +154,7 @@ func (Dispatch) Comment(ctx context.Context, cfg Config, results []provenance.Ve
 			return "", 0, fmt.Errorf("%w: %s requires base_url (the installation's own Ollama server address)", ErrInvalidConfig, provider)
 		}
 		base = spec.defaultBaseURL
-	} else if err := validateBaseURLHook(ctx, base); err != nil {
+	} else if err := d.baseURLCheck()(ctx, base); err != nil {
 		// base is only reached here when the installation (tenant) itself
 		// supplied it — either required for ollama or an override for
 		// openai/deepseek — never for spec.defaultBaseURL, which is this
@@ -230,10 +236,9 @@ type openAIChatResponse struct {
 	} `json:"error"`
 }
 
-// httpClient is shared by every OpenAI-wire provider call. Tests redirect
-// requests by pointing cfg.BaseURL at an httptest.Server rather than
-// swapping this var, since it is unsynchronized package state.
-var httpClient = &http.Client{Timeout: 30 * time.Second}
+// openAITimeout bounds each OpenAI-wire provider call. Tests redirect
+// requests by pointing cfg.BaseURL at an httptest.Server.
+const openAITimeout = 30 * time.Second
 
 // openAICompatibleComment calls any OpenAI chat-completions-compatible
 // endpoint: OpenAI itself, DeepSeek, and Ollama's OpenAI-compatibility
@@ -246,7 +251,9 @@ func openAICompatibleComment(ctx context.Context, provider, url string, cfg Conf
 	if err != nil {
 		return "", 0, err
 	}
-	resp, err := httpClient.Do(req)
+	// A Client per call is cheap: connections are pooled by the shared
+	// http.DefaultTransport, not by the Client.
+	resp, err := (&http.Client{Timeout: openAITimeout}).Do(req)
 	if err != nil {
 		return "", 0, fmt.Errorf("%s commentary: %w", provider, err)
 	}
@@ -324,12 +331,15 @@ func upstreamErrorMessage(body []byte) string {
 	return string(body)
 }
 
-// validateBaseURLHook performs the SSRF check below on a tenant-supplied
-// base_url before it is used for any outbound call. Overridden in ai_test.go
-// (see its TestMain) so the existing provider tests can keep pointing
-// cfg.BaseURL at a local httptest server to simulate a provider endpoint;
-// never overridden in production.
-var validateBaseURLHook = validateBaseURL
+// baseURLCheck returns the SSRF check Comment applies to a tenant-supplied
+// base_url before any outbound call: validateBaseURL unless a test set
+// checkBaseURL.
+func (d Dispatch) baseURLCheck() func(context.Context, string) error {
+	if d.checkBaseURL != nil {
+		return d.checkBaseURL
+	}
+	return validateBaseURL
+}
 
 // validateBaseURL guards against SSRF via a tenant-supplied base_url: this
 // value comes straight from the installation's own Secret Manager secret

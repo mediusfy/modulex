@@ -5,22 +5,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/mediusfy/modulex/provenance"
 )
 
-// TestMain disables the production SSRF guard (validateBaseURL) for every
-// test in this file except TestValidateBaseURL* below, which exercise it
-// directly: every other test here points cfg.BaseURL at a local httptest
-// server (loopback) to simulate a provider's real endpoint, which
-// validateBaseURL must reject in production (see its doc comment) but
-// which these wire-format/error-path tests need to keep working.
-func TestMain(m *testing.M) {
-	validateBaseURLHook = func(context.Context, string) error { return nil }
-	os.Exit(m.Run())
+// testDispatch disables the production SSRF guard (validateBaseURL): these
+// tests point cfg.BaseURL at a local httptest server (loopback) to simulate
+// a provider's real endpoint, which validateBaseURL must reject in
+// production (see its doc comment). TestValidateBaseURL* and
+// TestDispatchRejectsSSRFBaseURL exercise the real guard.
+func testDispatch() Dispatch {
+	return Dispatch{checkBaseURL: func(context.Context, string) error { return nil }}
 }
 
 func results() []provenance.VerificationResult {
@@ -91,7 +88,7 @@ func TestDispatchOpenAICompatibleProviders(t *testing.T) {
 			if tt.baseURLMode == "server" {
 				cfg.BaseURL = srv.URL
 			}
-			text, tokens, err := Dispatch{}.Comment(context.Background(), cfg, results(), "diff --git a b")
+			text, tokens, err := testDispatch().Comment(context.Background(), cfg, results(), "diff --git a b")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -172,7 +169,7 @@ func TestDispatchErrorPaths(t *testing.T) {
 				defer srv.Close()
 				cfg.BaseURL = srv.URL
 			}
-			_, _, err := Dispatch{}.Comment(context.Background(), cfg, results(), "diff")
+			_, _, err := testDispatch().Comment(context.Background(), cfg, results(), "diff")
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
 			}
@@ -184,7 +181,7 @@ func TestDispatchAnthropicNoKeyIsSilentNoOp(t *testing.T) {
 	tests := []struct{ name string }{{name: "empty anthropic key returns no text and no error"}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			text, tokens, err := Dispatch{}.Comment(context.Background(), Config{Provider: "anthropic"}, results(), "diff")
+			text, tokens, err := testDispatch().Comment(context.Background(), Config{Provider: "anthropic"}, results(), "diff")
 			if err != nil || text != "" || tokens != 0 {
 				t.Fatalf("got (%q, %d, %v), want (\"\", 0, nil)", text, tokens, err)
 			}
@@ -198,7 +195,7 @@ func TestDispatchDefaultsToAnthropicWhenProviderEmpty(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// No API key -> anthropicComment's early return, proving the
 			// empty Provider routed to "anthropic" and not "unsupported".
-			text, tokens, err := Dispatch{}.Comment(context.Background(), Config{}, results(), "diff")
+			text, tokens, err := testDispatch().Comment(context.Background(), Config{}, results(), "diff")
 			if err != nil || text != "" || tokens != 0 {
 				t.Fatalf("got (%q, %d, %v), want (\"\", 0, nil)", text, tokens, err)
 			}
@@ -257,16 +254,12 @@ func TestValidateBaseURLAllowsOrdinaryPublicAddresses(t *testing.T) {
 }
 
 // TestDispatchRejectsSSRFBaseURL proves the guard is actually wired into
-// Dispatch.Comment's outbound path, bypassing TestMain's override to call
-// the real validateBaseURL for this one test.
+// Dispatch.Comment's outbound path: the zero Dispatch uses the real
+// validateBaseURL.
 func TestDispatchRejectsSSRFBaseURL(t *testing.T) {
 	tests := []struct{ name string }{{name: "Dispatch rejects metadata-service base_url"}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			old := validateBaseURLHook
-			validateBaseURLHook = validateBaseURL
-			defer func() { validateBaseURLHook = old }()
-
 			cfg := Config{Provider: "ollama", Model: "m", BaseURL: "http://169.254.169.254/computeMetadata/v1/"}
 			_, _, err := Dispatch{}.Comment(context.Background(), cfg, results(), "diff")
 			if err == nil || !strings.Contains(err.Error(), "base_url rejected") {
