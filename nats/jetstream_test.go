@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -769,5 +770,133 @@ func TestJetStreamEventBus_SubscribeDurable_ReplayPolicyChangeOnExistingConsumer
 			require.NoError(t, eb2.Publish(context.Background(), topic, []byte("after")))
 			assert.Equal(t, []byte("after"), recvMsg(t, received, "message on re-subscribed consumer").Payload)
 		})
+	}
+}
+
+// Messages must not be redelivered while this loop still owns them: neither
+// a handler slower than AckWait (which competing loops would otherwise pick
+// up mid-flight) nor messages waiting behind slow ones in the same fetched
+// batch (which the loop's own next Fetch would otherwise get back).
+func TestJetStreamEventBus_SubscribeDurable_NoRedeliveryWhileOwned(t *testing.T) {
+	const ackWait = 500 * time.Millisecond
+	tests := []struct {
+		name      string
+		loops     int
+		batchSize int
+		payloads  []string
+		perMsg    time.Duration
+		// lateLoop starts a competing loop once the first loop has fetched
+		// its batch, so an expired message would have a taker.
+		lateLoop bool
+	}{
+		{name: "slow handler with an idle competing loop", loops: 2, batchSize: 1, payloads: []string{"a"}, perMsg: 3 * ackWait},
+		{name: "messages queued behind slow ones in a batch", loops: 1, batchSize: 3, payloads: []string{"a", "b", "c"}, perMsg: 4 * ackWait / 5, lateLoop: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			js := newJetStream(t)
+			topic := durableTestSubject(t, js)
+			eb := newDurableBus(t, js,
+				natsadapter.WithDurableAckWait(ackWait),
+				natsadapter.WithDurableBatchSize(tt.batchSize),
+			)
+			for _, p := range tt.payloads {
+				require.NoError(t, eb.Publish(context.Background(), topic, []byte(p)))
+			}
+
+			var (
+				mu      sync.Mutex
+				seen    []string
+				fetched = make(chan struct{})
+				once    sync.Once
+			)
+			handler := func(_ context.Context, dm modulex.DurableMessage) modulex.AckDecision {
+				mu.Lock()
+				seen = append(seen, fmt.Sprintf("%s#%d", dm.Payload, dm.DeliveryCount))
+				mu.Unlock()
+				once.Do(func() { close(fetched) })
+				time.Sleep(tt.perMsg)
+				return modulex.Ack
+			}
+			for range tt.loops {
+				subscribeDurable(t, eb, topic, "owned", handler)
+			}
+			if tt.lateLoop {
+				select {
+				case <-fetched:
+				case <-time.After(10 * time.Second):
+					t.Fatal("first loop never fetched a message")
+				}
+				subscribeDurable(t, eb, topic, "owned", handler)
+			}
+
+			stream, err := js.StreamNameBySubject(topic)
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				info, err := js.ConsumerInfo(stream, "owned")
+				return err == nil && info.AckFloor.Stream >= uint64(len(tt.payloads))
+			}, 15*time.Second, 50*time.Millisecond)
+			// Leave time for a stale redelivery to reach a handler.
+			time.Sleep(4 * ackWait)
+
+			info, err := js.ConsumerInfo(stream, "owned")
+			require.NoError(t, err)
+			assert.Zero(t, info.NumRedelivered, "messages were redelivered while still owned")
+			mu.Lock()
+			defer mu.Unlock()
+			for _, s := range seen {
+				assert.True(t, strings.HasSuffix(s, "#1"), "redelivered: %v", seen)
+			}
+			assert.Len(t, seen, len(tt.payloads))
+		})
+	}
+}
+
+// When a subscription ends mid-batch, the messages its loop never started
+// go straight back to the server for another consumer, instead of being
+// held (and kept alive) until the running handler returns and then waiting
+// out AckWait.
+func TestJetStreamEventBus_SubscribeDurable_HandsBackBatchOnCancel(t *testing.T) {
+	const ackWait = 5 * time.Second
+	js := newJetStream(t)
+	topic := durableTestSubject(t, js)
+	eb := newDurableBus(t, js,
+		natsadapter.WithDurableAckWait(ackWait),
+		natsadapter.WithDurableBatchSize(3),
+	)
+	for _, p := range []string{"a", "b", "c"} {
+		require.NoError(t, eb.Publish(context.Background(), topic, []byte(p)))
+	}
+
+	started := make(chan struct{})
+	var once sync.Once
+	cancelFirst := subscribeDurable(t, eb, topic, "handback", func(ctx context.Context, _ modulex.DurableMessage) modulex.AckDecision {
+		once.Do(func() { close(started) })
+		<-ctx.Done()
+		time.Sleep(ackWait / 5) // still unwinding after cancellation
+		return modulex.Ack
+	})
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("first loop never fetched the batch")
+	}
+	cancelFirst()
+
+	got := make(chan string, 8)
+	subscribeDurable(t, eb, topic, "handback", func(_ context.Context, dm modulex.DurableMessage) modulex.AckDecision {
+		got <- string(dm.Payload)
+		return modulex.Ack
+	})
+
+	want := map[string]bool{"b": true, "c": true}
+	deadline := time.After(ackWait / 2)
+	for len(want) > 0 {
+		select {
+		case p := <-got:
+			delete(want, p)
+		case <-deadline:
+			t.Fatalf("messages %v were not handed back before AckWait", want)
+		}
 	}
 }

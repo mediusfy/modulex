@@ -75,6 +75,15 @@ func TestAcquireDecision(t *testing.T) {
 				LastReviewedSHA: "sha1", CommentID: 7, ReviewCount: 1,
 			},
 		},
+		{
+			name:       "running review of the reviewed head still skips",
+			job:        Job{Status: StatusRunning, TargetSHA: "sha1", LastReviewedSHA: "sha1", LeaseExpiry: t0.Add(5 * time.Minute), LeaseOwner: "w1"},
+			now:        t0,
+			headSHA:    "sha1",
+			owner:      "w5",
+			wantAction: ActionSkip,
+			wantJob:    Job{Status: StatusRunning, TargetSHA: "sha1", LastReviewedSHA: "sha1", LeaseExpiry: t0.Add(5 * time.Minute), LeaseOwner: "w1"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -84,6 +93,38 @@ func TestAcquireDecision(t *testing.T) {
 			}
 			if gotJob != tt.wantJob {
 				t.Fatalf("job: got %+v, want %+v", gotJob, tt.wantJob)
+			}
+		})
+	}
+}
+
+func TestAlreadyReviewed(t *testing.T) {
+	reviewed := Job{Status: StatusIdle, TargetSHA: "sha1", LastReviewedSHA: "sha1", CommentID: 7, ReviewCount: 1}
+	tests := []struct {
+		name    string
+		job     Job
+		headSHA string
+		want    bool
+	}{
+		{name: "duplicate task for the reviewed head", job: reviewed, headSHA: "sha1", want: true},
+		{name: "new head", job: reviewed, headSHA: "sha2"},
+		{name: "empty head", job: reviewed},
+		{name: "fresh PR", job: Job{}, headSHA: "sha1"},
+		{
+			name:    "newer target pending",
+			job:     Job{Status: StatusIdle, TargetSHA: "sha2", LastReviewedSHA: "sha1"},
+			headSHA: "sha1",
+		},
+		{
+			name:    "review of the reviewed head running",
+			job:     Job{Status: StatusRunning, TargetSHA: "sha1", LastReviewedSHA: "sha1", LeaseExpiry: t0.Add(time.Minute)},
+			headSHA: "sha1",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := AlreadyReviewed(tt.job, tt.headSHA); got != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
 			}
 		})
 	}

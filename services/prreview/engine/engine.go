@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -101,14 +102,10 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	authHeader := "Authorization: Basic " +
 		basicAuth("x-access-token", token)
-	authEnv := []string{
-		"GIT_CONFIG_COUNT=1",
-		"GIT_CONFIG_KEY_0=http." + cloneURL + ".extraheader",
-		"GIT_CONFIG_VALUE_0=" + authHeader,
-	}
+	gitEnv := withGitConfigEnv(os.Environ(), "http."+cloneURL+".extraheader", authHeader)
 	run := func(args ...string) error {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(), authEnv...)
+		cmd.Env = gitEnv
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, redactToken(string(out), token))
@@ -116,9 +113,9 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 		return nil
 	}
 	// The diff base may be a branch name (first review) or the
-	// last-reviewed commit SHA (incremental review, MOD-84); a SHA is
-	// fetched directly, a branch via an explicit refspec — a combined
-	// fetch would leave FETCH_HEAD ambiguous. Fetches are blobless
+	// last-reviewed commit SHA (incremental review, MOD-84); head and base
+	// are fetched separately, each through an explicit refspec into its own
+	// local ref, so nothing depends on FETCH_HEAD. Fetches are blobless
 	// partial fetches (--filter=blob:none), NOT shallow: the review diffs
 	// use the three-dot base...head form, which needs the merge base — a
 	// shallow fetch drops it whenever the branch point is older than the
@@ -127,23 +124,24 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 	// the full commit graph small; the changed-file blobs are then
 	// materialized up front by an authenticated warm-up diff after
 	// checkout, below, rather than left to fetch on demand while diffing.
-	baseFetch := []string{"fetch", "--quiet", "--filter=blob:none", "origin",
-		"+refs/heads/" + baseRef + ":refs/heads/" + BaseRefName}
-	baseBranch := []string(nil)
+	//
+	// Every value that came from the task sits after a "--", so git can
+	// never read it as an option, and the later steps only name the local
+	// refs created here (headRefName, BaseRefName), never a task value.
+	baseSrc := "refs/heads/" + baseRef
 	if isCommitSHA(baseRef) {
-		baseFetch = []string{"fetch", "--quiet", "--filter=blob:none", "origin", baseRef}
-		baseBranch = []string{"branch", "--quiet", BaseRefName, baseRef}
+		baseSrc = baseRef
 	}
 	steps := [][]string{
-		{"init", "--quiet"},
-		{"remote", "add", "origin", cloneURL},
-		{"fetch", "--quiet", "--filter=blob:none", "origin", headSHA},
-		baseFetch,
+		// The initial branch is named explicitly so a host
+		// init.defaultBranch can never equal a ref fetched below (git
+		// refuses to fetch into the checked-out branch).
+		{"init", gitQuiet, "--initial-branch=" + initBranchName},
+		{"remote", "add", "--", "origin", cloneURL},
+		{"fetch", gitQuiet, "--filter=blob:none", "--", "origin", "+" + headSHA + ":refs/heads/" + headRefName},
+		{"fetch", gitQuiet, "--filter=blob:none", "--", "origin", "+" + baseSrc + ":refs/heads/" + BaseRefName},
+		{"checkout", gitQuiet, "--detach", headRefName},
 	}
-	if baseBranch != nil {
-		steps = append(steps, baseBranch)
-	}
-	steps = append(steps, []string{"checkout", "--quiet", headSHA})
 	for _, step := range steps {
 		if err := run(step...); err != nil {
 			cleanup()
@@ -191,6 +189,41 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 // BaseRefName is the local ref GitFetcher creates for the PR's base, which
 // the worker passes to the engine as the diff base.
 const BaseRefName = "prreview-base"
+
+// headRefName is the local ref GitFetcher fetches the PR head into before
+// checking it out detached; initBranchName is the unborn branch git init
+// starts on, distinct from both fetched refs. Only BaseRefName is exported,
+// because the worker passes it on as the diff base.
+const (
+	headRefName    = "prreview-head"
+	initBranchName = "prreview-init"
+	gitQuiet       = "--quiet"
+)
+
+// withGitConfigEnv returns env with one git config entry added through
+// git's GIT_CONFIG_COUNT/KEY_n/VALUE_n environment protocol. The entry is
+// appended after any the host environment already passes that way (a
+// proxy, url.insteadOf, CA settings), instead of resetting the count to 1
+// and silently dropping them.
+func withGitConfigEnv(env []string, key, value string) []string {
+	count := 0
+	out := make([]string, 0, len(env)+3)
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "GIT_CONFIG_COUNT="); ok {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				count = n
+			}
+			continue // re-added below with the new count
+		}
+		out = append(out, kv)
+	}
+	idx := strconv.Itoa(count)
+	return append(out,
+		"GIT_CONFIG_COUNT="+strconv.Itoa(count+1),
+		"GIT_CONFIG_KEY_"+idx+"="+key,
+		"GIT_CONFIG_VALUE_"+idx+"="+value,
+	)
+}
 
 func basicAuth(user, token string) string {
 	return base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
