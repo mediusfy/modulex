@@ -162,7 +162,7 @@ func (n *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 	// when ctx ends, rather than keep delivering messages to handlers whose
 	// context is already cancelled, and say so in the log.
 	subscope.WarnIfBounded(ctx, n.logger, slog.String(logKeyTopic, topic))
-	context.AfterFunc(ctx, func() {
+	stop := context.AfterFunc(ctx, func() {
 		n.subsMu.Lock()
 		closed := n.closed
 		if !closed {
@@ -173,6 +173,9 @@ func (n *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 			subscope.NoteStopped(ctx, n.logger, slog.String(logKeyTopic, topic))
 		}
 	})
+	// Close unregisters the callback, so a closed bus is not kept reachable
+	// by a long-lived ctx (stop's bool result is not needed).
+	n.cancels = append(n.cancels, func() { stop() })
 	return nil
 }
 
