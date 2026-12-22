@@ -5,7 +5,7 @@
 // for VerificationResult/VerificationCategory, so its output is exactly
 // what `modulex agent handoff` consumes.
 //
-// DefaultChecks re-declares verify.DefaultFullGates' boundary/compatibility/changelog
+// Checks re-declares verify.FullGates' boundary/compatibility/changelog
 // targets under review-specific categories (VerificationBoundary etc.
 // instead of VerificationFull), since verify's job is "what must pass
 // before push" and this package's is "what this diff needs reviewed."
@@ -25,7 +25,7 @@ import (
 // checks is the fixed list of diff-review checks executed by Review via
 // verify.Run. The secret scan and protected-paths check aren't included
 // here since they need baseRef/headRef, not a shell command; see
-// ScanSecrets and CheckProtectedPaths. DefaultChecks hands callers a copy.
+// ScanSecrets and CheckProtectedPaths. Checks hands callers a copy.
 var checks = []verify.CheckSpec{
 	{
 		Name:         "check-consumer-boundary",
@@ -57,21 +57,14 @@ var checks = []verify.CheckSpec{
 	},
 }
 
-// DefaultChecks returns a copy of the fixed list of diff-review checks
+// Checks returns a copy of the fixed list of diff-review checks
 // Review runs, so a caller can iterate the canonical list, mirroring
-// verify.DefaultFullGates. Changing the copy does not change Review.
-func DefaultChecks() []verify.CheckSpec {
+// verify.FullGates. Changing the copy does not change Review.
+func Checks() []verify.CheckSpec {
 	return slices.Clone(checks)
 }
 
-// Checks is a copy of the list DefaultChecks returns.
-//
-// Deprecated: Use DefaultChecks. Review does not read this variable, so
-// changing it has no effect. It will be removed in a future breaking
-// release.
-var Checks = DefaultChecks()
-
-// Review runs DefaultChecks (via verify.Run), then ScanSecrets and
+// Review runs Checks (via verify.Run), then ScanSecrets and
 // CheckProtectedPaths over baseRef..headRef, returning one
 // provenance.VerificationResult per check in that order.
 //
@@ -82,7 +75,7 @@ var Checks = DefaultChecks()
 // contract.Contract.ProtectedPaths, if the caller has one; nil is normal,
 // not an error.
 func Review(ctx context.Context, dir, baseRef, headRef string, tools []discovery.ToolStatus, allowNetwork bool, protectedPaths []string) []provenance.VerificationResult {
-	specs := DefaultChecks()
+	specs := Checks()
 	for i := range specs {
 		specs[i].Dir = dir
 	}

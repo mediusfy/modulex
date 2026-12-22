@@ -157,15 +157,13 @@ type ClassificationRule struct {
     Reason     string
 }
 
-func DefaultClassificationRules() []ClassificationRule
+func ClassificationRules() []ClassificationRule
 
 func ClassifyCommand(cmd string) (provenance.CommandClass, string)
 ```
 
-`DefaultClassificationRules` returns a copy of the table, so changing it
-never changes what `ClassifyCommand` allows. (The older exported
-`ClassificationRules` variable is deprecated: `ClassifyCommand` no longer
-reads it.)
+`ClassificationRules` returns a copy of the table, so changing it never
+changes what `ClassifyCommand` allows.
 
 `ClassifyCommand` matches `cmd` (a full command line, e.g. `"make release
 VERSION=v0.2.0"`) against its rule table in order and returns the

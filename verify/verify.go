@@ -165,7 +165,7 @@ type Plan struct {
 	// ordered (sorted by Category then Name), so two calls with the same
 	// changedFiles in a different order produce identical output.
 	FocusedChecks []CheckSpec
-	// FullGates is always DefaultFullGates(), regardless of changedFiles.
+	// FullGates is always FullGates(), regardless of changedFiles.
 	FullGates []CheckSpec
 }
 
@@ -173,7 +173,7 @@ type Plan struct {
 // before push or release, per AGENTS.md ("`make test-arch`, `make build`,
 // `make lint`, and `make test` must all pass locally before pushing") and
 // the boundary/compatibility/changelog scripts already wired into the
-// Makefile. DefaultFullGates hands callers a copy, so nothing outside this
+// Makefile. FullGates hands callers a copy, so nothing outside this
 // package can change it.
 var fullGates = []CheckSpec{
 	{
@@ -234,20 +234,13 @@ var fullGates = []CheckSpec{
 	},
 }
 
-// DefaultFullGates returns a copy of this repository's fixed, complete list
+// FullGates returns a copy of this repository's fixed, complete list
 // of required gates before push or release, so a caller (or CI) can iterate
 // the canonical list without hardcoding it. Changing the copy does not
 // change PlanFor.
-func DefaultFullGates() []CheckSpec {
+func FullGates() []CheckSpec {
 	return slices.Clone(fullGates)
 }
-
-// FullGates is a copy of the list DefaultFullGates returns.
-//
-// Deprecated: Use DefaultFullGates. PlanFor does not read this variable, so
-// changing it has no effect. It will be removed in a future breaking
-// release.
-var FullGates = DefaultFullGates()
 
 // PlanFor maps changedFiles (paths relative to the repository root, e.g.
 // "httpx/httpx.go") to a Plan: focused checks recommended by what changed,
@@ -263,7 +256,7 @@ func PlanFor(changedFiles []string) Plan {
 
 	return Plan{
 		FocusedChecks: dedupeAndSort(focused),
-		FullGates:     DefaultFullGates(),
+		FullGates:     FullGates(),
 	}
 }
 
@@ -502,8 +495,8 @@ func focusedChecksForGoFile(path string) []CheckSpec {
 // reading the plan understands why the "focused" recommendation is, in this
 // case, everything.
 func fallbackToFullGates(path string) []CheckSpec {
-	out := make([]CheckSpec, 0, len(FullGates))
-	for _, g := range FullGates {
+	out := make([]CheckSpec, 0, len(fullGates))
+	for _, g := range fullGates {
 		out = append(out, CheckSpec{
 			Name:         g.Name,
 			Command:      g.Command,

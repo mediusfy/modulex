@@ -47,11 +47,11 @@ func assertReviewComposition(t *testing.T, root string) {
 
 	results := Review(context.Background(), root, "base", "HEAD", nil, false, nil)
 
-	if len(results) != len(Checks)+2 {
-		t.Fatalf("len(results) = %d, want %d (len(Checks) + secret scan + protected paths)", len(results), len(Checks)+2)
+	if len(results) != len(Checks())+2 {
+		t.Fatalf("len(results) = %d, want %d (len(Checks) + secret scan + protected paths)", len(results), len(Checks())+2)
 	}
 
-	for i, c := range DefaultChecks() {
+	for i, c := range Checks() {
 		r := results[i]
 		if r.Name != c.Name {
 			t.Errorf("results[%d].Name = %q, want %q (Checks order must be preserved)", i, r.Name, c.Name)
@@ -64,7 +64,7 @@ func assertReviewComposition(t *testing.T, root string) {
 		}
 	}
 
-	secretResult := results[len(Checks)]
+	secretResult := results[len(Checks())]
 	if secretResult.Name != "check-secrets" {
 		t.Errorf("secret scan result Name = %q, want check-secrets", secretResult.Name)
 	}
@@ -149,7 +149,7 @@ func TestReview_CategoriesCoverBoundaryCompatibilityAndChangelog(t *testing.T) {
 	}
 
 	seen := make(map[provenance.VerificationCategory]bool)
-	for _, c := range DefaultChecks() {
+	for _, c := range Checks() {
 		seen[c.Category] = true
 	}
 

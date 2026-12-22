@@ -210,19 +210,12 @@ var classificationRules = []ClassificationRule{
 	},
 }
 
-// DefaultClassificationRules returns a copy of the rule table ClassifyCommand
+// ClassificationRules returns a copy of the rule table ClassifyCommand
 // consults, in match order. Changing the copy does not change how
 // ClassifyCommand classifies anything.
-func DefaultClassificationRules() []ClassificationRule {
+func ClassificationRules() []ClassificationRule {
 	return slices.Clone(classificationRules)
 }
-
-// ClassificationRules is a copy of the rule table ClassifyCommand consults.
-//
-// Deprecated: Use DefaultClassificationRules. ClassifyCommand does not read
-// this variable, so changing it has no effect. It will be removed in a
-// future breaking release.
-var ClassificationRules = DefaultClassificationRules()
 
 // shellMetacharacters matches the characters a POSIX shell gives special
 // meaning to for chaining, backgrounding, substituting, or redirecting
@@ -238,7 +231,7 @@ var shellMetacharacters = regexp.MustCompile("[;&|`$<>\n\r]")
 
 // ClassifyCommand classifies cmd (a full command line, e.g. "make release
 // VERSION=v0.2.0" or "git push origin main") by matching it against
-// the rule table (see DefaultClassificationRules) in order and returning the first match's class and
+// the rule table (see ClassificationRules) in order and returning the first match's class and
 // reason.
 //
 // Fail-safe default: if no rule matches, ClassifyCommand returns
