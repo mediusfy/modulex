@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -206,15 +207,23 @@ const ErrUnsafeGitArg apperrors.Error = "unsafe git argument"
 // tasks, so this is defense in depth rather than the only gate.
 func validateFetchArgs(cloneURL, baseRef, headSHA string) error {
 	switch {
-	case !isCommitSHA(headSHA):
+	case !commitSHAPattern.MatchString(headSHA):
 		return fmt.Errorf("%w: head SHA %q is not a full commit SHA", ErrUnsafeGitArg, headSHA)
-	case cloneURL == "" || strings.HasPrefix(cloneURL, "-"):
+	case !nonOptionPattern.MatchString(cloneURL):
 		return fmt.Errorf("%w: clone URL %q", ErrUnsafeGitArg, cloneURL)
-	case baseRef == "" || strings.HasPrefix(baseRef, "-"):
+	case !nonOptionPattern.MatchString(baseRef):
 		return fmt.Errorf("%w: base ref %q", ErrUnsafeGitArg, baseRef)
 	}
 	return nil
 }
+
+// Allow-list patterns for validateFetchArgs: a full lowercase hex SHA, and
+// any non-empty value without whitespace or control characters that does
+// not start with "-".
+var (
+	commitSHAPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	nonOptionPattern = regexp.MustCompile(`^[^-\s\x00-\x1f][^\s\x00-\x1f]*$`)
+)
 
 func isCommitSHA(ref string) bool {
 	if len(ref) != 40 {
