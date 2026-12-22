@@ -13,7 +13,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -99,7 +98,7 @@ func TestEndToEnd_FullStackLifecycle(t *testing.T) {
 			run: func(t *testing.T) {
 				sr := tracetest.NewSpanRecorder()
 				tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
-				logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+				logger := slog.New(slog.DiscardHandler)
 
 				eventBus := watermill.NewEventBus(0, false, false)
 

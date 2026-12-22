@@ -160,7 +160,7 @@ func Run(logger *slog.Logger, configLoader func(target any) error, modules []mod
 	}
 
 	fullyStarted = true
-	logger.Info("application running")
+	logger.InfoContext(ctx, "application running")
 
 	<-ctx.Done()
 	// Stop intercepting the configured signals as soon as the shutdown
@@ -173,7 +173,7 @@ func Run(logger *slog.Logger, configLoader func(target any) error, modules []mod
 	// an exit. signal.NotifyContext's stop function is idempotent, so the
 	// deferred call above remains safe.
 	stop()
-	logger.Info("shutdown signal received, stopping modules")
+	logger.InfoContext(ctx, "shutdown signal received, stopping modules")
 
 	return cfg.runStop(ctx, mgr)
 }

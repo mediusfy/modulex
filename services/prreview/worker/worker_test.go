@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -133,7 +132,7 @@ func newFixture(aiKey string) *fixture {
 		Ledger: mem, Tenants: tenants.Static{42: cfg},
 		LeaseTTL: 10 * time.Minute,
 		NewOwner: func() string { return "test-owner" },
-		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log:      slog.New(slog.DiscardHandler),
 	}
 	return f
 }

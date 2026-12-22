@@ -14,6 +14,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rabbitmq.EventBus.PublishBatch`, which waits for all publisher confirms of
   a batch at once instead of one round trip per message (#267).
 
+### Changed
+
+- `make lint` and CI now lint every nested module (`tools/*`,
+  `examples/external-consumer`, `services/prreview`), and `make lint` fails
+  instead of skipping when golangci-lint is missing. `.golangci.yml` adds
+  `sloglint` (`*Context` logging wherever a context is in scope, snake_case
+  keys) and `nolintlint`.
+- `services/prreview`: the receiver and worker shut down gracefully on
+  SIGTERM, draining in-flight requests for up to 10s, and `os.Exit` is called
+  only from `main`. Start-up helpers in `internal/bootstrap` return errors.
+  HTTP errors go through a new `internal/disposition` package, and error
+  response bodies are now the plain status text.
+- `services/prreview`: `GitFetcher.Fetch` rejects a head SHA that is not a
+  full commit SHA, and a clone URL or base ref that starts with `-` or
+  contains whitespace or control characters.
+- `tools/modboundary` registers its flags without an `init` function.
+- Library logging in `app`, `httpx` and `grpc` uses the `*Context` slog
+  variants.
+
 ### Fixed
 
 - JetStream durable consumers send in-progress acks, so slow handlers and

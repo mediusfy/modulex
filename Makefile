@@ -1,4 +1,4 @@
-.PHONY: deps test test-arch test-integration fmt lint build vuln check-consumer-boundary check-module-boundary check-api-compat check-changelog check-nested-modules release publish-godev proto-gen help
+.PHONY: deps test test-arch test-integration fmt lint lint-nested build vuln check-consumer-boundary check-module-boundary check-api-compat check-changelog check-nested-modules release publish-godev proto-gen help
 
 help:
 	@echo "Available targets:"
@@ -7,7 +7,8 @@ help:
 	@echo "  test-arch               - Run go test -race ./..."
 	@echo "  test-integration        - Build and smoke-test every entry point (integration/)"
 	@echo "  fmt                     - Format code using gofmt"
-	@echo "  lint                    - Verify linter config and run golangci-lint"
+	@echo "  lint                    - Verify linter config and run golangci-lint on every module"
+	@echo "  lint-nested             - Run golangci-lint on the nested modules only"
 	@echo "  build                   - Compile packages and examples"
 	@echo "  vuln                    - Run govulncheck vulnerability scan"
 	@echo "  check-consumer-boundary - Verify core package has no adapter deps"
@@ -34,12 +35,31 @@ fmt:
 test-integration:
 	go test -race -count=1 ./integration/...
 
+# NESTED_MODULES lists every Go module below the root. The root module's
+# ./... never descends into them, so lint and check-nested-modules visit
+# each one explicitly.
+NESTED_MODULES := tools/modboundary tools/scaffold tools/provenanceci tools/mcpserver tools/agentcli examples/external-consumer services/prreview
+
+# lint is a required gate, so a missing golangci-lint fails it instead of
+# silently skipping (a skipped lint is easy to mistake for a passing one).
+# Nested modules pick up the root .golangci.yml through golangci-lint's
+# parent-directory config lookup.
 lint:
-	@if command -v golangci-lint >/dev/null 2>&1; then \
-		golangci-lint config verify && golangci-lint run ./...; \
-	else \
-		echo "golangci-lint not installed. Skipping."; \
-	fi
+	@command -v golangci-lint >/dev/null 2>&1 || { \
+		echo "golangci-lint is not installed; see https://golangci-lint.run/docs/welcome/install/"; \
+		exit 1; \
+	}
+	golangci-lint config verify
+	golangci-lint run ./...
+	@$(MAKE) --no-print-directory lint-nested
+
+# lint-nested lints only the nested modules; CI runs it after the
+# golangci-lint action has linted the root module.
+lint-nested:
+	@for dir in $(NESTED_MODULES); do \
+		echo "--- lint $$dir ---"; \
+		(cd "$$dir" && golangci-lint run ./...) || exit 1; \
+	done
 
 build:
 	go build ./...
@@ -60,7 +80,7 @@ check-changelog:
 	./scripts/check-changelog.sh
 
 check-nested-modules:
-	@for dir in tools/modboundary tools/scaffold tools/provenanceci tools/mcpserver tools/agentcli examples/external-consumer services/prreview; do \
+	@for dir in $(NESTED_MODULES); do \
 		echo "--- $$dir ---"; \
 		(cd "$$dir" && go mod tidy -diff && go build ./... && go test ./...) || exit 1; \
 	done

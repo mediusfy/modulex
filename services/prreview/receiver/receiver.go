@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/mediusfy/modulex/apperrors"
+	"github.com/mediusfy/modulex/services/prreview/internal/disposition"
 	"github.com/mediusfy/modulex/services/prreview/queue"
 	"github.com/mediusfy/modulex/services/prreview/ratelimit"
 	"github.com/mediusfy/modulex/services/prreview/store"
@@ -45,36 +47,60 @@ type Handler struct {
 	Log      *slog.Logger
 }
 
+// Request errors the receiver reports. They are logged; the caller sees
+// only the HTTP status (see disposition.WriteHTTPResponse).
+const (
+	ErrMethodNotAllowed apperrors.Error = "method not allowed"
+	ErrUnreadableBody   apperrors.Error = "unreadable body"
+	ErrBadSignature     apperrors.Error = "bad signature"
+	ErrMissingDelivery  apperrors.Error = "missing delivery id"
+	ErrUnparseable      apperrors.Error = "unparseable delivery"
+	ErrDedupUnavailable apperrors.Error = "dedup unavailable"
+	ErrEnqueueFailed    apperrors.Error = "enqueue failed"
+)
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	status, deliveryID, err := h.handle(r)
+	if err != nil {
+		var attrs []any
+		if deliveryID != "" {
+			attrs = append(attrs, logKeyDelivery, deliveryID)
+		}
+		disposition.WriteHTTPResponse(r.Context(), w, h.Log, err, attrs...)
 		return
+	}
+	w.WriteHeader(status)
+}
+
+// handle runs one delivery and returns the success status to answer with,
+// or an error marked with its disposition. deliveryID is set once the body
+// has passed the HMAC check, so nothing from an unverified request is
+// logged.
+func (h *Handler) handle(r *http.Request) (status int, deliveryID string, err error) {
+	ctx := r.Context()
+	if r.Method != http.MethodPost {
+		return 0, "", disposition.Mark(ErrMethodNotAllowed, disposition.MethodNotAllowed)
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
 	if err != nil || len(body) > maxBodyBytes {
-		http.Error(w, "unreadable body", http.StatusBadRequest)
-		return
+		return 0, "", disposition.Mark(ErrUnreadableBody, disposition.Reject)
 	}
 	// The HMAC gate comes first: nothing from an unverified body is parsed
 	// or logged.
 	if err := webhook.VerifySignature(h.Secret, body, r.Header.Get("X-Hub-Signature-256")); err != nil {
-		http.Error(w, "bad signature", http.StatusUnauthorized)
-		return
+		return 0, "", disposition.Mark(ErrBadSignature, disposition.Unauthenticated)
 	}
 
-	deliveryID := r.Header.Get("X-GitHub-Delivery")
+	deliveryID = r.Header.Get("X-GitHub-Delivery")
 	if deliveryID == "" {
-		http.Error(w, "missing delivery id", http.StatusBadRequest)
-		return
+		return 0, "", disposition.Mark(ErrMissingDelivery, disposition.Reject)
 	}
 	req, err := webhook.ParsePullRequestEvent(r.Header.Get("X-GitHub-Event"), deliveryID, body)
 	if errors.Is(err, webhook.ErrIgnore) {
-		w.WriteHeader(http.StatusOK) // acked, deliberately not reviewed
-		return
+		return http.StatusOK, deliveryID, nil // acked, deliberately not reviewed
 	}
 	if err != nil {
-		http.Error(w, "unparseable delivery", http.StatusBadRequest)
-		return
+		return 0, deliveryID, disposition.Mark(ErrUnparseable, disposition.Reject)
 	}
 
 	// GitHub redelivers on non-2xx and on its own schedule; that is made
@@ -93,43 +119,37 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// duplicate and the review dropped forever; on enqueue failure the
 	// record is best-effort forgotten so the redelivery goes through.
 	dedupKey := bodyDedupKey(body)
-	seen, err := h.Dedup.Seen(r.Context(), dedupKey, h.DedupTTL)
+	seen, err := h.Dedup.Seen(ctx, dedupKey, h.DedupTTL)
 	if err != nil {
 		// Failing open would double-review; failing closed (non-2xx) makes
 		// GitHub retry into the same error. 500 is honest: the retry will
 		// land once the store recovers, and dedup absorbs any duplicate.
-		h.Log.Error("dedup store", logKeyError, err, logKeyDelivery, deliveryID)
-		http.Error(w, "dedup unavailable", http.StatusInternalServerError)
-		return
+		return 0, deliveryID, disposition.Mark(errors.Join(ErrDedupUnavailable, err), disposition.Retry)
 	}
 	if seen {
-		w.WriteHeader(http.StatusOK)
-		return
+		return http.StatusOK, deliveryID, nil
 	}
 
 	// Over-quota installations are acked and dropped: a 2xx stops GitHub
 	// redelivering, and not enqueueing caps the tenant's blast radius.
 	if !h.Limiter.Allow(req.InstallationID) {
-		h.Log.Warn("installation over quota; delivery dropped",
+		h.Log.WarnContext(ctx, "installation over quota; delivery dropped",
 			logKeyInstallation, req.InstallationID, logKeyDelivery, deliveryID)
-		w.WriteHeader(http.StatusOK)
-		return
+		return http.StatusOK, deliveryID, nil
 	}
 
-	if err := h.Queue.Enqueue(r.Context(), req); err != nil {
-		h.Log.Error("enqueue", logKeyError, err, logKeyDelivery, deliveryID)
-		if ferr := h.Dedup.Forget(r.Context(), dedupKey); ferr != nil {
+	if err := h.Queue.Enqueue(ctx, req); err != nil {
+		if ferr := h.Dedup.Forget(ctx, dedupKey); ferr != nil {
 			// Worst case the review waits out the dedup TTL; log loudly.
-			h.Log.Error("dedup forget failed; redelivery will be swallowed until TTL",
+			h.Log.ErrorContext(ctx, "dedup forget failed; redelivery will be swallowed until TTL",
 				logKeyError, ferr, logKeyDelivery, deliveryID)
 		}
-		http.Error(w, "enqueue failed", http.StatusInternalServerError)
-		return
+		return 0, deliveryID, disposition.Mark(errors.Join(ErrEnqueueFailed, err), disposition.Retry)
 	}
-	h.Log.Info("review enqueued",
+	h.Log.InfoContext(ctx, "review enqueued",
 		logKeyInstallation, req.InstallationID, logKeyRepo, req.Owner+"/"+req.Repo,
 		logKeyPR, req.PRNumber, logKeySHA, req.HeadSHA, logKeyDelivery, deliveryID)
-	w.WriteHeader(http.StatusAccepted)
+	return http.StatusAccepted, deliveryID, nil
 }
 
 // bodyDedupKey derives the dedup store's key from the raw webhook body —
