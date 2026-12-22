@@ -42,21 +42,27 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	cloudtasks "cloud.google.com/go/cloudtasks/apiv2"
 	secretmanager "cloud.google.com/go/secretmanager/apiv1"
 
+	"github.com/mediusfy/modulex/apperrors"
 	natsadapter "github.com/mediusfy/modulex/nats"
 	"github.com/mediusfy/modulex/services/prreview/ai"
 	"github.com/mediusfy/modulex/services/prreview/engine"
 	"github.com/mediusfy/modulex/services/prreview/githubauth"
 	"github.com/mediusfy/modulex/services/prreview/internal/bootstrap"
+	"github.com/mediusfy/modulex/services/prreview/internal/disposition"
 	"github.com/mediusfy/modulex/services/prreview/queue"
 	"github.com/mediusfy/modulex/services/prreview/tenants"
 	"github.com/mediusfy/modulex/services/prreview/webhook"
@@ -69,25 +75,56 @@ const (
 	logKeyConsumer    = "consumer"
 )
 
+// Errors the worker reports.
+const (
+	errInvalidOrigin  apperrors.Error = "invalid review origin"
+	errUnreadableTask apperrors.Error = "unreadable body"
+	errMalformedTask  apperrors.Error = "malformed task"
+	errReviewFailed   apperrors.Error = "review failed; task will retry"
+)
+
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	ctx := context.Background()
-
-	project := bootstrap.MustEnv(log, "GOOGLE_CLOUD_PROJECT")
-	secrets, err := secretmanager.NewClient(ctx)
+	// SIGTERM is how Cloud Run and k8s ask the process to stop; cancelling
+	// ctx starts the graceful shutdown in bootstrap.Serve.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, log)
+	stop()
 	if err != nil {
-		log.Error("secret manager client", bootstrap.LogKeyError, err)
+		log.ErrorContext(ctx, "worker exited", bootstrap.LogKeyError, err)
 		os.Exit(1)
 	}
-	appKey, err := githubauth.ParsePrivateKey([]byte(bootstrap.MustEnv(log, "GITHUB_APP_PRIVATE_KEY")))
+}
+
+// run wires the worker from the environment and serves until ctx is
+// cancelled. It is main's only fallible step, so every start-up failure
+// returns here instead of exiting from deep inside the wiring.
+func run(ctx context.Context, log *slog.Logger) error {
+	project, err := bootstrap.RequireEnv("GOOGLE_CLOUD_PROJECT")
 	if err != nil {
-		log.Error("app private key", bootstrap.LogKeyError, err)
-		os.Exit(1)
+		return err
+	}
+	secrets, err := secretmanager.NewClient(ctx)
+	if err != nil {
+		return fmt.Errorf("secret manager client: %w", err)
+	}
+	defer func() { _ = secrets.Close() }()
+	appKeyPEM, err := bootstrap.RequireEnv("GITHUB_APP_PRIVATE_KEY")
+	if err != nil {
+		return err
+	}
+	appKey, err := githubauth.ParsePrivateKey([]byte(appKeyPEM))
+	if err != nil {
+		return fmt.Errorf("app private key: %w", err)
 	}
 	// Defense in depth: the parsed key lives only in process memory from
 	// here on; nothing this process spawns (git, review subprocesses)
 	// should inherit the PEM through the environment.
 	_ = os.Unsetenv("GITHUB_APP_PRIVATE_KEY")
+	appID, err := bootstrap.RequireEnv("GITHUB_APP_ID")
+	if err != nil {
+		return err
+	}
 
 	// The lease must outlive the longest possible task attempt (Cloud Run
 	// timeout 900s < Cloud Tasks DispatchDeadline 15m), or a retry could
@@ -99,20 +136,22 @@ func main() {
 		}
 	}
 
-	jobsStore := bootstrap.OpenStore(ctx, log)
+	jobsStore, err := bootstrap.OpenStore(ctx)
+	if err != nil {
+		return err
+	}
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	githubREST := &githubauth.RESTCommenter{BaseURL: "https://api.github.com", HTTP: httpClient}
 	site := os.Getenv("PR_PIPELINE_WEB_URL")
 	evidence := os.Getenv("MODULEX_VERIFICATION_ORIGIN")
 	if !worker.ValidOrigin(site) || !worker.ValidOrigin(evidence) {
-		log.ErrorContext(ctx, "invalid review origin")
-		os.Exit(1)
+		return errInvalidOrigin
 	}
 	w := &worker.Worker{
 		SiteOrigin: site, EvidenceOrigin: evidence,
 		Jobs: jobsStore,
 		Tokens: &githubauth.AppAuth{
-			AppID:      bootstrap.MustEnv(log, "GITHUB_APP_ID"),
+			AppID:      appID,
 			PrivateKey: appKey,
 			BaseURL:    "https://api.github.com",
 			HTTP:       httpClient,
@@ -130,29 +169,36 @@ func main() {
 
 	switch backend := bootstrap.EnvOr("QUEUE_BACKEND", "cloudtasks"); backend {
 	case "cloudtasks":
-		runCloudTasksWorker(w, log)
+		return runCloudTasksWorker(ctx, w, log)
 	case "nats":
-		runNATSWorker(ctx, w, log)
+		return runNATSWorker(ctx, w, log)
 	default:
-		log.Error("unknown QUEUE_BACKEND", bootstrap.LogKeyBackend, backend)
-		os.Exit(1)
+		return fmt.Errorf("%w: QUEUE_BACKEND=%q", bootstrap.ErrUnknownBackend, backend)
 	}
 }
 
 // runCloudTasksWorker serves the Cloud Tasks push endpoint: the worker
 // never initiates anything, it only reacts to an authenticated HTTP POST
-// per task.
-func runCloudTasksWorker(w *worker.Worker, log *slog.Logger) {
-	ctx := context.Background()
+// per task. On shutdown, in-flight tasks get bootstrap.ShutdownTimeout to
+// finish; one cut short is retried by Cloud Tasks.
+func runCloudTasksWorker(ctx context.Context, w *worker.Worker, log *slog.Logger) error {
 	tasks, err := cloudtasks.NewClient(ctx)
 	if err != nil {
-		log.Error("cloud tasks client", bootstrap.LogKeyError, err)
-		os.Exit(1)
+		return fmt.Errorf("cloud tasks client: %w", err)
+	}
+	defer func() { _ = tasks.Close() }()
+	queuePath, err := bootstrap.RequireEnv("TASKS_QUEUE_PATH")
+	if err != nil {
+		return err
+	}
+	invoker, err := bootstrap.RequireEnv("INVOKER_SERVICE_ACCOUNT")
+	if err != nil {
+		return err
 	}
 	queueTemplate := queue.CloudTasks{
 		Client:                tasks,
-		QueuePath:             bootstrap.MustEnv(log, "TASKS_QUEUE_PATH"),
-		InvokerServiceAccount: bootstrap.MustEnv(log, "INVOKER_SERVICE_ACCOUNT"),
+		QueuePath:             queuePath,
+		InvokerServiceAccount: invoker,
 		// WorkerURL is set per request from the incoming task's Host: the
 		// service cannot know its own Cloud Run URL at deploy time without
 		// a Terraform self-reference cycle, and the URL the task actually
@@ -160,43 +206,68 @@ func runCloudTasksWorker(w *worker.Worker, log *slog.Logger) {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/task", func(rw http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		if err != nil {
-			http.Error(rw, "unreadable body", http.StatusBadRequest)
-			return
-		}
-		var req webhook.ReviewRequest
-		if err := json.Unmarshal(body, &req); err != nil {
-			// A malformed task will never become well-formed: 400 tells
-			// Cloud Tasks not to retry it forever.
-			http.Error(rw, "malformed task", http.StatusBadRequest)
-			return
-		}
-		// Per-request copies: the worker is shared across concurrent
-		// requests and must not be mutated in place.
-		followUpQueue := queueTemplate
-		followUpQueue.WorkerURL = "https://" + r.Host + "/task"
-		requestWorker := *w
-		requestWorker.Queue = &followUpQueue
-		if err := requestWorker.Handle(r.Context(), req); err != nil {
-			log.Error("review failed; task will retry", bootstrap.LogKeyError, err)
-			http.Error(rw, "review failed", http.StatusInternalServerError)
+	mux.Handle("/task", taskHandler(w, queueTemplate, log))
+	bootstrap.AddHealth(mux)
+
+	return bootstrap.Serve(ctx, mux, log, "worker listening", bootstrap.LogKeyBackend, "cloud tasks")
+}
+
+// taskHandler runs one Cloud Tasks review task per request.
+func taskHandler(w *worker.Worker, queueTemplate queue.CloudTasks, log *slog.Logger) http.HandlerFunc {
+	return func(rw http.ResponseWriter, r *http.Request) {
+		if err := handleTask(r, w, queueTemplate); err != nil {
+			disposition.WriteHTTPResponse(r.Context(), rw, log, err)
 			return
 		}
 		rw.WriteHeader(http.StatusOK)
-	})
-	bootstrap.AddHealth(mux)
+	}
+}
 
-	bootstrap.Serve(mux, log, "worker listening", bootstrap.LogKeyBackend, "cloud tasks")
+// handleTask decodes and reviews one task. A malformed task is rejected
+// (4xx), which tells Cloud Tasks not to retry it forever; a failed review
+// is a 5xx, which it retries.
+func handleTask(r *http.Request, w *worker.Worker, queueTemplate queue.CloudTasks) error {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return disposition.Mark(errUnreadableTask, disposition.Reject)
+	}
+	var req webhook.ReviewRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		return disposition.Mark(errMalformedTask, disposition.Reject)
+	}
+	// Per-request copies: the worker is shared across concurrent requests
+	// and must not be mutated in place.
+	followUpQueue := queueTemplate
+	followUpQueue.WorkerURL = "https://" + r.Host + "/task"
+	requestWorker := *w
+	requestWorker.Queue = &followUpQueue
+	if err := requestWorker.Handle(r.Context(), req); err != nil {
+		return disposition.Mark(errors.Join(errReviewFailed, err), disposition.Retry)
+	}
+	return nil
 }
 
 // runNATSWorker starts `concurrency` competing durable-consumer pull loops
 // against QUEUE_BACKEND=nats's JetStream subject and serves /health only;
 // the review pipeline itself runs on those pull loops (see
 // queue.Consume), not on an HTTP handler.
-func runNATSWorker(ctx context.Context, w *worker.Worker, log *slog.Logger) {
-	js := bootstrap.ConnectJetStream(log)
+//
+// When ctx is cancelled the pull loops stop and any in-flight review sees
+// a cancelled context (the adapter derives message contexts from the
+// subscription's). The health server then drains, the deferred bus.Close
+// waits up to bootstrap.ShutdownTimeout for the handlers to return, and the
+// connection is drained last. An interrupted review is nacked and
+// JetStream redelivers it, so nothing is lost.
+func runNATSWorker(ctx context.Context, w *worker.Worker, log *slog.Logger) (err error) {
+	conn, js, err := bootstrap.ConnectJetStream()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if derr := conn.Drain(); derr != nil {
+			err = errors.Join(err, fmt.Errorf("nats drain: %w", derr))
+		}
+	}()
 
 	// MaxDeliver 8 / AckWait 10s approximate the Cloud Tasks queue this
 	// replaces (infra/prreview: max_attempts 8, min_backoff 10s); see
@@ -207,6 +278,13 @@ func runNATSWorker(ctx context.Context, w *worker.Worker, log *slog.Logger) {
 		natsadapter.WithDurableMaxDeliver(8),
 		natsadapter.WithDurableAckWait(10*time.Second),
 	)
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bootstrap.ShutdownTimeout)
+		defer cancel()
+		if cerr := bus.Close(closeCtx); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("closing jetstream bus: %w", cerr))
+		}
+	}()
 	w.Queue = &queue.NATS{Bus: bus}
 
 	consumerName := bootstrap.EnvOr("NATS_CONSUMER", "prreview-worker")
@@ -221,13 +299,12 @@ func runNATSWorker(ctx context.Context, w *worker.Worker, log *slog.Logger) {
 	// (see queue.Consume); calling it `concurrency` times with the same
 	// consumerName forms a JetStream competing-consumers group, the
 	// nearest NATS equivalent to Cloud Tasks' max_concurrent_dispatches.
-	for i := 0; i < concurrency; i++ {
+	for range concurrency {
 		if err := queue.Consume(ctx, bus, queue.ReviewsSubject, consumerName, w.Handle); err != nil {
-			log.Error("nats consume", bootstrap.LogKeyError, err)
-			os.Exit(1)
+			return fmt.Errorf("nats consume: %w", err)
 		}
 	}
-	log.Info("worker consuming", bootstrap.LogKeyBackend, "nats", logKeyConsumer, consumerName, logKeyConcurrency, concurrency)
+	log.InfoContext(ctx, "worker consuming", bootstrap.LogKeyBackend, "nats", logKeyConsumer, consumerName, logKeyConcurrency, concurrency)
 
-	bootstrap.Serve(bootstrap.HealthMux(), log, "worker listening", bootstrap.LogKeyBackend, "nats")
+	return bootstrap.Serve(ctx, bootstrap.HealthMux(), log, "worker listening", bootstrap.LogKeyBackend, "nats")
 }

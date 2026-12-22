@@ -29,9 +29,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	cloudtasks "cloud.google.com/go/cloudtasks/apiv2"
@@ -45,8 +48,21 @@ import (
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	ctx := context.Background()
+	// SIGTERM is how Cloud Run and k8s ask the process to stop; cancelling
+	// ctx starts the graceful shutdown in bootstrap.Serve, so a delivery
+	// being deduped and enqueued is answered instead of dropped.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, log)
+	stop()
+	if err != nil {
+		log.ErrorContext(ctx, "receiver exited", bootstrap.LogKeyError, err)
+		os.Exit(1)
+	}
+}
 
+// run wires the receiver from the environment and serves until ctx is
+// cancelled.
+func run(ctx context.Context, log *slog.Logger) error {
 	limit := 60
 	if v := os.Getenv("RATE_LIMIT_PER_HOUR"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -54,40 +70,70 @@ func main() {
 		}
 	}
 
+	secret, err := bootstrap.RequireEnv("WEBHOOK_SECRET")
+	if err != nil {
+		return err
+	}
+	dedup, err := bootstrap.OpenStore(ctx)
+	if err != nil {
+		return err
+	}
+	enqueuer, closeEnqueuer, err := newEnqueuer(ctx, log)
+	if err != nil {
+		return err
+	}
+	defer closeEnqueuer()
+
 	h := &receiver.Handler{
-		Secret:   []byte(bootstrap.MustEnv(log, "WEBHOOK_SECRET")),
-		Dedup:    bootstrap.OpenStore(ctx, log),
+		Secret:   []byte(secret),
+		Dedup:    dedup,
 		DedupTTL: 24 * time.Hour,
-		Queue:    newEnqueuer(ctx, log),
+		Queue:    enqueuer,
 		Limiter:  ratelimit.New(limit, time.Hour),
 		Log:      log,
 	}
 
 	mux := bootstrap.HealthMux()
 	mux.Handle("/webhook", h)
-	bootstrap.Serve(mux, log, "receiver listening")
+	return bootstrap.Serve(ctx, mux, log, "receiver listening")
 }
 
-// newEnqueuer selects the queue backend per QUEUE_BACKEND.
-func newEnqueuer(ctx context.Context, log *slog.Logger) queue.Enqueuer {
+// newEnqueuer selects the queue backend per QUEUE_BACKEND. The returned
+// func releases the backend's client and is safe to call once the server
+// has shut down.
+func newEnqueuer(ctx context.Context, log *slog.Logger) (queue.Enqueuer, func(), error) {
 	switch backend := bootstrap.EnvOr("QUEUE_BACKEND", "cloudtasks"); backend {
 	case "cloudtasks":
+		queuePath, err := bootstrap.RequireEnv("TASKS_QUEUE_PATH")
+		if err != nil {
+			return nil, nil, err
+		}
+		workerURL, err := bootstrap.RequireEnv("WORKER_URL")
+		if err != nil {
+			return nil, nil, err
+		}
+		invoker, err := bootstrap.RequireEnv("INVOKER_SERVICE_ACCOUNT")
+		if err != nil {
+			return nil, nil, err
+		}
 		tasks, err := cloudtasks.NewClient(ctx)
 		if err != nil {
-			bootstrap.Fatal(log, "cloud tasks client", err)
+			return nil, nil, fmt.Errorf("cloud tasks client: %w", err)
 		}
 		return &queue.CloudTasks{
 			Client:                tasks,
-			QueuePath:             bootstrap.MustEnv(log, "TASKS_QUEUE_PATH"),
-			WorkerURL:             bootstrap.MustEnv(log, "WORKER_URL"),
-			InvokerServiceAccount: bootstrap.MustEnv(log, "INVOKER_SERVICE_ACCOUNT"),
-		}
+			QueuePath:             queuePath,
+			WorkerURL:             workerURL,
+			InvokerServiceAccount: invoker,
+		}, func() { _ = tasks.Close() }, nil
 	case "nats":
-		js := bootstrap.ConnectJetStream(log)
-		return &queue.NATS{Bus: natsadapter.NewJetStreamEventBus(js, natsadapter.WithJetStreamLogger(log))}
+		conn, js, err := bootstrap.ConnectJetStream()
+		if err != nil {
+			return nil, nil, err
+		}
+		bus := natsadapter.NewJetStreamEventBus(js, natsadapter.WithJetStreamLogger(log))
+		return &queue.NATS{Bus: bus}, func() { _ = conn.Drain() }, nil
 	default:
-		log.Error("unknown QUEUE_BACKEND", bootstrap.LogKeyBackend, backend)
-		os.Exit(1)
-		return nil
+		return nil, nil, fmt.Errorf("%w: QUEUE_BACKEND=%q", bootstrap.ErrUnknownBackend, backend)
 	}
 }

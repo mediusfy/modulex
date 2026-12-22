@@ -243,7 +243,7 @@ func (s *Server) stop(ctx context.Context) error {
 	s.mu.Unlock()
 
 	if forced {
-		s.logger.Warn("grpc: graceful shutdown did not complete in time, forced stop",
+		s.logger.WarnContext(ctx, "grpc: graceful shutdown did not complete in time, forced stop",
 			slog.Duration(logKeyTimeout, s.shutdownTimeout))
 		return fmt.Errorf("grpc: graceful shutdown did not complete before the deadline, forced stop: %w", shutdownCtx.Err())
 	}

@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -66,7 +65,7 @@ func newHandler(limit int) (*Handler, *queue.Memory) {
 		DedupTTL: 24 * time.Hour,
 		Queue:    q,
 		Limiter:  ratelimit.New(limit, time.Hour),
-		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Log:      slog.New(slog.DiscardHandler),
 	}, q
 }
 

@@ -3,7 +3,6 @@ package modulex_test
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 
 	"github.com/mediusfy/modulex"
@@ -96,7 +95,7 @@ func (m *exampleModule) DependsOn() []string                          { return n
 func (m *exampleModule) Init(context.Context, modulex.Registry) error { return nil }
 
 func newExampleManager() *modulex.Manager {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	mgr, err := modulex.NewManager(modulex.WithLogger(logger))
 	if err != nil {
 		panic(err)

@@ -271,7 +271,6 @@ func TestGitFetcher_MaterializesBlobsForOfflineDiff(t *testing.T) {
 		},
 	}
 
-	const token = "regression-fixture-token" // nosecret: test fixture, not a real credential
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			out := fetchAndDiffOffline(t, gitRepo(t, nil, tc.headFiles))

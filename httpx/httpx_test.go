@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -25,7 +24,7 @@ func TestMain(m *testing.M) {
 
 func newTestManager(t *testing.T) *modulex.Manager {
 	t.Helper()
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	mgr, err := modulex.NewManager(modulex.WithLogger(logger))
 	require.NoError(t, err)
 	return mgr
