@@ -245,8 +245,11 @@ func runCommand(ctx context.Context, command, dir string) (string, error) {
 	// descendant can still hold the output pipe after that. Keep the
 	// deadline in force until Wait returns, so such a descendant is killed
 	// at the deadline instead of outliving the call.
-	// waited guards against a kill racing with the end of Wait: once Wait
-	// has reaped sh, its pid (and so the group id) may be reused.
+	// waited stops a late deadline from signalling the group after Wait has
+	// returned. Wait reaps sh slightly before waited is set, so this narrows
+	// rather than closes the window; what remains is benign, because a
+	// process group id is not reused while any member of the group is
+	// alive, and signalling an empty group just fails with ESRCH.
 	var (
 		mu     sync.Mutex
 		waited bool
