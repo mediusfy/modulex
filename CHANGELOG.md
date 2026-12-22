@@ -64,6 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipped (a reopened PR is reviewed again, and a late task follows the
   PR's current head), and host `GIT_CONFIG_*` settings are kept when adding
   the auth header (#267).
+- PR review service: every task value passed to git follows a `--`, and the
+  checkout uses a local ref, so a value can never be read as a git option
+  (#267).
 
 ## [0.15.0] - 2026-12-20
 

@@ -113,9 +113,9 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 		return nil
 	}
 	// The diff base may be a branch name (first review) or the
-	// last-reviewed commit SHA (incremental review, MOD-84); a SHA is
-	// fetched directly, a branch via an explicit refspec — a combined
-	// fetch would leave FETCH_HEAD ambiguous. Fetches are blobless
+	// last-reviewed commit SHA (incremental review, MOD-84); head and base
+	// are fetched separately, each through an explicit refspec into its own
+	// local ref, so nothing depends on FETCH_HEAD. Fetches are blobless
 	// partial fetches (--filter=blob:none), NOT shallow: the review diffs
 	// use the three-dot base...head form, which needs the merge base — a
 	// shallow fetch drops it whenever the branch point is older than the
@@ -124,23 +124,21 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 	// the full commit graph small; the changed-file blobs are then
 	// materialized up front by an authenticated warm-up diff after
 	// checkout, below, rather than left to fetch on demand while diffing.
-	baseFetch := []string{"fetch", "--quiet", "--filter=blob:none", "origin",
-		"+refs/heads/" + baseRef + ":refs/heads/" + BaseRefName}
-	baseBranch := []string(nil)
+	//
+	// Every value that came from the task sits after a "--", so git can
+	// never read it as an option, and the later steps only name the local
+	// refs created here (headRefName, BaseRefName), never a task value.
+	baseSrc := "refs/heads/" + baseRef
 	if isCommitSHA(baseRef) {
-		baseFetch = []string{"fetch", "--quiet", "--filter=blob:none", "origin", baseRef}
-		baseBranch = []string{"branch", "--quiet", BaseRefName, baseRef}
+		baseSrc = baseRef
 	}
 	steps := [][]string{
 		{"init", "--quiet"},
-		{"remote", "add", "origin", cloneURL},
-		{"fetch", "--quiet", "--filter=blob:none", "origin", headSHA},
-		baseFetch,
+		{"remote", "add", "--", "origin", cloneURL},
+		{"fetch", "--quiet", "--filter=blob:none", "--", "origin", "+" + headSHA + ":refs/heads/" + headRefName},
+		{"fetch", "--quiet", "--filter=blob:none", "--", "origin", "+" + baseSrc + ":refs/heads/" + BaseRefName},
+		{"checkout", "--quiet", "--detach", headRefName},
 	}
-	if baseBranch != nil {
-		steps = append(steps, baseBranch)
-	}
-	steps = append(steps, []string{"checkout", "--quiet", headSHA})
 	for _, step := range steps {
 		if err := run(step...); err != nil {
 			cleanup()
@@ -188,6 +186,10 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 // BaseRefName is the local ref GitFetcher creates for the PR's base, which
 // the worker passes to the engine as the diff base.
 const BaseRefName = "prreview-base"
+
+// headRefName is the local ref GitFetcher fetches the PR head into before
+// checking it out detached.
+const headRefName = "prreview-head"
 
 // withGitConfigEnv returns env with one git config entry added through
 // git's GIT_CONFIG_COUNT/KEY_n/VALUE_n environment protocol. The entry is
