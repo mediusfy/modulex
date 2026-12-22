@@ -23,16 +23,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ignores its context, and such a check now fails (#267).
 - A failed `StartModules` stops every initialized module, including ones the
   phase never reached (#267).
-- `verify` timeouts kill the whole process tree and keep only the output
-  tail (#267).
+- `verify` timeouts kill the command's process group on Unix (only the
+  direct child elsewhere), including a background process left holding the
+  output after the shell exits, bound how long output is awaited, and keep
+  only the output tail (#267).
 - Task failures are logged when they happen; stored task errors are capped
   at 100 (#267).
 - Adapters warn when a subscription context has a deadline and log when a
   subscription stops because its context ended; core NATS unsubscribes when
   it does (#267).
+- Health and readiness probes no longer start a new copy of a check whose
+  earlier run is still stuck past its timeout (#267).
+- JetStream durable consumers nak the unstarted messages of a fetched batch
+  when the subscription context ends, so another consumer takes them at
+  once (#267).
+- `rabbitmq.EventBus.Publish` and `PublishBatch` reject work once `Close`
+  has started (#267).
+- A task error that joins a shutdown cancellation with another failure is
+  logged and passed to `WithTaskErrorHandler` (#267).
 - PR review service: duplicate tasks for an already-reviewed head are
-  skipped, and host `GIT_CONFIG_*` settings are kept when adding the auth
-  header (#267).
+  skipped (a reopened PR is reviewed again, and a late task follows the
+  PR's current head), and host `GIT_CONFIG_*` settings are kept when adding
+  the auth header (#267).
 
 ## [0.15.0] - 2026-12-20
 
