@@ -42,7 +42,7 @@ type Plan struct {
 ```
 
 `Plan.FullGates` is **never** a function of `changedFiles` — it is always a
-copy of the package-level `verify.FullGates` list, every time, for every
+copy of the `verify.FullGates()` list, every time, for every
 changeset, including an empty one. Nothing in this package's API lets a
 caller substitute `FocusedChecks` for `FullGates`; per ADR-0032's acceptance
 criterion "Full gates remain required before push or release," the full
@@ -144,10 +144,10 @@ not an exhaustive or fully general solution:
 ## The full gate list
 
 ```go
-var FullGates []CheckSpec
+func FullGates() []CheckSpec
 ```
 
-`FullGates` is the fixed, complete list of this repository's required gates
+`FullGates` returns a copy of the fixed, complete list of this repository's required gates
 before push or release, per `AGENTS.md` ("`make test-arch`, `make build`,
 `make lint`, and `make test` must all pass locally before pushing") plus the
 boundary/compatibility/changelog scripts already wired into the `Makefile`:

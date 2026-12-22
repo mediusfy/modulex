@@ -10,7 +10,14 @@
 // with one place to change that convention in the future.
 package handlerpanic
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/mediusfy/modulex/apperrors"
+)
+
+// ErrHandlerPanic wraps every panic Recover converts into an error.
+const ErrHandlerPanic apperrors.Error = "handler panic"
 
 // Recover invokes call and converts any panic inside it into a non-nil
 // error, so a caller can treat "the handler panicked" the same way it
@@ -21,7 +28,7 @@ import "fmt"
 func Recover(call func() error) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("handler panic: %v", p)
+			err = fmt.Errorf("%w: %v", ErrHandlerPanic, p)
 		}
 	}()
 	return call()

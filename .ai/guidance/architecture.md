@@ -17,7 +17,7 @@ Modulex is a runtime lifecycle orchestrator and service registry for modular Go 
 | Area | Packages |
 |---|---|
 | Application bootstrap | `app` (owns process run, signals and shutdown) |
-| Messaging (`EventBus` adapters) | `nats` (plus JetStream durable consumer), `rabbitmq`, `watermill`; `mocks/eventbus.go` is a test double |
+| Messaging (`EventBus` adapters) | `nats` (plus JetStream durable consumer), `rabbitmq`, `watermill`; `mocks/EventBus.go` is a test double |
 | Transport | `chi` (router integration), `httpx` (HTTP endpoints, health and readiness exposure), `grpc` (gRPC server adapter, health, tracing) |
 | Observability | `otel` (OTLP provider from environment, middleware) |
 | Concurrency | `workerpool` (bounded, lifecycle-aware work), `internal/busshutdown`, `internal/handlerpanic` |

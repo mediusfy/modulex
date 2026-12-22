@@ -2,7 +2,6 @@ package eventbustest
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +24,7 @@ func RunHandlerErrorLoggingTests(t *testing.T, newBus func(logger *slog.Logger) 
 	}{
 		{
 			name:       "handler error is logged",
-			handlerErr: errors.New("handler failed"),
+			handlerErr: errHandlerFailed,
 			wantLogged: true,
 		},
 		{
@@ -71,3 +71,6 @@ func RunHandlerErrorLoggingTests(t *testing.T, newBus func(logger *slog.Logger) 
 		})
 	}
 }
+
+// errHandlerFailed is the error the shared tables' failing handlers return.
+const errHandlerFailed apperrors.Error = "handler failed"

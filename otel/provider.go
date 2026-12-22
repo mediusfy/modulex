@@ -14,9 +14,14 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	semconv "go.opentelemetry.io/otel/semconv/v1.39.0"
 
+	"github.com/mediusfy/modulex/apperrors"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
+
+// ErrUnsupportedProtocol is returned for an OTLP exporter protocol other
+// than "grpc" or "http".
+const ErrUnsupportedProtocol apperrors.Error = "unsupported OTLP exporter protocol"
 
 const (
 	envExporterProtocol = "OTEL_EXPORTER_OTLP_PROTOCOL"
@@ -137,7 +142,7 @@ func newExporter(cfg providerConfig) (sdktrace.SpanExporter, error) {
 	case "grpc", "":
 		return newGRPCExporter(endpoint, insecure)
 	default:
-		return nil, fmt.Errorf("otel: unsupported OTLP exporter protocol %q", cfg.protocol)
+		return nil, fmt.Errorf("otel: %w %q", ErrUnsupportedProtocol, cfg.protocol)
 	}
 }
 

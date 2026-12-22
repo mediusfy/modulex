@@ -31,7 +31,19 @@ import (
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/provenance"
+)
+
+// Commentary errors.
+const (
+	// ErrInvalidConfig marks a tenant AI config that cannot produce a
+	// request (missing provider, model, key or base URL).
+	ErrInvalidConfig apperrors.Error = "invalid AI config"
+	// ErrDisallowedBaseURL marks a base_url rejected by the SSRF guard.
+	ErrDisallowedBaseURL apperrors.Error = "disallowed base_url"
+	// ErrUpstreamStatus marks a non-200 answer from the AI provider.
+	ErrUpstreamStatus apperrors.Error = "status"
 )
 
 // Config is one installation's AI-provider settings.
@@ -94,7 +106,13 @@ func buildPrompt(results []provenance.VerificationResult, diff string) string {
 // Dispatch is the production Commentary: it routes to the configured
 // provider per call — no shared client, no shared credentials, so this
 // stays caller-keyed by construction even with four providers behind it.
-type Dispatch struct{}
+// The zero value is the production configuration.
+type Dispatch struct {
+	// checkBaseURL is the SSRF check applied to a tenant-supplied
+	// base_url; nil means validateBaseURL. Only tests set it, so they can
+	// point base_url at a loopback httptest server.
+	checkBaseURL func(ctx context.Context, rawURL string) error
+}
 
 // openAIProviders drives the per-provider defaults for every OpenAI-wire
 // provider (openai, deepseek, ollama) from one table, so a new provider or a
@@ -109,7 +127,7 @@ var openAIProviders = map[string]struct {
 	"ollama":   {pathSuffix: "/v1/chat/completions"},
 }
 
-func (Dispatch) Comment(ctx context.Context, cfg Config, results []provenance.VerificationResult, diff string) (string, int64, error) {
+func (d Dispatch) Comment(ctx context.Context, cfg Config, results []provenance.VerificationResult, diff string) (string, int64, error) {
 	provider := strings.ToLower(strings.TrimSpace(cfg.Provider))
 	if provider == "" {
 		if cfg.BaseURL != "" {
@@ -119,7 +137,7 @@ func (Dispatch) Comment(ctx context.Context, cfg Config, results []provenance.Ve
 			// secret — silently defaulting to anthropic here would make
 			// AI commentary fail forever with nothing logged, since
 			// anthropicComment treats a missing API key as a silent no-op.
-			return "", 0, fmt.Errorf("provider is required when base_url is set (got empty provider with base_url %q)", cfg.BaseURL)
+			return "", 0, fmt.Errorf("%w: provider is required when base_url is set (got empty provider with base_url %q)", ErrInvalidConfig, cfg.BaseURL)
 		}
 		provider = "anthropic"
 	}
@@ -128,15 +146,15 @@ func (Dispatch) Comment(ctx context.Context, cfg Config, results []provenance.Ve
 	}
 	spec, ok := openAIProviders[provider]
 	if !ok {
-		return "", 0, fmt.Errorf("unsupported AI provider %q", cfg.Provider)
+		return "", 0, fmt.Errorf("%w: unsupported AI provider %q", ErrInvalidConfig, cfg.Provider)
 	}
 	base := cfg.BaseURL
 	if base == "" {
 		if spec.defaultBaseURL == "" {
-			return "", 0, fmt.Errorf("%s requires base_url (the installation's own Ollama server address)", provider)
+			return "", 0, fmt.Errorf("%w: %s requires base_url (the installation's own Ollama server address)", ErrInvalidConfig, provider)
 		}
 		base = spec.defaultBaseURL
-	} else if err := validateBaseURLHook(ctx, base); err != nil {
+	} else if err := d.baseURLCheck()(ctx, base); err != nil {
 		// base is only reached here when the installation (tenant) itself
 		// supplied it — either required for ollama or an override for
 		// openai/deepseek — never for spec.defaultBaseURL, which is this
@@ -218,10 +236,9 @@ type openAIChatResponse struct {
 	} `json:"error"`
 }
 
-// httpClient is shared by every OpenAI-wire provider call. Tests redirect
-// requests by pointing cfg.BaseURL at an httptest.Server rather than
-// swapping this var, since it is unsynchronized package state.
-var httpClient = &http.Client{Timeout: 30 * time.Second}
+// openAITimeout bounds each OpenAI-wire provider call. Tests redirect
+// requests by pointing cfg.BaseURL at an httptest.Server.
+const openAITimeout = 30 * time.Second
 
 // openAICompatibleComment calls any OpenAI chat-completions-compatible
 // endpoint: OpenAI itself, DeepSeek, and Ollama's OpenAI-compatibility
@@ -234,7 +251,9 @@ func openAICompatibleComment(ctx context.Context, provider, url string, cfg Conf
 	if err != nil {
 		return "", 0, err
 	}
-	resp, err := httpClient.Do(req)
+	// A Client per call is cheap: connections are pooled by the shared
+	// http.DefaultTransport, not by the Client.
+	resp, err := (&http.Client{Timeout: openAITimeout}).Do(req)
 	if err != nil {
 		return "", 0, fmt.Errorf("%s commentary: %w", provider, err)
 	}
@@ -244,7 +263,7 @@ func openAICompatibleComment(ctx context.Context, provider, url string, cfg Conf
 		return "", 0, fmt.Errorf("%s commentary: reading response: %w", provider, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", 0, fmt.Errorf("%s commentary: status %d: %s", provider, resp.StatusCode, upstreamErrorMessage(body))
+		return "", 0, fmt.Errorf("%s commentary: %w %d: %s", provider, ErrUpstreamStatus, resp.StatusCode, upstreamErrorMessage(body))
 	}
 	var out openAIChatResponse
 	if err := json.Unmarshal(body, &out); err != nil {
@@ -264,14 +283,14 @@ func openAICompatibleComment(ctx context.Context, provider, url string, cfg Conf
 // checkOpenAIConfig rejects a config that cannot produce a usable request.
 func checkOpenAIConfig(provider string, cfg Config) error {
 	if cfg.Model == "" {
-		return fmt.Errorf("%s requires a model (provider model catalogs change too often to default safely)", provider)
+		return fmt.Errorf("%w: %s requires a model (provider model catalogs change too often to default safely)", ErrInvalidConfig, provider)
 	}
 	if cfg.APIKey == "" && provider != "ollama" {
 		// Ollama documents its key as "required, but unused" for an
 		// unauthenticated local server; openai and deepseek always require
 		// one. Checking here surfaces a clear local error instead of an
 		// opaque upstream 401.
-		return fmt.Errorf("%s requires api_key", provider)
+		return fmt.Errorf("%w: %s requires api_key", ErrInvalidConfig, provider)
 	}
 	return nil
 }
@@ -312,12 +331,15 @@ func upstreamErrorMessage(body []byte) string {
 	return string(body)
 }
 
-// validateBaseURLHook performs the SSRF check below on a tenant-supplied
-// base_url before it is used for any outbound call. Overridden in ai_test.go
-// (see its TestMain) so the existing provider tests can keep pointing
-// cfg.BaseURL at a local httptest server to simulate a provider endpoint;
-// never overridden in production.
-var validateBaseURLHook = validateBaseURL
+// baseURLCheck returns the SSRF check Comment applies to a tenant-supplied
+// base_url before any outbound call: validateBaseURL unless a test set
+// checkBaseURL.
+func (d Dispatch) baseURLCheck() func(context.Context, string) error {
+	if d.checkBaseURL != nil {
+		return d.checkBaseURL
+	}
+	return validateBaseURL
+}
 
 // validateBaseURL guards against SSRF via a tenant-supplied base_url: this
 // value comes straight from the installation's own Secret Manager secret
@@ -339,14 +361,14 @@ func validateBaseURL(ctx context.Context, raw string) error {
 		return fmt.Errorf("invalid base_url %q: %w", raw, err)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return fmt.Errorf("base_url %q must use http or https", raw)
+		return fmt.Errorf("%w: base_url %q must use http or https", ErrDisallowedBaseURL, raw)
 	}
 	host := u.Hostname()
 	if host == "" {
-		return fmt.Errorf("base_url %q has no host", raw)
+		return fmt.Errorf("%w: base_url %q has no host", ErrDisallowedBaseURL, raw)
 	}
 	if strings.EqualFold(host, "metadata.google.internal") {
-		return fmt.Errorf("base_url %q targets the cloud metadata hostname", raw)
+		return fmt.Errorf("%w: base_url %q targets the cloud metadata hostname", ErrDisallowedBaseURL, raw)
 	}
 
 	var ips []net.IP
@@ -363,7 +385,7 @@ func validateBaseURL(ctx context.Context, raw string) error {
 	}
 	for _, ip := range ips {
 		if isDisallowedSSRFTarget(ip) {
-			return fmt.Errorf("base_url %q resolves to disallowed address %s (loopback/link-local/private/metadata ranges are blocked)", raw, ip)
+			return fmt.Errorf("%w: base_url %q resolves to disallowed address %s (loopback/link-local/private/metadata ranges are blocked)", ErrDisallowedBaseURL, raw, ip)
 		}
 	}
 	return nil

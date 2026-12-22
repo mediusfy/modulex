@@ -23,7 +23,7 @@ type ReviewDiffIn struct {
 	// from BaseRef's merge-base).
 	BaseRef string `json:"base_ref" jsonschema:"git ref to diff from, e.g. \"origin/main\""`
 	HeadRef string `json:"head_ref" jsonschema:"git ref to diff to, e.g. \"HEAD\""`
-	// AllowNetwork gates any Networked check in review.Checks.
+	// AllowNetwork gates any Networked check in review.Checks().
 	AllowNetwork bool `json:"allow_network,omitempty" jsonschema:"if false (default), a Networked check is reported as skipped rather than run"`
 }
 

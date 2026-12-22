@@ -94,7 +94,7 @@ outcome an agent should be able to branch on, not a failure to catch:
 `run_verification`'s `checks[i].command` is executed by `verify.Run` via a
 shell (`sh -c`) — this is not a new risk introduced by the MCP layer;
 `verify.CheckSpec.Command` has always worked this way for its existing
-callers (`verify.FullGates`, `review.Checks`). What's new is that
+callers (`verify.FullGates()`, `review.Checks()`). What's new is that
 `run_verification` lets an MCP *caller* supply `Command` directly, rather
 than only ever running commands `verify.PlanFor` built itself from this
 repository's own trusted rule table.
@@ -134,7 +134,7 @@ this tool only ever reads the file `modulex agent approve` writes.
 
 **`run_verification` remains intended for `Command` values that originated
 from this repository's own tooling** — copied from a prior
-`recommend_verification` or `review_diff` result, or from `verify.FullGates`
+`recommend_verification` or `review_diff` result, or from `verify.FullGates()`
 — **not arbitrary caller-authored shell.** The classifier is defense in
 depth, not a substitute for that expectation: it recognizes a narrow,
 Go/git/make-specific rule table (see `discovery/classify.go`), so an
@@ -164,7 +164,7 @@ underlying commands run in:
   the resolved `root`, so `Command` executes there (`exec.Cmd.Dir`), not in
   the MCP server process's own cwd.
 - `review_diff` passes the resolved `root` as `review.Review`'s `dir`
-  parameter, which threads it the same way into `review.Checks`'
+  parameter, which threads it the same way into `review.Checks()`'
   `verify.Run` invocation *and* into the secret scan's `git diff`
   invocation (`git -C <root> diff ...`).
 - `discover_repository` and `read_contract` already genuinely scanned

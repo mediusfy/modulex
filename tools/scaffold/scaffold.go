@@ -17,7 +17,6 @@ package scaffold
 import (
 	"bytes"
 	"embed"
-	"errors"
 	"fmt"
 	"go/format"
 	"os"
@@ -25,6 +24,31 @@ import (
 	"strings"
 	"text/template"
 	"unicode"
+)
+
+// scaffoldError is a constant-string error, so the sentinels below cannot
+// be reassigned. (This module does not depend on modulex, whose apperrors
+// package provides the same type.)
+type scaffoldError string
+
+func (e scaffoldError) Error() string { return string(e) }
+
+// Scaffold errors.
+const (
+	// ErrEmpty marks a required value that is empty.
+	ErrEmpty scaffoldError = "must not be empty"
+	// ErrNotDirectory is returned when the target exists but is not a
+	// directory.
+	ErrNotDirectory scaffoldError = "is not a directory"
+	// ErrNotEmpty is returned when the target directory exists and has
+	// files, and force is not set.
+	ErrNotEmpty scaffoldError = "is not empty"
+	// ErrInvalidName is returned for a module name with no letters or
+	// digits.
+	ErrInvalidName scaffoldError = "contains no letters or digits"
+	// ErrNoModule is returned when no enclosing Go module can be found for
+	// the target directory.
+	ErrNoModule scaffoldError = "no enclosing Go module"
 )
 
 //go:embed templates/*.tmpl
@@ -119,7 +143,7 @@ func Generate(cfg Config) (*Result, error) {
 	}
 
 	if strings.TrimSpace(cfg.OutDir) == "" {
-		return nil, errors.New("scaffold: OutDir must not be empty")
+		return nil, fmt.Errorf("scaffold: OutDir %w", ErrEmpty)
 	}
 	targetDir := filepath.Join(cfg.OutDir, names.kebab)
 
@@ -184,7 +208,7 @@ func checkTargetDir(targetDir string, force bool) error {
 		return fmt.Errorf("scaffold: stat %s: %w", targetDir, err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("scaffold: %s already exists and is not a directory", targetDir)
+		return fmt.Errorf("scaffold: %s already exists and %w", targetDir, ErrNotDirectory)
 	}
 	if force {
 		return nil
@@ -194,7 +218,7 @@ func checkTargetDir(targetDir string, force bool) error {
 		return fmt.Errorf("scaffold: read %s: %w", targetDir, err)
 	}
 	if len(entries) > 0 {
-		return fmt.Errorf("scaffold: %s already exists and is not empty; pass -force to overwrite", targetDir)
+		return fmt.Errorf("scaffold: %s already exists and %w; pass -force to overwrite", targetDir, ErrNotEmpty)
 	}
 	return nil
 }
@@ -253,12 +277,12 @@ type derivedNames struct {
 func deriveNames(raw string) (derivedNames, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return derivedNames{}, errors.New("name must not be empty")
+		return derivedNames{}, fmt.Errorf("name %w", ErrEmpty)
 	}
 
 	words := splitWords(raw)
 	if len(words) == 0 {
-		return derivedNames{}, fmt.Errorf("name %q contains no letters or digits", raw)
+		return derivedNames{}, fmt.Errorf("name %q: %w", raw, ErrInvalidName)
 	}
 
 	lowerWords := make([]string, len(words))
@@ -323,7 +347,7 @@ func detectModuleImport(targetDir string) (string, error) {
 		}
 		parent := filepath.Dir(searchDir)
 		if parent == searchDir {
-			return "", fmt.Errorf("no existing ancestor directory found for %s", absTarget)
+			return "", fmt.Errorf("%w: no existing ancestor directory found for %s", ErrNoModule, absTarget)
 		}
 		searchDir = parent
 	}
@@ -352,7 +376,7 @@ func detectModuleImport(targetDir string) (string, error) {
 		}
 		parent := filepath.Dir(goModDir)
 		if parent == goModDir {
-			return "", fmt.Errorf("no go.mod found above %s", absTarget)
+			return "", fmt.Errorf("%w: no go.mod found above %s", ErrNoModule, absTarget)
 		}
 		goModDir = parent
 	}
@@ -367,5 +391,5 @@ func parseModuleDirective(data []byte) (string, error) {
 			return strings.TrimSpace(strings.TrimPrefix(line, "module")), nil
 		}
 	}
-	return "", errors.New("no module directive found")
+	return "", fmt.Errorf("%w: no module directive found", ErrNoModule)
 }

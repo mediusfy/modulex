@@ -78,9 +78,15 @@ func invokePhase(ctx context.Context, mod modulex.Module, phase Phase, reg modul
 	case PhaseInit:
 		return mod.Init(ctx, reg)
 	case PhaseStart:
-		return mod.(modulex.Starter).Start(ctx)
+		if s, ok := mod.(modulex.Starter); ok {
+			return s.Start(ctx)
+		}
+		return nil
 	case PhaseStop:
-		return mod.(modulex.Stopper).Stop(ctx)
+		if s, ok := mod.(modulex.Stopper); ok {
+			return s.Stop(ctx)
+		}
+		return nil
 	default:
 		return nil
 	}

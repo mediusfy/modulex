@@ -82,7 +82,7 @@ beyond `TrimSpace`.
 
 ```go
 func MarkerFileReader(markerName string) RootReader
-var DefaultMarkerReader RootReader // = MarkerFileReader(MarkerFileName)
+func DefaultMarkerReader() RootReader // = MarkerFileReader(MarkerFileName)
 
 func WriteMarkerFile(indexDir, markerName, root string) error
 ```
@@ -99,7 +99,7 @@ package; that is future integration work. Until a tool adopts it,
 
 1. An index directory that *does* contain a `.modulex-index-root` marker
    (whether written by a tool that has adopted the convention, or by a
-   test using `WriteMarkerFile`), via `DefaultMarkerReader`; or
+   test using `WriteMarkerFile`), via `DefaultMarkerReader()`; or
 2. Any index directory a caller wants to check via a custom `RootReader` —
    a closure the caller supplies that already knows how to extract that
    specific tool's actual root declaration (shelling out to a status
@@ -239,7 +239,7 @@ if err != nil {
     return err
 }
 
-d := semindex.Diagnose(worktree, ".tokensave", "tokensave", semindex.DefaultMarkerReader)
+d := semindex.Diagnose(worktree, ".tokensave", "tokensave", semindex.DefaultMarkerReader())
 
 switch semindex.EvaluateSeverity(d, semindex.Policy{TreatMismatchAsFailure: true}) {
 case semindex.SeverityBlock:
@@ -252,7 +252,7 @@ case semindex.SeverityOK:
 ```
 
 For a real tool that hasn't adopted the marker-file convention, a caller
-supplies its own `RootReader` instead of `DefaultMarkerReader` — for
+supplies its own `RootReader` instead of `DefaultMarkerReader()` — for
 example, a closure that shells out to that tool's own status command and
 parses the root it reports, keeping all tool-specific parsing outside this
 package:

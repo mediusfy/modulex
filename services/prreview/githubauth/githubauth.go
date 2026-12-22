@@ -17,11 +17,24 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/mediusfy/modulex/apperrors"
+)
+
+// GitHub API errors.
+const (
+	// ErrGitHubStatus marks an unexpected HTTP status from the GitHub API.
+	ErrGitHubStatus apperrors.Error = "status"
+	// ErrMalformedResponse marks a GitHub API response missing a field the
+	// caller needs.
+	ErrMalformedResponse apperrors.Error = "missing field"
+	// ErrInvalidPrivateKey is returned by ParsePrivateKey for a PEM that is
+	// not an RSA private key.
+	ErrInvalidPrivateKey apperrors.Error = "invalid App private key"
 )
 
 // TokenMinter mints a short-lived installation-scoped access token. No job
@@ -70,7 +83,7 @@ func (c *RESTCommenter) PRHead(ctx context.Context, token, owner, repo string, p
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("reading PR head: status %d: %s", resp.StatusCode, body)
+		return "", fmt.Errorf("reading PR head: %w %d: %s", ErrGitHubStatus, resp.StatusCode, body)
 	}
 	var out struct {
 		Head struct {
@@ -78,7 +91,7 @@ func (c *RESTCommenter) PRHead(ctx context.Context, token, owner, repo string, p
 		} `json:"head"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil || out.Head.SHA == "" {
-		return "", errors.New("PR response missing head sha")
+		return "", fmt.Errorf("PR response %w: head sha", ErrMalformedResponse)
 	}
 	return out.Head.SHA, nil
 }
@@ -98,7 +111,7 @@ type AppAuth struct {
 func ParsePrivateKey(pemBytes []byte) (*rsa.PrivateKey, error) {
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {
-		return nil, errors.New("no PEM block in App private key")
+		return nil, fmt.Errorf("%w: no PEM block", ErrInvalidPrivateKey)
 	}
 	if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
 		return key, nil
@@ -109,7 +122,7 @@ func ParsePrivateKey(pemBytes []byte) (*rsa.PrivateKey, error) {
 	}
 	key, ok := parsed.(*rsa.PrivateKey)
 	if !ok {
-		return nil, errors.New("app private key is not RSA")
+		return nil, fmt.Errorf("%w: not RSA", ErrInvalidPrivateKey)
 	}
 	return key, nil
 }
@@ -187,13 +200,13 @@ func (a *AppAuth) InstallationToken(ctx context.Context, installationID int64, o
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusCreated {
-		return "", fmt.Errorf("minting installation token: %s: %s", resp.Status, body)
+		return "", fmt.Errorf("minting installation token: %w %s: %s", ErrGitHubStatus, resp.Status, body)
 	}
 	var out struct {
 		Token string `json:"token"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil || out.Token == "" {
-		return "", errors.New("installation token response missing token")
+		return "", fmt.Errorf("installation token response %w: token", ErrMalformedResponse)
 	}
 	return out.Token, nil
 }
@@ -211,13 +224,13 @@ func (c *RESTCommenter) CreateComment(ctx context.Context, token, owner, repo st
 		return 0, err
 	}
 	if status != http.StatusCreated {
-		return 0, fmt.Errorf("creating comment: status %d: %s", status, respBody)
+		return 0, fmt.Errorf("creating comment: %w %d: %s", ErrGitHubStatus, status, respBody)
 	}
 	var out struct {
 		ID int64 `json:"id"`
 	}
 	if err := json.Unmarshal(respBody, &out); err != nil || out.ID == 0 {
-		return 0, errors.New("create-comment response missing id")
+		return 0, fmt.Errorf("create-comment response %w: id", ErrMalformedResponse)
 	}
 	return out.ID, nil
 }
@@ -229,7 +242,7 @@ func (c *RESTCommenter) UpdateComment(ctx context.Context, token, owner, repo st
 		return err
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("updating comment %d: status %d: %s", commentID, status, respBody)
+		return fmt.Errorf("updating comment %d: %w %d: %s", commentID, ErrGitHubStatus, status, respBody)
 	}
 	return nil
 }

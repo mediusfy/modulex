@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -42,6 +43,7 @@ const ShutdownTimeout = 10 * time.Second
 // Start-up errors.
 const (
 	ErrMissingEnv     apperrors.Error = "missing required environment variable"
+	ErrInvalidEnv     apperrors.Error = "invalid environment variable"
 	ErrUnknownBackend apperrors.Error = "unknown backend"
 )
 
@@ -104,6 +106,37 @@ func EnvOr(name, def string) string {
 		return v
 	}
 	return def
+}
+
+// EnvInt returns the named environment variable parsed as an integer, or
+// def if it is unset or empty. A value that does not parse, or is below
+// minimum, is an error wrapping ErrInvalidEnv: a typo in deployment config
+// fails start-up instead of silently running with the default.
+func EnvInt(name string, def, minimum int) (int, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < minimum {
+		return 0, fmt.Errorf("%w: %s=%q (want an integer >= %d)", ErrInvalidEnv, name, v, minimum)
+	}
+	return n, nil
+}
+
+// EnvDuration returns the named environment variable parsed with
+// time.ParseDuration, or def if it is unset or empty. A value that does
+// not parse, or is not positive, is an error wrapping ErrInvalidEnv.
+func EnvDuration(name string, def time.Duration) (time.Duration, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("%w: %s=%q (want a positive duration such as 20m)", ErrInvalidEnv, name, v)
+	}
+	return d, nil
 }
 
 // OpenStore selects the store backend per STORE_BACKEND.

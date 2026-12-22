@@ -14,6 +14,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -21,8 +22,12 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/tools/provenanceci"
 )
+
+// errInvalidJobFlag is returned for a -job value not shaped name=result.
+const errInvalidJobFlag apperrors.Error = "invalid -job value"
 
 // jobFlags implements flag.Value to collect repeated -job name=result
 // flags into a []provenanceci.JobResult.
@@ -42,7 +47,7 @@ func (j *jobFlags) String() string {
 func (j *jobFlags) Set(value string) error {
 	name, result, ok := strings.Cut(value, "=")
 	if !ok || name == "" || result == "" {
-		return fmt.Errorf("invalid -job value %q, want name=result", value)
+		return fmt.Errorf("%w %q, want name=result", errInvalidJobFlag, value)
 	}
 	*j = append(*j, provenanceci.JobResult{Name: name, Result: result})
 	return nil
@@ -76,7 +81,7 @@ func main() {
 		RepoPath: *repoPath,
 		Commit:   *commit,
 		Branch:   *branch,
-		Dirty:    isDirty(*repoPath),
+		Dirty:    isDirty(context.Background(), *repoPath),
 		Jobs:     jobs,
 	})
 	if err != nil {
@@ -99,14 +104,14 @@ func main() {
 
 // isDirty reports whether `git status --porcelain` in repoPath reports any
 // uncommitted changes, treating a git error (e.g. repoPath is not a git
-// repository) as "not dirty" rather than failing the whole tool over a
-// best-effort signal.
-func isDirty(repoPath string) bool {
+// repository, or ctx being cancelled) as "not dirty" rather than failing
+// the whole tool over a best-effort signal.
+func isDirty(ctx context.Context, repoPath string) bool {
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		return false
 	}
-	cmd := exec.Command(gitPath, "-C", repoPath, "status", "--porcelain")
+	cmd := exec.CommandContext(ctx, gitPath, "-C", repoPath, "status", "--porcelain")
 	out, err := cmd.Output()
 	if err != nil {
 		return false

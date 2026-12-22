@@ -107,7 +107,7 @@ Files: `workerpool/`, supervised task code in `modulex.go`, `internal/busshutdow
 - I2. Run the race detector; write probes for submit-after-stop, panics, and cancellation while queued.
 
 ### 4.3 EventBus adapters
-Files: `nats/`, `rabbitmq/`, `watermill/`, `internal/eventbustest`, `mocks/eventbus.go`.
+Files: `nats/`, `rabbitmq/`, `watermill/`, `internal/eventbustest`, `mocks/EventBus.go`.
 - I3, I4. Reconnects, redelivery, durable consumer configuration (ADR-0033), bounded processing (ADR-0034).
 
 ### 4.4 Transport and observability

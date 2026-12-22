@@ -311,7 +311,7 @@ func (j *JetStreamEventBus) Subscribe(context.Context, string, modulex.EventHand
 // Dead-letter: see Acknowledgement above.
 func (j *JetStreamEventBus) SubscribeDurable(ctx context.Context, topic string, handler modulex.DurableHandler, opts ...modulex.DurableSubscribeOption) error {
 	if handler == nil {
-		return fmt.Errorf("failed to subscribe durably to %q: handler must not be nil", topic)
+		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, modulex.ErrHandlerNil)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -328,7 +328,7 @@ func (j *JetStreamEventBus) SubscribeDurable(ctx context.Context, topic string, 
 	j.mu.Lock()
 	if j.closing {
 		j.mu.Unlock()
-		return fmt.Errorf("failed to subscribe durably to %q: event bus is closed", topic)
+		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, modulex.ErrEventBusClosed)
 	}
 	j.mu.Unlock()
 
@@ -381,7 +381,7 @@ func (j *JetStreamEventBus) SubscribeDurable(ctx context.Context, topic string, 
 		j.mu.Unlock()
 		cancel()
 		_ = sub.Unsubscribe()
-		return fmt.Errorf("failed to subscribe durably to %q: event bus is closed", topic)
+		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, modulex.ErrEventBusClosed)
 	}
 	j.durableSubs = append(j.durableSubs, sub)
 	j.durableCancels = append(j.durableCancels, cancel)

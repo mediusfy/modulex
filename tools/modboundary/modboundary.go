@@ -56,6 +56,15 @@ import (
 	"golang.org/x/tools/go/analysis"
 )
 
+// modboundaryError is a constant-string error. (This module does not depend
+// on modulex, whose apperrors package provides the same type.)
+type modboundaryError string
+
+func (e modboundaryError) Error() string { return string(e) }
+
+// errRootFlagRequired is returned when the analyzer runs without -root.
+const errRootFlagRequired modboundaryError = "modboundary: -root flag must be set to the import path prefix identifying the module boundary"
+
 // Analyzer reports direct imports between sibling feature modules under -root that
 // do not go through an allow-listed subpackage, and optionally flags cross-module
 // database table references when -dbschema is provided.
@@ -89,7 +98,7 @@ func newAnalyzer() *analysis.Analyzer {
 func (f *flags) run(pass *analysis.Pass) (any, error) {
 	root := strings.TrimSuffix(f.root, "/")
 	if root == "" {
-		return nil, fmt.Errorf("modboundary: -root flag must be set to the import path prefix identifying the module boundary")
+		return nil, errRootFlagRequired
 	}
 
 	allowed := parseNameSet(f.allow)

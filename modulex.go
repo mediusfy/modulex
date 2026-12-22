@@ -95,6 +95,32 @@ const (
 	// a nil check function. See ErrHealthCheckNil for why this is rejected
 	// at registration rather than left to each caller to guard against.
 	ErrReadinessCheckNil apperrors.Error = "readiness check function must not be nil"
+
+	// ErrDuplicateHealthCheck is returned when a health check name is
+	// registered twice.
+	ErrDuplicateHealthCheck apperrors.Error = "health check already registered"
+
+	// ErrDuplicateReadinessCheck is returned when a readiness check name is
+	// registered twice.
+	ErrDuplicateReadinessCheck apperrors.Error = "readiness check already registered"
+
+	// ErrEventBusClosed is returned by an EventBus adapter for a publish or
+	// subscribe after the bus was closed.
+	ErrEventBusClosed apperrors.Error = "event bus is closed"
+
+	// ErrHandlerNil is returned by an EventBus adapter for a subscribe with a
+	// nil handler.
+	ErrHandlerNil apperrors.Error = "handler must not be nil"
+
+	// ErrTaskFuncNil is returned when a task is started with a nil function.
+	ErrTaskFuncNil apperrors.Error = "task function must not be nil"
+
+	// ErrTaskPanic wraps a panic recovered from a background task.
+	ErrTaskPanic apperrors.Error = "panic in background task"
+
+	// ErrTaskErrorsDropped marks the summary error for task errors that were
+	// not kept because the stored-error limit was reached.
+	ErrTaskErrorsDropped apperrors.Error = "task errors were not kept"
 )
 
 // LifecycleState represents the current phase of the Manager's lifecycle.
@@ -876,7 +902,7 @@ func (m *Manager) RegisterHealthCheck(name string, check func(context.Context) e
 	m.healthMu.Lock()
 	defer m.healthMu.Unlock()
 	if _, exists := m.healthChecks[name]; exists {
-		return fmt.Errorf("health check %q already registered", name)
+		return fmt.Errorf("%w: %q", ErrDuplicateHealthCheck, name)
 	}
 	m.healthChecks[name] = check
 	return nil
@@ -907,7 +933,7 @@ func (m *Manager) RegisterReadinessCheck(name string, check func(context.Context
 	m.readinessMu.Lock()
 	defer m.readinessMu.Unlock()
 	if _, exists := m.readinessChecks[name]; exists {
-		return fmt.Errorf("readiness check %q already registered", name)
+		return fmt.Errorf("%w: %q", ErrDuplicateReadinessCheck, name)
 	}
 	m.readinessChecks[name] = check
 	return nil
@@ -1096,7 +1122,7 @@ func (m *Manager) Go(ctx context.Context, taskName string, fn func(ctx context.C
 		return nil, fmt.Errorf("%w", ErrInvalidTaskName)
 	}
 	if fn == nil {
-		return nil, fmt.Errorf("task function must not be nil")
+		return nil, ErrTaskFuncNil
 	}
 
 	// stateMu is held for the state check AND the taskCtx/registration check
@@ -1136,6 +1162,10 @@ func (m *Manager) Go(ctx context.Context, taskName string, fn func(ctx context.C
 	taskCtx, taskCancel := context.WithCancel(m.taskCtx)
 	m.taskMu.Unlock()
 
+	// The task deliberately does not inherit ctx: ctx belongs to the caller
+	// of StartTask and usually ends long before the task should, so the task
+	// derives from the Manager's taskCtx (cancelled by StopModules) and only
+	// carries ctx's span over for trace correlation.
 	spanCtx := m.tracer.SpanContextFromContext(ctx)
 	bgCtx := m.tracer.ContextWithSpanContext(taskCtx, spanCtx)
 
@@ -1239,7 +1269,7 @@ func (m *Manager) superviseTask(bgCtx context.Context, taskName string, handle *
 
 	defer func() {
 		if r := recover(); r != nil {
-			err := fmt.Errorf("panic in background task %q: %v", taskName, r)
+			err := fmt.Errorf("%w %q: %v", ErrTaskPanic, taskName, r)
 			span.RecordError(err)
 			m.loggerCtx.ErrorContext(execCtx, "recovered from background task panic",
 				slog.String(logKeyTask, taskName),
@@ -1277,7 +1307,7 @@ func (m *Manager) callTaskErrorHandler(ctx context.Context, taskName string, err
 func (m *Manager) drainTaskErrsLocked() []error {
 	errs := append([]error(nil), m.taskErrs...)
 	if m.taskErrsDropped > 0 {
-		errs = append(errs, fmt.Errorf("%d more task errors were not kept (limit %d); see the logs", m.taskErrsDropped, maxStoredTaskErrors))
+		errs = append(errs, fmt.Errorf("%d more %w (limit %d); see the logs", m.taskErrsDropped, ErrTaskErrorsDropped, maxStoredTaskErrors))
 	}
 	m.taskErrs = nil
 	m.taskErrsDropped = 0
@@ -1566,7 +1596,7 @@ func (m *Manager) transitionToInitializing() (LifecycleState, error) {
 	m.stateMu.Lock()
 	defer m.stateMu.Unlock()
 	if m.state != StateConfiguring {
-		return m.state, fmt.Errorf("transition requested in %q state", m.state)
+		return m.state, fmt.Errorf("%w: transition requested in %q state", ErrInvalidLifecycleState, m.state)
 	}
 	m.state = StateInitializing
 	return StateInitializing, nil

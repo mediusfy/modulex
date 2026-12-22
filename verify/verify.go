@@ -89,6 +89,7 @@ package verify
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -164,22 +165,17 @@ type Plan struct {
 	// ordered (sorted by Category then Name), so two calls with the same
 	// changedFiles in a different order produce identical output.
 	FocusedChecks []CheckSpec
-	// FullGates is always a copy of the package-level FullGates slice,
-	// regardless of changedFiles.
+	// FullGates is always FullGates(), regardless of changedFiles.
 	FullGates []CheckSpec
 }
 
-// FullGates is the fixed, complete list of this repository's required gates
+// fullGates is the fixed, complete list of this repository's required gates
 // before push or release, per AGENTS.md ("`make test-arch`, `make build`,
 // `make lint`, and `make test` must all pass locally before pushing") and
 // the boundary/compatibility/changelog scripts already wired into the
-// Makefile. Exported so a caller (or CI) can iterate the canonical list
-// without hardcoding it themselves.
-//
-// Treat this as read-only. PlanFor and callers that want their own copy
-// should use a defensive copy (PlanFor does this internally); mutating an
-// element of this slice in place would affect every future PlanFor call.
-var FullGates = []CheckSpec{
+// Makefile. FullGates hands callers a copy, so nothing outside this
+// package can change it.
+var fullGates = []CheckSpec{
 	{
 		Name:         "build",
 		Command:      "make build",
@@ -238,6 +234,14 @@ var FullGates = []CheckSpec{
 	},
 }
 
+// FullGates returns a copy of this repository's fixed, complete list
+// of required gates before push or release, so a caller (or CI) can iterate
+// the canonical list without hardcoding it. Changing the copy does not
+// change PlanFor.
+func FullGates() []CheckSpec {
+	return slices.Clone(fullGates)
+}
+
 // PlanFor maps changedFiles (paths relative to the repository root, e.g.
 // "httpx/httpx.go") to a Plan: focused checks recommended by what changed,
 // plus the repository's full gates, unconditionally.
@@ -252,17 +256,8 @@ func PlanFor(changedFiles []string) Plan {
 
 	return Plan{
 		FocusedChecks: dedupeAndSort(focused),
-		FullGates:     copyFullGates(),
+		FullGates:     FullGates(),
 	}
-}
-
-// copyFullGates returns a defensive copy of the package-level FullGates
-// slice, so a caller mutating Plan.FullGates never affects FullGates itself
-// or a different caller's Plan.
-func copyFullGates() []CheckSpec {
-	out := make([]CheckSpec, len(FullGates))
-	copy(out, FullGates)
-	return out
 }
 
 // focusedChecksForFile returns the focused checks recommended for one
@@ -500,8 +495,8 @@ func focusedChecksForGoFile(path string) []CheckSpec {
 // reading the plan understands why the "focused" recommendation is, in this
 // case, everything.
 func fallbackToFullGates(path string) []CheckSpec {
-	out := make([]CheckSpec, 0, len(FullGates))
-	for _, g := range FullGates {
+	out := make([]CheckSpec, 0, len(fullGates))
+	for _, g := range fullGates {
 		out = append(out, CheckSpec{
 			Name:         g.Name,
 			Command:      g.Command,

@@ -11,8 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/services/prreview/webhook"
 )
+
+// errInvalidVerification marks verification evidence that could not be
+// fetched or did not validate.
+const errInvalidVerification apperrors.Error = "invalid verification"
 
 type scenario struct {
 	Name, Status, Observed, Definition, Recording string
@@ -66,7 +71,7 @@ func (w *Worker) readEvidence(ctx context.Context, req webhook.ReviewRequest, sh
 		}
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("verification HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("%w: HTTP %d", errInvalidVerification, resp.StatusCode)
 	}
 	const limit = 32 << 10
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
@@ -75,7 +80,7 @@ func (w *Worker) readEvidence(ctx context.Context, req webhook.ReviewRequest, sh
 	}
 	var v verification
 	if len(data) > limit || json.Unmarshal(data, &v) != nil || v.SHA != sha || len(v.Scenarios) == 0 || len(v.Scenarios) > 20 {
-		return nil, fmt.Errorf("invalid or stale verification")
+		return nil, fmt.Errorf("%w: stale or mismatched", errInvalidVerification)
 	}
 	v.Report = link(origin, v.Report)
 	v.Settings = link(origin, v.Settings)
@@ -85,7 +90,7 @@ func (w *Worker) readEvidence(ctx context.Context, req webhook.ReviewRequest, sh
 		s.Definition = link(origin, s.Definition)
 		s.Recording = link(origin, s.Recording)
 		if s.Name == "" || len(s.Name) > 100 || len(s.Observed) > 400 || (s.Status != "pass" && s.Status != blocked && s.Status != running) {
-			return nil, fmt.Errorf("invalid scenario %d", i)
+			return nil, fmt.Errorf("%w: scenario %d", errInvalidVerification, i)
 		}
 	}
 	return &v, nil

@@ -15,7 +15,12 @@ import (
 	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/apperrors"
 )
+
+// ErrHijackNotSupported is returned by Hijack when the wrapped
+// ResponseWriter does not implement http.Hijacker.
+const ErrHijackNotSupported apperrors.Error = "http.Hijacker not supported by underlying ResponseWriter"
 
 func HTTPMiddleware(tp oteltrace.TracerProvider, opts ...HTTPOption) func(http.Handler) http.Handler {
 	tracer, prop := resolveOTel(tp)
@@ -160,7 +165,7 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if h, ok := w.ResponseWriter.(http.Hijacker); ok {
 		return h.Hijack()
 	}
-	return nil, nil, fmt.Errorf("http.Hijacker not supported by underlying ResponseWriter")
+	return nil, nil, ErrHijackNotSupported
 }
 
 // Unwrap exposes the underlying http.ResponseWriter so http.ResponseController

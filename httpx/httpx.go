@@ -14,7 +14,14 @@ import (
 	"time"
 
 	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/internal/checkrun"
+)
+
+// Serve argument errors.
+const (
+	ErrNilSpawner apperrors.Error = "httpx: spawner must not be nil"
+	ErrNilServer  apperrors.Error = "httpx: server must not be nil"
 )
 
 const defaultCheckTimeout = 5 * time.Second
@@ -133,9 +140,18 @@ func writeCheckResponse(w http.ResponseWriter, r *http.Request, checks map[strin
 		code = http.StatusServiceUnavailable
 	}
 
+	writeJSON(w, r, code, checkResponse{Status: status, Checks: results}, cfg)
+}
+
+// writeJSON writes body as the JSON response with the given status code.
+// The status line is already sent when encoding fails (usually because the
+// client went away), so the failure can only be logged, not reported.
+func writeJSON(w http.ResponseWriter, r *http.Request, code int, body checkResponse, cfg *handlerConfig) {
 	w.Header().Set(contentTypeHeader, contentTypeJSON)
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(checkResponse{Status: status, Checks: results})
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		cfg.logger.WarnContext(r.Context(), "writing check response failed", "error", err)
+	}
 }
 
 // HealthHandler constructs an http.HandlerFunc for liveness checks. By
@@ -147,12 +163,10 @@ func HealthHandler(p modulex.HealthCheckProvider, opts ...HandlerOption) http.Ha
 	cfg := newHandlerConfig(opts)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if p == nil {
-			w.Header().Set(contentTypeHeader, contentTypeJSON)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(checkResponse{
+			writeJSON(w, r, http.StatusServiceUnavailable, checkResponse{
 				Status: "unhealthy",
 				Checks: map[string]string{"provider": "health check provider is nil"},
-			})
+			}, cfg)
 			return
 		}
 		writeCheckResponse(w, r, p.HealthChecks(), "ok", "unhealthy", cfg)
@@ -168,12 +182,10 @@ func ReadinessHandler(p modulex.ReadinessProvider, opts ...HandlerOption) http.H
 	cfg := newHandlerConfig(opts)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if p == nil {
-			w.Header().Set(contentTypeHeader, contentTypeJSON)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(checkResponse{
+			writeJSON(w, r, http.StatusServiceUnavailable, checkResponse{
 				Status: "not-ready",
 				Checks: map[string]string{"provider": "readiness provider is nil"},
-			})
+			}, cfg)
 			return
 		}
 		writeCheckResponse(w, r, p.ReadinessChecks(), "ready", "not-ready", cfg)
@@ -205,10 +217,10 @@ func ReadinessHandler(p modulex.ReadinessProvider, opts ...HandlerOption) http.H
 func Serve(ctx context.Context, spawner modulex.TaskSpawner, name string, server *http.Server,
 	shutdownTimeout time.Duration) (*modulex.TaskHandle, error) {
 	if spawner == nil {
-		return nil, fmt.Errorf("httpx: spawner must not be nil")
+		return nil, ErrNilSpawner
 	}
 	if server == nil {
-		return nil, fmt.Errorf("httpx: server must not be nil")
+		return nil, ErrNilServer
 	}
 
 	addr := server.Addr

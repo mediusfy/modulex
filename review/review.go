@@ -15,18 +15,18 @@ package review
 
 import (
 	"context"
+	"slices"
 
 	"github.com/mediusfy/modulex/discovery"
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/verify"
 )
 
-// Checks is the fixed list of diff-review checks executed by Review via
+// checks is the fixed list of diff-review checks executed by Review via
 // verify.Run. The secret scan and protected-paths check aren't included
 // here since they need baseRef/headRef, not a shell command; see
-// ScanSecrets and CheckProtectedPaths. Exported so a caller can iterate the
-// canonical list, mirroring verify.FullGates. Treat it as read-only.
-var Checks = []verify.CheckSpec{
+// ScanSecrets and CheckProtectedPaths. Checks hands callers a copy.
+var checks = []verify.CheckSpec{
 	{
 		Name:         "check-consumer-boundary",
 		Command:      "make check-consumer-boundary",
@@ -57,6 +57,13 @@ var Checks = []verify.CheckSpec{
 	},
 }
 
+// Checks returns a copy of the fixed list of diff-review checks
+// Review runs, so a caller can iterate the canonical list, mirroring
+// verify.FullGates. Changing the copy does not change Review.
+func Checks() []verify.CheckSpec {
+	return slices.Clone(checks)
+}
+
 // Review runs Checks (via verify.Run), then ScanSecrets and
 // CheckProtectedPaths over baseRef..headRef, returning one
 // provenance.VerificationResult per check in that order.
@@ -68,13 +75,12 @@ var Checks = []verify.CheckSpec{
 // contract.Contract.ProtectedPaths, if the caller has one; nil is normal,
 // not an error.
 func Review(ctx context.Context, dir, baseRef, headRef string, tools []discovery.ToolStatus, allowNetwork bool, protectedPaths []string) []provenance.VerificationResult {
-	checks := make([]verify.CheckSpec, len(Checks))
-	for i, c := range Checks {
-		c.Dir = dir
-		checks[i] = c
+	specs := Checks()
+	for i := range specs {
+		specs[i].Dir = dir
 	}
 
-	results := verify.Run(ctx, checks, tools, allowNetwork)
+	results := verify.Run(ctx, specs, tools, allowNetwork)
 	results = append(results, ScanSecrets(ctx, dir, baseRef, headRef))
 	return append(results, CheckProtectedPaths(ctx, dir, baseRef, headRef, protectedPaths))
 }

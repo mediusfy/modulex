@@ -5,6 +5,7 @@ run:
 
 linters:
   enable:
+    - err113
     - errcheck
     - errorlint
     - exhaustive
@@ -19,6 +20,8 @@ linters:
     - staticcheck
     - unused
   settings:
+    errcheck:
+      check-type-assertions: true
     exhaustive:
       default-signifies-exhaustive: true
     revive:
@@ -34,6 +37,12 @@ linters:
     paths:
       - examples
       - mocks
+    rules:
+      # Tests build ad hoc errors to drive failure paths; the
+      # wrapped-sentinel rule is for errors callers inspect.
+      - path: _test\.go
+        linters:
+          - err113
 
 formatters:
   enable:

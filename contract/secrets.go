@@ -165,7 +165,7 @@ func (c *Contract) validateSecrets() []error {
 	var errs []error
 	for _, f := range c.fieldsForSecretScan() {
 		if label, ok := secretLabel(f.value); ok {
-			errs = append(errs, fmt.Errorf("%s: contains a value that looks like a secret (%s)", f.path, label))
+			errs = append(errs, fmt.Errorf("%s: %w (%s)", f.path, ErrSecretValue, label))
 		}
 	}
 	return errs

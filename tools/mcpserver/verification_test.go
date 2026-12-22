@@ -24,8 +24,8 @@ func TestRecommendVerification(t *testing.T) {
 				if len(out.Plan.FocusedChecks) != 0 {
 					t.Errorf("FocusedChecks = %v, want empty for no changed files", out.Plan.FocusedChecks)
 				}
-				if len(out.Plan.FullGates) != len(verify.FullGates) {
-					t.Errorf("len(FullGates) = %d, want %d", len(out.Plan.FullGates), len(verify.FullGates))
+				if len(out.Plan.FullGates) != len(verify.FullGates()) {
+					t.Errorf("len(FullGates) = %d, want %d", len(out.Plan.FullGates), len(verify.FullGates()))
 				}
 			},
 		},

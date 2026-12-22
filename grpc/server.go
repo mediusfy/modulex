@@ -12,6 +12,15 @@ import (
 	googlegrpc "google.golang.org/grpc"
 
 	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/apperrors"
+)
+
+// Server lifecycle errors.
+const (
+	ErrNilServer      apperrors.Error = "grpc: server must not be nil"
+	ErrNilListener    apperrors.Error = "grpc: listener must not be nil"
+	ErrAlreadyStarted apperrors.Error = "grpc: Start called more than once"
+	ErrStartAfterStop apperrors.Error = "grpc: Start called after Stop"
 )
 
 // DefaultShutdownTimeout bounds how long Stop waits for
@@ -120,10 +129,10 @@ func WithServerLogger(logger *slog.Logger) ServerOption {
 // calling NewServer, since Server never registers services itself.
 func NewServer(grpcServer *googlegrpc.Server, listener net.Listener, opts ...ServerOption) (*Server, error) {
 	if grpcServer == nil {
-		return nil, errors.New("grpc: server must not be nil")
+		return nil, ErrNilServer
 	}
 	if listener == nil {
-		return nil, errors.New("grpc: listener must not be nil")
+		return nil, ErrNilListener
 	}
 
 	s := &Server{
@@ -153,11 +162,11 @@ func (s *Server) Start(_ context.Context) error {
 	s.mu.Lock()
 	if s.started {
 		s.mu.Unlock()
-		return errors.New("grpc: Start called more than once")
+		return ErrAlreadyStarted
 	}
 	if s.stopRequested {
 		s.mu.Unlock()
-		return errors.New("grpc: Start called after Stop")
+		return ErrStartAfterStop
 	}
 	s.started = true
 	s.mu.Unlock()

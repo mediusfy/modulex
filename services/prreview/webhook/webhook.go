@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -68,6 +67,10 @@ func (r ReviewRequest) Reopened() bool { return r.Action == "reopened" }
 // acks them with 200 and does no further work.
 const ErrIgnore apperrors.Error = "delivery ignored"
 
+// ErrIncompletePayload is returned for a pull_request payload that lacks a
+// field a review needs.
+const ErrIncompletePayload apperrors.Error = "pull_request payload missing"
+
 // reviewedActions are the pull_request actions that trigger a review,
 // matching the modulex pr-review.yml trigger set.
 var reviewedActions = map[string]bool{
@@ -124,11 +127,11 @@ func ParsePullRequestEvent(eventType, deliveryID string, body []byte) (ReviewReq
 	}
 	switch {
 	case req.InstallationID == 0:
-		return ReviewRequest{}, errors.New("pull_request payload missing installation id")
+		return ReviewRequest{}, fmt.Errorf("%w installation id", ErrIncompletePayload)
 	case req.Owner == "" || req.Repo == "" || req.CloneURL == "":
-		return ReviewRequest{}, errors.New("pull_request payload missing repository identity")
+		return ReviewRequest{}, fmt.Errorf("%w repository identity", ErrIncompletePayload)
 	case req.PRNumber == 0 || req.HeadSHA == "" || req.BaseRef == "":
-		return ReviewRequest{}, errors.New("pull_request payload missing PR identity")
+		return ReviewRequest{}, fmt.Errorf("%w PR identity", ErrIncompletePayload)
 	}
 	return req, nil
 }

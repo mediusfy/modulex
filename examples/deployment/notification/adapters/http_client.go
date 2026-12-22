@@ -52,7 +52,7 @@ func (c *HTTPClient) Send(ctx context.Context, message string) error {
 	if err != nil {
 		return fmt.Errorf("notification request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, resp.Body)
 
 	if resp.StatusCode != http.StatusAccepted {

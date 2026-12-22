@@ -48,7 +48,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"strconv"
 	"time"
 
 	cloudtasks "cloud.google.com/go/cloudtasks/apiv2"
@@ -118,11 +117,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// The lease must outlive the longest possible task attempt (Cloud Run
 	// timeout 900s < Cloud Tasks DispatchDeadline 15m), or a retry could
 	// take over the lease while the first attempt still runs.
-	leaseTTL := 20 * time.Minute
-	if v := os.Getenv("LEASE_TTL"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			leaseTTL = d
-		}
+	leaseTTL, err := bootstrap.EnvDuration("LEASE_TTL", 20*time.Minute)
+	if err != nil {
+		return err
 	}
 
 	jobsStore, err := bootstrap.OpenStore(ctx)
@@ -273,11 +270,9 @@ func runNATSWorker(ctx context.Context, w *worker.Worker, log *slog.Logger) (err
 	w.Queue = &queue.NATS{Bus: bus}
 
 	consumerName := bootstrap.EnvOr("NATS_CONSUMER", "prreview-worker")
-	concurrency := 5
-	if v := os.Getenv("NATS_WORKER_CONCURRENCY"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			concurrency = n
-		}
+	concurrency, err := bootstrap.EnvInt("NATS_WORKER_CONCURRENCY", 5, 1)
+	if err != nil {
+		return err
 	}
 	// Each Consume call starts its own durable pull loop on the adapter's
 	// own goroutine and returns once the subscription is established
