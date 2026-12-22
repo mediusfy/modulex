@@ -35,8 +35,8 @@ func TestPlanFor_FullGatesAlwaysPresent(t *testing.T) {
 			if len(plan.FullGates) == 0 {
 				t.Fatalf("PlanFor(%v).FullGates is empty; full gates must always be present", tt.changed)
 			}
-			if len(plan.FullGates) != len(FullGates) {
-				t.Fatalf("PlanFor(%v).FullGates has %d entries, want %d (the complete fixed list)", tt.changed, len(plan.FullGates), len(FullGates))
+			if len(plan.FullGates) != len(DefaultFullGates()) {
+				t.Fatalf("PlanFor(%v).FullGates has %d entries, want %d (the complete fixed list)", tt.changed, len(plan.FullGates), len(DefaultFullGates()))
 			}
 			for _, g := range plan.FullGates {
 				if g.Category != provenance.VerificationFull {
@@ -77,11 +77,11 @@ func assertFocusedChecks(t *testing.T, changedFiles []string, plan Plan, wantEmp
 // recommended as a focused-check fallback.
 func assertFallbackChecks(t *testing.T, plan Plan) {
 	t.Helper()
-	if len(plan.FocusedChecks) != len(FullGates) {
-		t.Fatalf("fallback FocusedChecks has %d entries, want %d (one per full gate)", len(plan.FocusedChecks), len(FullGates))
+	if len(plan.FocusedChecks) != len(DefaultFullGates()) {
+		t.Fatalf("fallback FocusedChecks has %d entries, want %d (one per full gate)", len(plan.FocusedChecks), len(DefaultFullGates()))
 	}
 	for _, c := range plan.FocusedChecks {
-		if !containsCommand(FullGates, c.Command) {
+		if !containsCommand(DefaultFullGates(), c.Command) {
 			t.Errorf("fallback FocusedChecks entry %q does not correspond to any FullGates command", c.Command)
 		}
 		if !strings.Contains(c.Reason, "no focused-check rule matched") {
@@ -240,8 +240,8 @@ func TestPlanFor_RejectsShellMetacharactersInPath(t *testing.T) {
 				t.Fatalf("PlanFor(%q): expected fallback-to-full-gates checks, got none", p)
 			}
 
-			fullGateCommands := make(map[string]bool, len(FullGates))
-			for _, g := range FullGates {
+			fullGateCommands := make(map[string]bool, len(DefaultFullGates()))
+			for _, g := range DefaultFullGates() {
 				fullGateCommands[g.Command] = true
 			}
 

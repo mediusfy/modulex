@@ -26,7 +26,7 @@ func TestDiagnose_CorrectRootIsOK(t *testing.T) {
 				t.Fatalf("WriteMarkerFile: %v", err)
 			}
 
-			d := Diagnose(worktree, indexDir, tt.indexName, DefaultMarkerReader)
+			d := Diagnose(worktree, indexDir, tt.indexName, MarkerFileReader(MarkerFileName))
 
 			if d.Status != StatusOK {
 				t.Fatalf("Status = %q, want %q (diagnosis: %+v)", d.Status, StatusOK, d)
@@ -65,7 +65,7 @@ func TestDiagnose_StaleRootIsMismatch(t *testing.T) {
 				t.Fatalf("WriteMarkerFile: %v", err)
 			}
 
-			d := Diagnose(worktree, indexDir, tt.indexName, DefaultMarkerReader)
+			d := Diagnose(worktree, indexDir, tt.indexName, MarkerFileReader(MarkerFileName))
 
 			if d.Status != StatusMismatch {
 				t.Fatalf("Status = %q, want %q (diagnosis: %+v)", d.Status, StatusMismatch, d)
@@ -97,7 +97,7 @@ func TestDiagnose_MissingIndex(t *testing.T) {
 			worktree := t.TempDir()
 			indexDir := filepath.Join(worktree, tt.indexDir) // never created
 
-			d := Diagnose(worktree, indexDir, tt.indexName, DefaultMarkerReader)
+			d := Diagnose(worktree, indexDir, tt.indexName, MarkerFileReader(MarkerFileName))
 
 			if d.Status != StatusMissing {
 				t.Fatalf("Status = %q, want %q (diagnosis: %+v)", d.Status, StatusMissing, d)
@@ -137,11 +137,11 @@ func TestDiagnose_MultipleCheckouts(t *testing.T) {
 
 			// Each checkout's own index, diagnosed against its own worktree
 			// root, is OK.
-			dA := Diagnose(checkoutA, indexA, tt.indexName, DefaultMarkerReader)
+			dA := Diagnose(checkoutA, indexA, tt.indexName, MarkerFileReader(MarkerFileName))
 			if dA.Status != StatusOK {
 				t.Errorf("checkout A diagnosed against its own index: Status = %q, want %q", dA.Status, StatusOK)
 			}
-			dB := Diagnose(checkoutB, indexB, tt.indexName, DefaultMarkerReader)
+			dB := Diagnose(checkoutB, indexB, tt.indexName, MarkerFileReader(MarkerFileName))
 			if dB.Status != StatusOK {
 				t.Errorf("checkout B diagnosed against its own index: Status = %q, want %q", dB.Status, StatusOK)
 			}
@@ -150,7 +150,7 @@ func TestDiagnose_MultipleCheckouts(t *testing.T) {
 			// worktree, but consulting checkout B's index (e.g. because a
 			// long-lived MCP server process still has B loaded). That must
 			// report a mismatch.
-			dCross := Diagnose(checkoutA, indexB, tt.indexName, DefaultMarkerReader)
+			dCross := Diagnose(checkoutA, indexB, tt.indexName, MarkerFileReader(MarkerFileName))
 			if dCross.Status != StatusMismatch {
 				t.Fatalf("checkout A worktree against checkout B's index: Status = %q, want %q", dCross.Status, StatusMismatch)
 			}
@@ -227,7 +227,7 @@ func TestDiagnose_SymlinkNormalization(t *testing.T) {
 				t.Fatalf("WriteMarkerFile: %v", err)
 			}
 
-			d := Diagnose(link, indexDir, tt.indexName, DefaultMarkerReader)
+			d := Diagnose(link, indexDir, tt.indexName, MarkerFileReader(MarkerFileName))
 
 			if d.Status != StatusOK {
 				t.Fatalf("Status = %q, want %q after symlink resolution (diagnosis: %+v)", d.Status, StatusOK, d)
@@ -254,7 +254,7 @@ func TestDiagnose_MismatchRemediationOnlyContainsRootsAndGenericText(t *testing.
 				t.Fatalf("WriteMarkerFile: %v", err)
 			}
 
-			d := Diagnose(worktree, indexDir, tt.indexName, DefaultMarkerReader)
+			d := Diagnose(worktree, indexDir, tt.indexName, MarkerFileReader(MarkerFileName))
 			if d.Status != StatusMismatch {
 				t.Fatalf("Status = %q, want %q", d.Status, StatusMismatch)
 			}
@@ -291,7 +291,7 @@ func TestMarkerFileReader_NoMarkerFile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			root, ok, err := DefaultMarkerReader(dir)
+			root, ok, err := MarkerFileReader(MarkerFileName)(dir)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -316,7 +316,7 @@ func TestMarkerFileReader_BlankMarkerFile(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, MarkerFileName), []byte(tt.content), 0o644); err != nil {
 				t.Fatalf("WriteFile: %v", err)
 			}
-			root, ok, err := DefaultMarkerReader(dir)
+			root, ok, err := MarkerFileReader(MarkerFileName)(dir)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -342,7 +342,7 @@ func TestMarkerFileReader_TrimsAndTakesFirstLine(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, MarkerFileName), []byte(tt.content), 0o644); err != nil {
 				t.Fatalf("WriteFile: %v", err)
 			}
-			root, ok, err := DefaultMarkerReader(dir)
+			root, ok, err := MarkerFileReader(MarkerFileName)(dir)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}

@@ -23,7 +23,7 @@ translation layer.
 
 ## Why this package exists separately from `verify`
 
-`verify.FullGates` already runs `check-consumer-boundary`,
+`verify.DefaultFullGates()` already runs `check-consumer-boundary`,
 `check-module-boundary`, `check-api-compat`, and `check-changelog` — but
 every one of those entries carries `Category provenance.VerificationFull`,
 because `verify`'s job is "what must pass before push or release," not
@@ -32,7 +32,7 @@ because `verify`'s job is "what must pass before push or release," not
 `provenance.VerificationCategory` separately defines `VerificationBoundary`,
 `VerificationCompatibility`, `VerificationSecretScan`, and
 `VerificationChangelog` precisely for this package's use.
-`review.Checks` re-declares the same four make targets (minus the secret
+`review.DefaultChecks()` re-declares the same four make targets (minus the secret
 scan, which is not a make target — see below) with the category that
 actually describes what each one reviews, so a caller building a diff-review
 report (or a `provenance.Envelope`) can group and label results correctly
@@ -53,7 +53,7 @@ underlying command.
 `check-consumer-boundary` and `check-module-boundary` inspect the working
 tree as it stands, not a `baseRef..headRef` diff — this matches how they
 already run in CI (unconditionally, on every push/PR) and in
-`verify.FullGates`. `check-api-compat` compares the working tree against the
+`verify.DefaultFullGates()`. `check-api-compat` compares the working tree against the
 latest git tag, not against `baseRef`. Only the secret scan is genuinely
 diff-scoped, because scanning the entire repository for secret-shaped
 strings on every review would flag pre-existing content unrelated to this
@@ -238,11 +238,14 @@ if it exists but does not parse. An unresolvable `baseRef` is a plain error.
 ## The boundary/compatibility/changelog checks
 
 ```go
-var Checks []verify.CheckSpec
+func DefaultChecks() []verify.CheckSpec
 ```
 
-`review.Checks` is exported so a caller can iterate the canonical list
-without hardcoding it themselves, mirroring `verify.FullGates`. It is
+`review.DefaultChecks` returns a copy of the canonical list so a caller can
+iterate it without hardcoding it themselves, mirroring
+`verify.DefaultFullGates`. Changing the copy does not change `Review`. (The
+older exported `Checks` variable is deprecated: `Review` no longer reads it.)
+The list is
 executed via `verify.Run`, inheriting its tool-availability and
 `allowNetwork` gating, `sh -c` execution, and output truncation exactly —
 see [`agent-verification-guide.md`](agent-verification-guide.md) for those
@@ -254,7 +257,7 @@ mechanics in full; this package does not re-implement or re-document them.
 func Review(ctx context.Context, dir, baseRef, headRef string, tools []discovery.ToolStatus, allowNetwork bool, protectedPaths []string) []provenance.VerificationResult
 ```
 
-`Review` runs `Checks` via `verify.Run`, then appends `ScanSecrets` and
+`Review` runs `DefaultChecks()` via `verify.Run`, then appends `ScanSecrets` and
 `CheckProtectedPaths`, returning `len(Checks) + 2` results in that fixed
 order. `dir` is the repository root every check and both diffs run
 against; empty means the calling process's own cwd. `protectedPaths`

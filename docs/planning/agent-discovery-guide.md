@@ -157,13 +157,18 @@ type ClassificationRule struct {
     Reason     string
 }
 
-var ClassificationRules []ClassificationRule
+func DefaultClassificationRules() []ClassificationRule
 
 func ClassifyCommand(cmd string) (provenance.CommandClass, string)
 ```
 
+`DefaultClassificationRules` returns a copy of the table, so changing it
+never changes what `ClassifyCommand` allows. (The older exported
+`ClassificationRules` variable is deprecated: `ClassifyCommand` no longer
+reads it.)
+
 `ClassifyCommand` matches `cmd` (a full command line, e.g. `"make release
-VERSION=v0.2.0"`) against `ClassificationRules` in order and returns the
+VERSION=v0.2.0"`) against its rule table in order and returns the
 first match's `provenance.CommandClass` and a human-readable reason. A rule
 whose `RejectArgs` returns true for the command's argument tokens is treated
 as not matching, so matching falls through to later rules and ultimately the
@@ -215,7 +220,7 @@ should follow this same precedence — see the inline comment above the
 
 ### Fail-safe default for unrecognized commands
 
-If no rule in `ClassificationRules` matches, `ClassifyCommand` returns
+If no rule in the table matches, `ClassifyCommand` returns
 `provenance.ClassApprovalRequired`, **not** `ClassSafe`. An unrecognized
 command must never silently pass through as though it had been vetted —
 this mirrors `agent-safety-policy.md`'s "when in doubt about whether an

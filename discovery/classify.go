@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/mediusfy/modulex/provenance"
@@ -66,7 +67,7 @@ func rejectUnsafeGitReadOnlyArgs(args []string) bool {
 	return false
 }
 
-// ClassificationRules is the ordered, first-match-wins rule table
+// classificationRules is the ordered, first-match-wins rule table
 // ClassifyCommand consults, built from
 // docs/planning/agent-safety-policy.md's command-classification table for
 // the agent requirements. It reuses provenance.CommandClass rather than
@@ -77,7 +78,7 @@ func rejectUnsafeGitReadOnlyArgs(args []string) bool {
 // consequential to broader/safer within each family; add new rules where
 // they logically belong rather than only appending, so an unusual future
 // pattern overlap stays easy to spot by reading the table top to bottom.
-var ClassificationRules = []ClassificationRule{
+var classificationRules = []ClassificationRule{
 	// --- git: safe / read-only ---
 	{
 		Pattern:    regexp.MustCompile(`^git (status|diff|log)\b`),
@@ -209,6 +210,20 @@ var ClassificationRules = []ClassificationRule{
 	},
 }
 
+// DefaultClassificationRules returns a copy of the rule table ClassifyCommand
+// consults, in match order. Changing the copy does not change how
+// ClassifyCommand classifies anything.
+func DefaultClassificationRules() []ClassificationRule {
+	return slices.Clone(classificationRules)
+}
+
+// ClassificationRules is a copy of the rule table ClassifyCommand consults.
+//
+// Deprecated: Use DefaultClassificationRules. ClassifyCommand does not read
+// this variable, so changing it has no effect. It will be removed in a
+// future breaking release.
+var ClassificationRules = DefaultClassificationRules()
+
 // shellMetacharacters matches the characters a POSIX shell gives special
 // meaning to for chaining, backgrounding, substituting, or redirecting
 // commands: ; & | ` $ < > and newlines. verify.Run executes every
@@ -223,7 +238,7 @@ var shellMetacharacters = regexp.MustCompile("[;&|`$<>\n\r]")
 
 // ClassifyCommand classifies cmd (a full command line, e.g. "make release
 // VERSION=v0.2.0" or "git push origin main") by matching it against
-// ClassificationRules in order and returning the first match's class and
+// the rule table (see DefaultClassificationRules) in order and returning the first match's class and
 // reason.
 //
 // Fail-safe default: if no rule matches, ClassifyCommand returns
@@ -237,7 +252,7 @@ func ClassifyCommand(cmd string) (provenance.CommandClass, string) {
 	if shellMetacharacters.MatchString(trimmed) {
 		return provenance.ClassApprovalRequired, "command contains a shell metacharacter (;, &, |, `, $, <, >, or a newline) that could chain, substitute, or redirect beyond the matched command; fail-safe default treats this as approval-required rather than classifying by prefix alone"
 	}
-	for _, rule := range ClassificationRules {
+	for _, rule := range classificationRules {
 		if !rule.Pattern.MatchString(trimmed) {
 			continue
 		}

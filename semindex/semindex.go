@@ -37,7 +37,7 @@
 // non-empty line is the absolute path the index was built against. No
 // JSON, no YAML, no schema — a single line, so there is no parsing
 // ambiguity for a tool author to get wrong. [MarkerFileReader] and
-// [DefaultMarkerReader] read this convention; [WriteMarkerFile] lets a
+// [MarkerFileReader](MarkerFileName) read this convention; [WriteMarkerFile] lets a
 // tool (or a test) write it.
 //
 // Today, nothing in the CodeGraph or TokenSave ecosystem actually writes
@@ -198,7 +198,7 @@ type Diagnosis struct {
 // tool-specific extraction itself — that is precisely the boundary that
 // keeps tool-specific logic (and any dependency it would require) out of
 // this dependency-light core. Use [MarkerFileReader] or
-// [DefaultMarkerReader] for indexes that adopt this package's own
+// [MarkerFileReader](MarkerFileName) for indexes that adopt this package's own
 // marker-file convention.
 //
 // ok is false (with a nil error) when the index simply does not declare a
@@ -354,6 +354,10 @@ func MarkerFileReader(markerName string) RootReader {
 // DefaultMarkerReader is a ready-to-use RootReader for MarkerFileName, for
 // any caller adopting this package's marker-file convention as-is rather
 // than a custom marker filename.
+//
+// Deprecated: Use MarkerFileReader(MarkerFileName), which returns the same
+// reader without shared mutable state. It will be removed in a future
+// breaking release.
 var DefaultMarkerReader = MarkerFileReader(MarkerFileName)
 
 // WriteMarkerFile writes root as the declared root for the index at
