@@ -1174,6 +1174,20 @@ func onlyCanceled(err error) bool {
 	return false
 }
 
+// storeTaskErrLocked records a task's error, up to maxStoredTaskErrors;
+// later errors are only counted. A nil error is ignored. m.taskMu must be
+// held.
+func (m *Manager) storeTaskErrLocked(taskName string, err error) {
+	if err == nil {
+		return
+	}
+	if len(m.taskErrs) >= maxStoredTaskErrors {
+		m.taskErrsDropped++
+		return
+	}
+	m.taskErrs = append(m.taskErrs, fmt.Errorf("task %q failed: %w", taskName, err))
+}
+
 // superviseTask runs fn as the body of a task started by Go. It records the
 // outcome on handle, removes the task from the registry, applies the panic
 // policy, and finally cancels the task context via taskCancel.
@@ -1197,13 +1211,7 @@ func (m *Manager) superviseTask(bgCtx context.Context, taskName string, handle *
 			)
 		}
 		m.taskMu.Lock()
-		if taskErr != nil {
-			if len(m.taskErrs) < maxStoredTaskErrors {
-				m.taskErrs = append(m.taskErrs, fmt.Errorf("task %q failed: %w", taskName, taskErr))
-			} else {
-				m.taskErrsDropped++
-			}
-		}
+		m.storeTaskErrLocked(taskName, taskErr)
 		delete(m.tasks, taskName)
 		// handle.finish must happen before taskMu is released, while
 		// this task's removal from m.tasks is still part of the same

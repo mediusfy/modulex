@@ -133,11 +133,14 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 		baseSrc = baseRef
 	}
 	steps := [][]string{
-		{"init", "--quiet"},
+		// The initial branch is named explicitly so a host
+		// init.defaultBranch can never equal a ref fetched below (git
+		// refuses to fetch into the checked-out branch).
+		{"init", gitQuiet, "--initial-branch=" + initBranchName},
 		{"remote", "add", "--", "origin", cloneURL},
-		{"fetch", "--quiet", "--filter=blob:none", "--", "origin", "+" + headSHA + ":refs/heads/" + headRefName},
-		{"fetch", "--quiet", "--filter=blob:none", "--", "origin", "+" + baseSrc + ":refs/heads/" + BaseRefName},
-		{"checkout", "--quiet", "--detach", headRefName},
+		{"fetch", gitQuiet, "--filter=blob:none", "--", "origin", "+" + headSHA + ":refs/heads/" + headRefName},
+		{"fetch", gitQuiet, "--filter=blob:none", "--", "origin", "+" + baseSrc + ":refs/heads/" + BaseRefName},
+		{"checkout", gitQuiet, "--detach", headRefName},
 	}
 	for _, step := range steps {
 		if err := run(step...); err != nil {
@@ -188,8 +191,14 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 const BaseRefName = "prreview-base"
 
 // headRefName is the local ref GitFetcher fetches the PR head into before
-// checking it out detached.
-const headRefName = "prreview-head"
+// checking it out detached; initBranchName is the unborn branch git init
+// starts on, distinct from both fetched refs. Only BaseRefName is exported,
+// because the worker passes it on as the diff base.
+const (
+	headRefName    = "prreview-head"
+	initBranchName = "prreview-init"
+	gitQuiet       = "--quiet"
+)
 
 // withGitConfigEnv returns env with one git config entry added through
 // git's GIT_CONFIG_COUNT/KEY_n/VALUE_n environment protocol. The entry is

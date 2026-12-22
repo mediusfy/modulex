@@ -18,21 +18,27 @@ import (
 // one holding the output pipe.
 func TestRunCommand_CancelKillsProcessGroup(t *testing.T) {
 	tests := []struct {
-		name    string
-		command string
+		name       string
+		command    string
+		timeout    time.Duration
+		maxElapsed time.Duration
 	}{
-		{name: "sh still running", command: "sleep 30 & echo $!; wait"},
-		{name: "sh exited, descendant holds the pipe", command: "sleep 30 & echo $!; exit 0"},
+		{name: "sh still running", command: "sleep 30 & echo $!; wait", timeout: 300 * time.Millisecond, maxElapsed: 1500 * time.Millisecond},
+		{name: "sh exited, descendant holds the pipe", command: "sleep 30 & echo $!; exit 0", timeout: 300 * time.Millisecond, maxElapsed: 1500 * time.Millisecond},
+		// sh fails before the deadline, so Wait reports its exit status
+		// after WaitDelay rather than ErrWaitDelay; the descendant must
+		// still be killed.
+		{name: "sh failed, descendant holds the pipe", command: "sleep 30 & echo $!; exit 1", timeout: 10 * time.Second, maxElapsed: commandWaitDelay + 2*time.Second},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), tt.timeout)
 			defer cancel()
 			start := time.Now()
 			out, runErr := runCommand(ctx, tt.command, t.TempDir())
 			elapsed := time.Since(start)
 			if runErr == nil {
-				t.Error("runCommand reported success for a command cut short by its deadline")
+				t.Error("runCommand reported success for a command that was cut short or failed")
 			}
 
 			// The descendant printed its pid, so it did start.
@@ -40,8 +46,8 @@ func TestRunCommand_CancelKillsProcessGroup(t *testing.T) {
 			if err != nil {
 				t.Fatalf("descendant pid not printed; output %q", out)
 			}
-			if elapsed >= 1500*time.Millisecond {
-				t.Fatalf("runCommand took %v after a 300ms deadline", elapsed)
+			if elapsed >= tt.maxElapsed {
+				t.Fatalf("runCommand took %v, want under %v", elapsed, tt.maxElapsed)
 			}
 			deadline := time.Now().Add(3 * time.Second)
 			for processAlive(pid) {

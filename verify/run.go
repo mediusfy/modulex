@@ -2,7 +2,6 @@ package verify
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -273,8 +272,11 @@ func runCommand(ctx context.Context, command, dir string) (string, error) {
 		// but the command's work was cut short: report the cancellation.
 		err = fmt.Errorf("command killed when its context ended: %w", context.Cause(ctx))
 	}
-	if errors.Is(err, exec.ErrWaitDelay) {
-		// A descendant held the pipe past WaitDelay: don't leave it running.
+	if err != nil {
+		// A descendant may still be running: one that held the pipe past
+		// WaitDelay, or one left behind by a shell that failed (whose exit
+		// status Wait reports instead of ErrWaitDelay). Don't leave it
+		// running. Signalling an empty group just fails with ESRCH.
 		_, _ = killProcessGroup(cmd)
 	}
 	return out.String(), err

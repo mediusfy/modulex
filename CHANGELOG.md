@@ -67,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - PR review service: every task value passed to git follows a `--`, and the
   checkout uses a local ref, so a value can never be read as a git option
   (#267).
+- A `verify` command whose shell fails while a background process still
+  holds its output also has that process killed, and a JetStream durable
+  consumer never starts a message after its subscription context ended
+  (#267).
 
 ## [0.15.0] - 2026-12-20
 

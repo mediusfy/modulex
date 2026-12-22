@@ -599,7 +599,7 @@ func (j *JetStreamEventBus) handleDurableBatch(ctx context.Context, topic, consu
 	for i, msg := range msgs {
 		// begin fails once ctx has ended: the rest of the batch was
 		// handed back to the server.
-		if !ka.begin(i) {
+		if !ka.begin(ctx, i) {
 			return false
 		}
 		j.handleDurableMessage(ctx, topic, consumerName, msg, handler, func() { ka.resolve(i) })
@@ -696,12 +696,13 @@ func (ka *batchKeepAlive) heartbeat(onErr func(error)) {
 }
 
 // begin marks message i as the one being handled. It reports false once
-// the batch has been released, in which case message i was handed back and
-// must not be handled.
-func (ka *batchKeepAlive) begin(i int) bool {
+// the batch has been released or ctx has ended, in which case message i
+// must not be handled: the release that follows ctx ending (or stop) hands
+// it back, because current still points at the message before it.
+func (ka *batchKeepAlive) begin(ctx context.Context, i int) bool {
 	ka.mu.Lock()
 	defer ka.mu.Unlock()
-	if ka.released {
+	if ka.released || ctx.Err() != nil {
 		return false
 	}
 	ka.current = i
