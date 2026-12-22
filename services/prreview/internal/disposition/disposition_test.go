@@ -22,10 +22,10 @@ func TestWriteHTTPResponse(t *testing.T) {
 		wantLevel  string
 	}{
 		{name: "unmarked error is a retryable 500", err: errBase, wantStatus: http.StatusInternalServerError, wantBody: "Internal Server Error", wantLevel: "ERROR"},
-		{name: "reject is 400 with its message", err: Mark(errors.New("malformed task"), Reject), wantStatus: http.StatusBadRequest, wantBody: "malformed task", wantLevel: "DEBUG"},
-		{name: "unauthenticated is 401", err: Mark(errors.New("bad signature"), Unauthenticated), wantStatus: http.StatusUnauthorized, wantBody: "bad signature", wantLevel: "DEBUG"},
-		{name: "method not allowed is 405", err: Mark(errors.New("method not allowed"), MethodNotAllowed), wantStatus: http.StatusMethodNotAllowed, wantBody: "method not allowed", wantLevel: "DEBUG"},
-		{name: "mark survives wrapping", err: fmt.Errorf("parsing: %w", Mark(errors.New("bad json"), Reject)), wantStatus: http.StatusBadRequest, wantBody: "parsing: bad json", wantLevel: "DEBUG"},
+		{name: "reject is 400 with its message", err: Mark(errors.New("malformed task"), Reject), wantStatus: http.StatusBadRequest, wantBody: "Bad Request", wantLevel: "DEBUG"},
+		{name: "unauthenticated is 401", err: Mark(errors.New("bad signature"), Unauthenticated), wantStatus: http.StatusUnauthorized, wantBody: "Unauthorized", wantLevel: "DEBUG"},
+		{name: "method not allowed is 405", err: Mark(errors.New("method not allowed"), MethodNotAllowed), wantStatus: http.StatusMethodNotAllowed, wantBody: "Method Not Allowed", wantLevel: "DEBUG"},
+		{name: "mark survives wrapping", err: fmt.Errorf("parsing: %w", Mark(errors.New("bad json"), Reject)), wantStatus: http.StatusBadRequest, wantBody: "Bad Request", wantLevel: "DEBUG"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

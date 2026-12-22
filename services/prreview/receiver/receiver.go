@@ -47,9 +47,8 @@ type Handler struct {
 	Log      *slog.Logger
 }
 
-// Request errors the receiver answers with. Their messages are the
-// response body for client errors, so they say only what the caller sent
-// wrong.
+// Request errors the receiver reports. They are logged; the caller sees
+// only the HTTP status (see disposition.WriteHTTPResponse).
 const (
 	ErrMethodNotAllowed apperrors.Error = "method not allowed"
 	ErrUnreadableBody   apperrors.Error = "unreadable body"

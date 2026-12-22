@@ -173,6 +173,8 @@ func serve(ctx context.Context, ln net.Listener, server *http.Server, log *slog.
 
 	select {
 	case err := <-serveErr:
+		// The server stopped on its own before any shutdown was asked
+		// for; Serve always returns a non-nil error, so this is a failure.
 		return fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
 	}

@@ -85,16 +85,12 @@ func Of(err error) Disposition {
 }
 
 // WriteHTTPResponse answers a failed request per err's Disposition and
-// logs err once at the matching level, with attrs appended. Client errors
-// (4xx) carry the error's own message as the body, so mark only errors
-// whose message is safe to show the caller; server errors (5xx) carry only
-// the status text, so internal detail never leaks into a response.
+// logs err once at the matching level, with attrs appended. The body is
+// always the status text, never the error's message: the detail goes to
+// the log only, so marking a wrapped internal error can never leak it to
+// the caller.
 func WriteHTTPResponse(ctx context.Context, w http.ResponseWriter, log *slog.Logger, err error, attrs ...any) {
 	s := specFor(Of(err))
 	log.Log(ctx, s.level, "request failed", append([]any{logKeyError, err}, attrs...)...)
-	body := http.StatusText(s.status)
-	if s.status < http.StatusInternalServerError {
-		body = err.Error()
-	}
-	http.Error(w, body, s.status)
+	http.Error(w, http.StatusText(s.status), s.status)
 }

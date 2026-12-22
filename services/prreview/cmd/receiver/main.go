@@ -55,7 +55,9 @@ func main() {
 	err := run(ctx, log)
 	stop()
 	if err != nil {
-		log.ErrorContext(ctx, "receiver exited", bootstrap.LogKeyError, err)
+		// ctx may already be cancelled by the signal; keep its values
+		// (trace correlation) but not its cancellation for this last line.
+		log.ErrorContext(context.WithoutCancel(ctx), "receiver exited", bootstrap.LogKeyError, err)
 		os.Exit(1)
 	}
 }
