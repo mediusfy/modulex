@@ -3,7 +3,6 @@ package otel_test
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -26,7 +25,7 @@ func TestMain(m *testing.M) {
 }
 
 func newTestManager() *modulex.Manager {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	mgr, err := modulex.NewManager(modulex.WithLogger(logger))
 	if err != nil {
 		panic(err)

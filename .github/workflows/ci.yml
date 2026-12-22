@@ -112,6 +112,12 @@ jobs:
       with:
         version: v2.12.2
 
+    # The action lints the root module only; ./... never descends into the
+    # nested modules (tools/*, examples/external-consumer, services/prreview),
+    # so lint those with the golangci-lint binary the action just installed.
+    - name: golangci-lint (nested modules)
+      run: make lint-nested
+
   vuln:
     name: Vulnerability Scan
     runs-on: ubuntu-latest

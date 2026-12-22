@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -173,7 +172,7 @@ func (eb *InMemoryEventBus) Close(ctx context.Context) error {
 }
 
 func newTestManager(eb modulex.EventBus) *modulex.Manager {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	mgr, err := modulex.NewManager(modulex.WithEventBus(eb), modulex.WithLogger(logger))
 	if err != nil {
 		panic(err)
@@ -182,7 +181,7 @@ func newTestManager(eb modulex.EventBus) *modulex.Manager {
 }
 
 func TestNewManagerConstructorValidation(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 
 	tests := []struct {
 		name string
@@ -238,7 +237,7 @@ func TestManagerLifecycleAndWiring(t *testing.T) {
 		run  func(t *testing.T)
 	}{
 		{name: "manager lifecycle and wiring", run: func(t *testing.T) {
-			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			logger := slog.New(slog.DiscardHandler)
 
 			configLoader := func(target any) error {
 				cfg, ok := target.(*MockConfig)
@@ -2810,7 +2809,7 @@ func TestSupervisedTasksConcurrentGo(t *testing.T) {
 }
 
 func newTestManagerWithPanicPolicy(policy modulex.PanicPolicy) *modulex.Manager {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	mgr, err := modulex.NewManager(modulex.WithLogger(logger), modulex.WithPanicPolicy(policy))
 	if err != nil {
 		panic(err)

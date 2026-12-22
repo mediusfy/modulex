@@ -102,7 +102,7 @@ func runChecks(ctx context.Context, checks map[string]func(context.Context) erro
 				results[name] = fmt.Sprintf("panic: %v", out.Panic)
 			} else {
 				results[name] = genericCheckFailureMessage
-				cfg.logger.Error("health check panicked",
+				cfg.logger.ErrorContext(ctx, "health check panicked",
 					slog.String(logKeyCheck, name), slog.Any(logKeyPanic, out.Panic))
 			}
 		case out.Err != nil:
@@ -110,7 +110,7 @@ func runChecks(ctx context.Context, checks map[string]func(context.Context) erro
 				results[name] = out.ErrMsg
 			} else {
 				results[name] = genericCheckFailureMessage
-				cfg.logger.Error("health check failed",
+				cfg.logger.ErrorContext(ctx, "health check failed",
 					slog.String(logKeyCheck, name), slog.Any(logKeyError, out.Err))
 			}
 		default:

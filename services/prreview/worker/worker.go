@@ -111,7 +111,7 @@ func (w *Worker) Handle(ctx context.Context, req webhook.ReviewRequest) error {
 		return fmt.Errorf("acquiring lease for %s: %w", key, err)
 	}
 	if action == store.ActionSkip {
-		w.Log.Info("review already running; target advanced", logKeyJob, key.String(), logKeySHA, req.HeadSHA)
+		w.Log.InfoContext(ctx, "review already running; target advanced", logKeyJob, key.String(), logKeySHA, req.HeadSHA)
 		return nil
 	}
 
@@ -209,13 +209,13 @@ func (w *Worker) reanchorTarget(ctx context.Context, key store.JobKey, req webho
 	}
 	head, err := w.PRs.PRHead(ctx, token, req.Owner, req.Repo, req.PRNumber)
 	if err != nil {
-		w.Log.Warn("PR head lookup failed; using lease target", logKeyJob, key.String(), logKeyError, err)
+		w.Log.WarnContext(ctx, "PR head lookup failed; using lease target", logKeyJob, key.String(), logKeyError, err)
 		return reviewedSHA, nil
 	}
 	if head == reviewedSHA {
 		return reviewedSHA, nil
 	}
-	w.Log.Info("lease target stale; re-anchored on PR head", logKeyJob, key.String(), logKeyLease, reviewedSHA, logKeyHead, head)
+	w.Log.InfoContext(ctx, "lease target stale; re-anchored on PR head", logKeyJob, key.String(), logKeyLease, reviewedSHA, logKeyHead, head)
 	if _, err := w.Jobs.Mutate(ctx, key, func(j store.Job) store.Job {
 		if j.LeaseOwner == owner {
 			j.TargetSHA = head
@@ -395,9 +395,9 @@ func (w *Worker) complete(ctx context.Context, p *publication, req webhook.Revie
 
 	if outcome.Post {
 		if err := w.Ledger.Add(ctx, req.InstallationID, 1, tokensUsed); err != nil {
-			w.Log.Warn("ledger update failed", logKeyJob, key.String(), logKeyError, err)
+			w.Log.WarnContext(ctx, "ledger update failed", logKeyJob, key.String(), logKeyError, err)
 		}
-		w.Log.Info("review posted", logKeyJob, key.String(), logKeySHA, reviewedSHA, logKeyTokens, tokensUsed)
+		w.Log.InfoContext(ctx, "review posted", logKeyJob, key.String(), logKeySHA, reviewedSHA, logKeyTokens, tokensUsed)
 	}
 	if outcome.FollowUp {
 		follow := req
@@ -406,7 +406,7 @@ func (w *Worker) complete(ctx context.Context, p *publication, req webhook.Revie
 		if err := w.Queue.Enqueue(ctx, follow); err != nil {
 			return fmt.Errorf("enqueueing follow-up for %s: %w", key, err)
 		}
-		w.Log.Info("target moved during review; follow-up enqueued", logKeyJob, key.String(), logKeySHA, outcome.FollowUpSHA)
+		w.Log.InfoContext(ctx, "target moved during review; follow-up enqueued", logKeyJob, key.String(), logKeySHA, outcome.FollowUpSHA)
 	}
 	return nil
 }
@@ -419,7 +419,7 @@ func (w *Worker) releaseLease(ctx context.Context, key store.JobKey, owner strin
 	if _, err := w.Jobs.Mutate(ctx, key, func(j store.Job) store.Job {
 		return store.ReleaseDecision(j, owner)
 	}); err != nil {
-		w.Log.Warn("lease release failed; TTL will expire it", logKeyJob, key.String(), logKeyError, err)
+		w.Log.WarnContext(ctx, "lease release failed; TTL will expire it", logKeyJob, key.String(), logKeyError, err)
 	}
 }
 

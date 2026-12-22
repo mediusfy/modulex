@@ -59,34 +59,41 @@ import (
 // Analyzer reports direct imports between sibling feature modules under -root that
 // do not go through an allow-listed subpackage, and optionally flags cross-module
 // database table references when -dbschema is provided.
-var Analyzer = &analysis.Analyzer{
-	Name: "modboundary",
-	Doc:  "reports imports and database table references that cross feature-module boundaries",
-	Run:  run,
+var Analyzer = newAnalyzer()
+
+// flags holds the analyzer's command-line flag values. Each Analyzer gets
+// its own instance, bound to its FlagSet in newAnalyzer, so no flag state
+// lives in package variables and no init function is needed.
+type flags struct {
+	root      string
+	allow     string
+	dbSchema  string
+	sqlTables string
 }
 
-var (
-	rootFlag      string
-	allowFlag     string
-	dbSchemaFlag  string
-	sqlTablesFlag string
-)
-
-func init() {
-	Analyzer.Flags.StringVar(&rootFlag, "root", "", "import path prefix under which direct child directories are independent feature modules (required)")
-	Analyzer.Flags.StringVar(&allowFlag, "allow", "ports", "comma-separated list of subpackage names that may be imported across module boundaries")
-	Analyzer.Flags.StringVar(&dbSchemaFlag, "dbschema", "", "glob pattern for SQL migration files to extract and check cross-module table references; \"**\" recurses into subdirectories at any depth, e.g. \"**/migrations/*.sql\" (a plain \"*/migrations/*.sql\" without \"**\" only matches one directory level, as before)")
-	Analyzer.Flags.StringVar(&sqlTablesFlag, "sqltables", "schema_migrations,goose_db_version,golang_migrations", "comma-separated list of shared table names exempt from cross-module checks")
+// newAnalyzer builds the modboundary analyzer and registers its flags.
+func newAnalyzer() *analysis.Analyzer {
+	f := &flags{}
+	a := &analysis.Analyzer{
+		Name: "modboundary",
+		Doc:  "reports imports and database table references that cross feature-module boundaries",
+		Run:  f.run,
+	}
+	a.Flags.StringVar(&f.root, "root", "", "import path prefix under which direct child directories are independent feature modules (required)")
+	a.Flags.StringVar(&f.allow, "allow", "ports", "comma-separated list of subpackage names that may be imported across module boundaries")
+	a.Flags.StringVar(&f.dbSchema, "dbschema", "", "glob pattern for SQL migration files to extract and check cross-module table references; \"**\" recurses into subdirectories at any depth, e.g. \"**/migrations/*.sql\" (a plain \"*/migrations/*.sql\" without \"**\" only matches one directory level, as before)")
+	a.Flags.StringVar(&f.sqlTables, "sqltables", "schema_migrations,goose_db_version,golang_migrations", "comma-separated list of shared table names exempt from cross-module checks")
+	return a
 }
 
-func run(pass *analysis.Pass) (interface{}, error) {
-	root := strings.TrimSuffix(rootFlag, "/")
+func (f *flags) run(pass *analysis.Pass) (any, error) {
+	root := strings.TrimSuffix(f.root, "/")
 	if root == "" {
 		return nil, fmt.Errorf("modboundary: -root flag must be set to the import path prefix identifying the module boundary")
 	}
 
-	allowed := parseNameSet(allowFlag)
-	allowedSQLTables := parseNameSet(sqlTablesFlag)
+	allowed := parseNameSet(f.allow)
+	allowedSQLTables := parseNameSet(f.sqlTables)
 
 	if pass.Pkg.Name() == "main" {
 		return nil, nil
@@ -99,9 +106,9 @@ func run(pass *analysis.Pass) (interface{}, error) {
 
 	// Load schema table ownership if -dbschema is set.
 	var schemaTables map[string]string // table name -> owning module
-	if dbSchemaFlag != "" {
+	if f.dbSchema != "" {
 		var err error
-		schemaTables, err = loadSchemaTables(pass, root, dbSchemaFlag, allowedSQLTables)
+		schemaTables, err = loadSchemaTables(pass, root, f.dbSchema, allowedSQLTables)
 		if err != nil {
 			return nil, fmt.Errorf("modboundary: failed to load schema: %w", err)
 		}

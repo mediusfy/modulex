@@ -13,7 +13,9 @@ linters:
     - govet
     - ineffassign
     - misspell
+    - nolintlint
     - revive
+    - sloglint
     - staticcheck
     - unused
   settings:
@@ -23,6 +25,11 @@ linters:
       rules:
         - name: use-any
         - name: context-as-argument
+    sloglint:
+      # Use the *Context logging variants wherever a context.Context is in
+      # scope, so trace/span correlation reaches every log line.
+      context: scope
+      key-naming-case: snake
   exclusions:
     paths:
       - examples
