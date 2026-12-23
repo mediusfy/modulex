@@ -197,11 +197,7 @@ func TestGitFetcher_TokenNeverAppearsInArgv(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			oldPath := os.Getenv("PATH")
-			t.Cleanup(func() { _ = os.Setenv("PATH", oldPath) })
-			if err := os.Setenv("PATH", stubDir+string(os.PathListSeparator)+oldPath); err != nil {
-				t.Fatal(err)
-			}
+			t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 			const token = "super-secret-installation-token-xyz" // nosecret: test fixture, not a real credential
 			dir, cleanup, err := GitFetcher{}.Fetch(context.Background(), repo, token, "main", headSHA)
