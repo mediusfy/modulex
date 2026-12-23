@@ -29,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mock files are named after their interfaces (`mocks/EventBus.go`,
   `Module.go`, `Registry.go`), matching `.mockery.yaml` (#271).
 
+### Security
+
+- `services/prreview` resolves `git` through `exec.LookPath` and signs the
+  GitHub App JWT through `crypto.Signer` (same RS256 signature), and CI runs
+  `npm ci --ignore-scripts` for the VSCode extension. This clears the open
+  SonarCloud security findings that held main's quality gate at a D rating.
+
 ## [0.16.0] - 2026-12-22
 
 ### Added
