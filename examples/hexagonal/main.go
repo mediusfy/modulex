@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -20,10 +21,20 @@ import (
 
 func main() {
 	logger := slog.Default()
+	if err := run(logger); err != nil {
+		logger.Error("hexagonal example failed", slog.Any("error", err))
+		os.Exit(1)
+	}
+}
+
+// run wires the incident service, serves it on :8080 until SIGINT/SIGTERM,
+// then shuts down. Returning an error instead of exiting keeps every
+// deferred cleanup.
+func run(logger *slog.Logger) error {
 	router := gochi.NewRouter()
 
 	// Configuration loader stub
-	configLoader := func(target interface{}) error {
+	configLoader := func(target any) error {
 		return nil
 	}
 
@@ -33,35 +44,30 @@ func main() {
 	// Create manager
 	mgr, err := modulex.NewManager(modulex.WithEventBus(watermillBus), modulex.WithLogger(logger), modulex.WithConfigLoader(configLoader))
 	if err != nil {
-		logger.Error("failed to create manager", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("creating manager: %w", err)
 	}
 
 	// Register the Chi router as a typed service so modules can resolve it
 	if err := modulexchi.RegisterRouter(mgr, router); err != nil {
-		logger.Error("failed to register router", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("registering router: %w", err)
 	}
 
 	// Register our business module
 	if err := mgr.RegisterModule(incident.NewModule()); err != nil {
-		logger.Error("failed to register module", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("registering module: %w", err)
 	}
 
 	// Boot process
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	logger.Info("bootstrapping modules...")
+	logger.InfoContext(ctx, "bootstrapping modules...")
 	if err := mgr.InitModules(ctx); err != nil {
-		logger.Error("failed to initialize modules", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("initializing modules: %w", err)
 	}
 
 	if err := mgr.StartModules(ctx); err != nil {
-		logger.Error("failed to start modules", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("starting modules: %w", err)
 	}
 
 	// Start HTTP Server
@@ -71,9 +77,9 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("HTTP server running on :8080")
+		logger.InfoContext(ctx, "HTTP server running on :8080")
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("HTTP server error", slog.Any("error", err))
+			logger.ErrorContext(ctx, "HTTP server error", slog.Any("error", err))
 		}
 	}()
 
@@ -82,18 +88,19 @@ func main() {
 	signal.Notify(stopChan, os.Interrupt, syscall.SIGTERM)
 	<-stopChan
 
-	logger.Info("shutting down gracefully...")
+	logger.InfoContext(ctx, "shutting down gracefully...")
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 
 	if err := server.Shutdown(shutdownCtx); err != nil {
-		logger.Error("HTTP server shutdown error", slog.Any("error", err))
+		logger.ErrorContext(ctx, "HTTP server shutdown error", slog.Any("error", err))
 	}
 
 	if err := mgr.StopModules(shutdownCtx); err != nil {
-		logger.Error("error during module teardown", slog.Any("error", err))
+		logger.ErrorContext(ctx, "error during module teardown", slog.Any("error", err))
 	}
 
-	logger.Info("teardown complete.")
+	logger.InfoContext(ctx, "teardown complete.")
+	return nil
 }

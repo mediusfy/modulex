@@ -16,6 +16,15 @@ import (
 )
 
 const (
+	// unknownName is what the String methods return for a value outside
+	// their enum.
+	unknownName = "unknown"
+	// stopModuleSpanPrefix names each per-module span StopModules opens,
+	// matching the "InitModule"/"StartModule" prefixes runPhase is given.
+	stopModuleSpanPrefix = "StopModule"
+)
+
+const (
 	// ErrCircularDependency is returned when registered modules contain a circular dependency.
 	ErrCircularDependency apperrors.Error = "circular dependency detected"
 
@@ -153,7 +162,7 @@ func (s LifecycleState) String() string {
 	case StateStopped:
 		return "stopped"
 	default:
-		return "unknown"
+		return unknownName
 	}
 }
 
@@ -474,7 +483,7 @@ func (d AckDecision) String() string {
 	case DeadLetter:
 		return "dead_letter"
 	default:
-		return "unknown"
+		return unknownName
 	}
 }
 
@@ -525,7 +534,7 @@ func (p ReplayPolicy) String() string {
 	case ReplayNew:
 		return "replay_new"
 	default:
-		return "unknown"
+		return unknownName
 	}
 }
 
@@ -1902,7 +1911,7 @@ func (m *Manager) StopModules(ctx context.Context) error {
 	}
 	for i := len(mods) - 1; i >= 0; i-- {
 		mod := mods[i]
-		modCtx, modSpan := m.startSpan(ctx, fmt.Sprintf("StopModule:%s", mod.Name()), map[string]any{
+		modCtx, modSpan := m.startSpan(ctx, fmt.Sprintf("%s:%s", stopModuleSpanPrefix, mod.Name()), map[string]any{
 			"modulex.module_name": mod.Name(),
 		})
 		if err := m.stopModule(modCtx, mod, "stop"); err != nil {

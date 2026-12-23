@@ -482,10 +482,10 @@ func (e *Envelope) Validate() error {
 	}
 
 	for i, c := range e.Commands {
-		errs = append(errs, validateCommand(i, c)...)
+		errs = append(errs, validateCommand(i, &c)...)
 	}
 	for i, v := range e.Verification {
-		errs = append(errs, validateVerification(i, v)...)
+		errs = append(errs, validateVerification(i, &v)...)
 	}
 	for i, a := range e.Approvals {
 		if containsSecret(a.Notes) {
@@ -504,7 +504,7 @@ func requiresReason(status Status) bool {
 	return status == StatusSkipped || status == StatusUnavailable
 }
 
-func validateCommand(i int, c CommandResult) []error {
+func validateCommand(i int, c *CommandResult) []error {
 	var errs []error
 	if requiresReason(c.Status) && strings.TrimSpace(c.Reason) == "" {
 		errs = append(errs, fmt.Errorf("commands[%d] (%s): reason %w when status is %q", i, c.Name, ErrRequired, c.Status))
@@ -524,7 +524,7 @@ func validateCommand(i int, c CommandResult) []error {
 	return errs
 }
 
-func validateVerification(i int, v VerificationResult) []error {
+func validateVerification(i int, v *VerificationResult) []error {
 	var errs []error
 	if requiresReason(v.Status) && strings.TrimSpace(v.Reason) == "" {
 		errs = append(errs, fmt.Errorf("verification[%d] (%s): reason %w when status is %q", i, v.Name, ErrRequired, v.Status))

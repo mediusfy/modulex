@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -21,32 +22,36 @@ import (
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := run(logger); err != nil {
+		logger.Error("notification server failed", slog.Any("error", err))
+		os.Exit(1)
+	}
+}
+
+// run wires and serves the notification service until SIGINT/SIGTERM.
+// Returning an error instead of exiting keeps every deferred cleanup.
+func run(logger *slog.Logger) error {
 	router := gochi.NewRouter()
 
 	mgr, err := modulex.NewManager(modulex.WithLogger(logger))
 	if err != nil {
-		logger.Error("failed to create manager", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("creating manager: %w", err)
 	}
 	if err := modulexchi.RegisterRouter(mgr, router); err != nil {
-		logger.Error("failed to register router", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("registering router: %w", err)
 	}
 	if err := mgr.RegisterModule(notification.NewModule()); err != nil {
-		logger.Error("failed to register notification module", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("registering notification module: %w", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	if err := mgr.InitModules(ctx); err != nil {
-		logger.Error("failed to init modules", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("initializing modules: %w", err)
 	}
 	if err := mgr.StartModules(ctx); err != nil {
-		logger.Error("failed to start modules", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("starting modules: %w", err)
 	}
 
 	port := os.Getenv("PORT")
@@ -56,22 +61,23 @@ func main() {
 
 	server := &http.Server{Addr: ":" + port, Handler: router}
 	go func() {
-		logger.Info("starting notification server", slog.String("port", port))
+		logger.InfoContext(ctx, "starting notification server", slog.String("port", port))
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("server exited", slog.Any("error", err))
+			logger.ErrorContext(ctx, "server exited", slog.Any("error", err))
 		}
 	}()
 
 	<-ctx.Done()
-	logger.Info("shutdown signal received, stopping server and modules")
+	logger.InfoContext(ctx, "shutdown signal received, stopping server and modules")
 
 	// Detach from the (now-canceled) signal context so the shutdown below
 	// runs to completion instead of being cancelled by the same signal.
 	shutdownCtx := context.WithoutCancel(ctx)
 	if err := server.Shutdown(shutdownCtx); err != nil {
-		logger.Error("failed to shut down server", slog.Any("error", err))
+		logger.ErrorContext(ctx, "failed to shut down server", slog.Any("error", err))
 	}
 	if err := mgr.StopModules(shutdownCtx); err != nil {
-		logger.Error("failed to stop modules", slog.Any("error", err))
+		logger.ErrorContext(ctx, "failed to stop modules", slog.Any("error", err))
 	}
+	return nil
 }

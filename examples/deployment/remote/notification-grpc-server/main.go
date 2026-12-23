@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -22,7 +23,15 @@ import (
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if err := run(logger); err != nil {
+		logger.Error("notification grpc server failed", slog.Any("error", err))
+		os.Exit(1)
+	}
+}
 
+// run wires and serves the notification gRPC service until SIGINT/SIGTERM.
+// Returning an error instead of exiting keeps every deferred cleanup.
+func run(logger *slog.Logger) error {
 	addr := os.Getenv("GRPC_ADDR")
 	if addr == "" {
 		addr = ":50051"
@@ -30,37 +39,32 @@ func main() {
 
 	mgr, err := modulex.NewManager(modulex.WithLogger(logger))
 	if err != nil {
-		logger.Error("failed to create manager", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("creating manager: %w", err)
 	}
 	if err := mgr.RegisterModule(notification.NewModule()); err != nil {
-		logger.Error("failed to register notification module", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("registering notification module: %w", err)
 	}
 	if err := mgr.RegisterModule(notification.NewGRPCServerModule(addr)); err != nil {
-		logger.Error("failed to register notification grpc server module", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("registering notification grpc server module: %w", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	if err := mgr.InitModules(ctx); err != nil {
-		logger.Error("failed to init modules", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("initializing modules: %w", err)
 	}
 	if err := mgr.StartModules(ctx); err != nil {
-		logger.Error("failed to start modules", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("starting modules: %w", err)
 	}
 
-	logger.Info("notification grpc server running", slog.String("addr", addr))
+	logger.InfoContext(ctx, "notification grpc server running", slog.String("addr", addr))
 	<-ctx.Done()
 
 	// Detach from the (now-canceled) signal context so StopModules' own
 	// bounded graceful shutdown runs to completion.
 	if err := mgr.StopModules(context.WithoutCancel(ctx)); err != nil {
-		logger.Error("failed to stop modules", slog.Any("error", err))
-		os.Exit(1)
+		return fmt.Errorf("stopping modules: %w", err)
 	}
+	return nil
 }

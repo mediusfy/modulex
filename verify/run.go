@@ -65,7 +65,7 @@ func Run(ctx context.Context, checks []CheckSpec, tools []discovery.ToolStatus, 
 
 	results := make([]provenance.VerificationResult, 0, len(checks))
 	for _, c := range checks {
-		results = append(results, runOne(ctx, c, present, allowNetwork))
+		results = append(results, runOne(ctx, &c, present, allowNetwork))
 	}
 	return results
 }
@@ -83,7 +83,7 @@ func toolPresence(tools []discovery.ToolStatus) map[string]bool {
 // runOne runs (or explicitly declines to run) one check, returning exactly
 // one provenance.VerificationResult. See Run's doc comment for the
 // tool-availability and network-capability gating rules this enforces.
-func runOne(ctx context.Context, c CheckSpec, present map[string]bool, allowNetwork bool) provenance.VerificationResult {
+func runOne(ctx context.Context, c *CheckSpec, present map[string]bool, allowNetwork bool) provenance.VerificationResult {
 	if c.RequiredTool != "" && !present[c.RequiredTool] {
 		return provenance.VerificationResult{
 			Name:     c.Name,
@@ -157,7 +157,7 @@ var noRulePatterns = []string{"No rule to make target", "don't know how to make"
 // target but fails for any reason still runs and still fails: this
 // preflight only ever converts "the target is not defined" into
 // unavailable, never a real failure into anything softer.
-func missingMakeTarget(ctx context.Context, c CheckSpec) string {
+func missingMakeTarget(ctx context.Context, c *CheckSpec) string {
 	m := makeCommandRe.FindStringSubmatch(c.Command)
 	if m == nil {
 		return ""

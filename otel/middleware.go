@@ -18,6 +18,9 @@ import (
 	"github.com/mediusfy/modulex/apperrors"
 )
 
+// errorAttributeKey marks a server span whose response was a 5xx.
+const errorAttributeKey = "error"
+
 // ErrHijackNotSupported is returned by Hijack when the wrapped
 // ResponseWriter does not implement http.Hijacker.
 const ErrHijackNotSupported apperrors.Error = "http.Hijacker not supported by underlying ResponseWriter"
@@ -50,8 +53,8 @@ func HTTPMiddleware(tp oteltrace.TracerProvider, opts ...HTTPOption) func(http.H
 			next.ServeHTTP(sw, r.WithContext(ctx))
 
 			span.SetAttributes(semconv.HTTPResponseStatusCodeKey.Int(sw.status))
-			if sw.status >= 500 {
-				span.SetAttributes(attribute.Bool("error", true))
+			if sw.status >= http.StatusInternalServerError {
+				span.SetAttributes(attribute.Bool(errorAttributeKey, true))
 				span.SetStatus(codes.Error, fmt.Sprintf("HTTP %d", sw.status))
 			}
 		})

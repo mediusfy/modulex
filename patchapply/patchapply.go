@@ -927,7 +927,7 @@ func rollbackEntries(realTargetDir string, entries []JournalEntry) error {
 			errs = append(errs, fmt.Errorf("patchapply: rolling back %q: %w", e.Path, err))
 			continue
 		}
-		if err := restoreEntry(realTargetDir, full, e); err != nil {
+		if err := restoreEntry(realTargetDir, full, &e); err != nil {
 			errs = append(errs, fmt.Errorf("patchapply: rolling back %q: %w", e.Path, err))
 		}
 	}
@@ -936,7 +936,7 @@ func rollbackEntries(realTargetDir string, entries []JournalEntry) error {
 
 // restoreEntry restores one file at full (realTargetDir's resolved join of
 // e.Path) to the state recorded in e.
-func restoreEntry(realTargetDir, full string, e JournalEntry) error {
+func restoreEntry(realTargetDir, full string, e *JournalEntry) error {
 	if !e.ExistedBefore {
 		// The path did not exist before Apply: remove whatever is there
 		// now, and remove any directory chain Apply created for it (see

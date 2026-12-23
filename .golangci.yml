@@ -5,6 +5,7 @@ run:
 
 linters:
   enable:
+    - depguard
     - err113
     - errcheck
     - errorlint
@@ -20,6 +21,12 @@ linters:
     - staticcheck
     - unused
   settings:
+    depguard:
+      rules:
+        logging:
+          deny:
+            - pkg: github.com/sirupsen/logrus
+              desc: use log/slog
     errcheck:
       check-type-assertions: true
     exhaustive:

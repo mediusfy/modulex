@@ -464,7 +464,7 @@ func (j *JetStreamEventBus) ensureDurableConsumer(ctx context.Context, topic, co
 		cfg.OptStartTime = info.Config.OptStartTime
 	}
 
-	if durableConsumerConfigMatches(info.Config, cfg) {
+	if durableConsumerConfigMatches(&info.Config, cfg) {
 		return cfg.DeliverPolicy, stream, nil
 	}
 
@@ -482,7 +482,7 @@ func (j *JetStreamEventBus) ensureDurableConsumer(ctx context.Context, topic, co
 // config already matches the config ensureDurableConsumer would submit,
 // so that callers can skip an unnecessary UpdateConsumer call on the common
 // restart path.
-func durableConsumerConfigMatches(existing nats.ConsumerConfig, desired *nats.ConsumerConfig) bool {
+func durableConsumerConfigMatches(existing, desired *nats.ConsumerConfig) bool {
 	return existing.FilterSubject == desired.FilterSubject &&
 		existing.AckPolicy == desired.AckPolicy &&
 		existing.DeliverPolicy == desired.DeliverPolicy &&
