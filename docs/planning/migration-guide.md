@@ -338,6 +338,62 @@ sentinel's address with the value itself. Run `make check-api-compat` against
 - `(nil, err)` means an I/O, non-regular-file, or size-limit error.
 - `(c, nil)` means the contract was read and parsed.
 
+## Migrating to v0.17.0
+
+### Package-level defaults are now functions
+
+`discovery.ClassificationRules`, `review.Checks`, `verify.FullGates` and
+`semindex.DefaultMarkerReader` were exported variables. They are now
+functions that return a fresh copy on every call, so editing the result no
+longer changes what `ClassifyCommand` treats as safe, what `Review` runs or
+what `PlanFor` recommends.
+
+#### Before
+
+```go
+rules := discovery.ClassificationRules
+for _, c := range review.Checks { /* ... */ }
+gates := verify.FullGates
+reader := semindex.DefaultMarkerReader
+```
+
+#### After
+
+```go
+rules := discovery.ClassificationRules()
+for _, c := range review.Checks() { /* ... */ }
+gates := verify.FullGates()
+reader := semindex.DefaultMarkerReader()
+```
+
+Code that assigned to or edited `ClassificationRules`, `Checks` or
+`FullGates` to change library behaviour no longer has that effect, by design.
+For semantic indexing, pass your own `semindex.RootReader` where one is
+accepted instead of replacing `DefaultMarkerReader`.
+
+### Errors match with `errors.Is`
+
+Errors callers inspect now wrap exported sentinels (for example
+`modulex.ErrDuplicateHealthCheck`, `modulex.ErrTaskPanic`,
+`grpc.ErrAlreadyStarted`, `workerpool.ErrNilTask`). Replace string matching
+with `errors.Is`. The duplicate health and readiness check message now reads
+`health check already registered: "name"`, so tests that compared the old
+text need updating.
+
+### PR review service: invalid environment values fail start-up
+
+`services/prreview` no longer falls back to the default when one of these
+variables is set to a value it cannot use. The receiver or worker exits at
+start-up with an error naming the variable instead:
+
+| Variable | Service | Accepted values | Default when unset |
+|---|---|---|---|
+| `LEASE_TTL` | worker | positive Go duration, e.g. `20m` | `20m` |
+| `NATS_WORKER_CONCURRENCY` | worker | integer >= 1 | `5` |
+| `RATE_LIMIT_PER_HOUR` | receiver | integer >= 0 | `60` |
+
+Before upgrading a deployment, check these variables are unset or valid.
+
 ## General upgrade checklist
 
 1. Update imports for any moved adapters.

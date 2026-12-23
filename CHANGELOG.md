@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-23
+
+Upgrading from v0.16.0: see "Migrating to v0.17.0" in
+`docs/planning/migration-guide.md` for the breaking API change and the PR
+review service's stricter environment variables.
+
 ### Changed
 
 - **Breaking:** `discovery.ClassificationRules`, `review.Checks`,
@@ -40,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   open PATH and install-script findings. Its go:S5542 finding on the GitHub
   App JWT signature is a false positive (RS256 is PKCS#1 v1.5 signing, which
   GitHub requires), and a new test pins that signature to RS256 (#273).
+- `services/prreview`: `GitFetcher.Fetch` passes every task-supplied value
+  after `--` and inside `+src:dst` refspecs, and checks out a fixed local
+  `prreview-head` branch, so no webhook or task value can be read as a git
+  option. This shipped after v0.16.0 was tagged; its entry was previously
+  filed under 0.16.0 (#269).
 
 ## [0.16.0] - 2026-12-22
 
@@ -65,10 +76,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `services/prreview`: `GitFetcher.Fetch` rejects a head SHA that is not a
   full commit SHA, and a clone URL or base ref that starts with `-` or
   contains whitespace or control characters.
-- `services/prreview`: `GitFetcher.Fetch` now passes every task-supplied value
-  after `--` and inside `+src:dst` refspecs, and checks out a fixed local
-  `prreview-head` branch, so no webhook or task value can be read as a git
-  option.
 - `tools/modboundary` registers its flags without an `init` function.
 - Library logging in `app`, `httpx` and `grpc` uses the `*Context` slog
   variants.
