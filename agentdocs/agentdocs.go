@@ -303,7 +303,7 @@ func Generate(c contract.Contract, target Target) (string, error) {
 		return "", err
 	}
 
-	data := buildRenderData(c, framing)
+	data := buildRenderData(&c, framing)
 
 	var buf bytes.Buffer
 	if err := docTemplate.Execute(&buf, data); err != nil {
@@ -329,7 +329,7 @@ func Drift(c contract.Contract, target Target, existingContent string) (bool, er
 // of every contract slice field first (see the package doc comment's
 // "Deterministic regeneration" section for why a copy, not an in-place
 // sort).
-func buildRenderData(c contract.Contract, framing targetFraming) renderData {
+func buildRenderData(c *contract.Contract, framing targetFraming) renderData {
 	return renderData{
 		GeneratedComment:  renderGeneratedComment(c.SchemaVersion),
 		Title:             framing.title,

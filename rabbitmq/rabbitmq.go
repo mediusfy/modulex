@@ -579,9 +579,9 @@ func (r *EventBus) consumeLoop(ctx context.Context, tag, topic string, handler m
 				return
 			}
 			if processor == nil {
-				r.handleDelivery(topic, handler, d)
+				r.handleDelivery(topic, handler, &d)
 			} else {
-				r.submitDelivery(ctx, topic, handler, d, processor)
+				r.submitDelivery(ctx, topic, handler, &d, processor)
 			}
 		}
 	}
@@ -599,7 +599,7 @@ func isContextDoneErr(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
-func (r *EventBus) submitDelivery(ctx context.Context, topic string, handler modulex.EventHandler, d amqp.Delivery, processor *workerpool.Processor) {
+func (r *EventBus) submitDelivery(ctx context.Context, topic string, handler modulex.EventHandler, d *amqp.Delivery, processor *workerpool.Processor) {
 	// ctx (the consume loop's subscription-scoped context) is submitted to
 	// the pool only to schedule/bound the Submit call itself; the handler
 	// invocation below instead uses r.handlerCtx as its base (see
@@ -649,7 +649,7 @@ func (r *EventBus) submitDelivery(ctx context.Context, topic string, handler mod
 	}
 }
 
-func (r *EventBus) handleDelivery(topic string, handler modulex.EventHandler, d amqp.Delivery) {
+func (r *EventBus) handleDelivery(topic string, handler modulex.EventHandler, d *amqp.Delivery) {
 	msgCtx := r.deliveryContext(d)
 	err := handlerpanic.Recover(func() error { return handler(msgCtx, d.Body) })
 	r.resolveDelivery(msgCtx, topic, d, err)
@@ -660,7 +660,7 @@ func (r *EventBus) handleDelivery(topic string, handler modulex.EventHandler, d 
 // cancelling the subscription's own context does not cancel a handler
 // invocation out from under it; see handlerCtx's doc comment. Trace context
 // carried in d's headers is layered on top.
-func (r *EventBus) deliveryContext(d amqp.Delivery) context.Context {
+func (r *EventBus) deliveryContext(d *amqp.Delivery) context.Context {
 	headers := d.Headers
 	if headers == nil {
 		headers = make(amqp.Table)
@@ -671,7 +671,7 @@ func (r *EventBus) deliveryContext(d amqp.Delivery) context.Context {
 // resolveDelivery acknowledges d when the handler succeeded (herr == nil) and
 // otherwise logs herr and nacks it, requeuing only when herr is a context
 // ending error (see isContextDoneErr).
-func (r *EventBus) resolveDelivery(msgCtx context.Context, topic string, d amqp.Delivery, herr error) {
+func (r *EventBus) resolveDelivery(msgCtx context.Context, topic string, d *amqp.Delivery, herr error) {
 	if herr != nil {
 		requeue := isContextDoneErr(herr)
 		r.logger.ErrorContext(msgCtx, "handler error, message nacked",

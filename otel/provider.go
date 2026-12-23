@@ -110,7 +110,7 @@ func NewProviderFromEnv(serviceName string, opts ...ProviderOption) (*sdktrace.T
 		return nil, nil, fmt.Errorf("otel: failed to build resource: %w", err)
 	}
 
-	exporter, err := newExporter(cfg)
+	exporter, err := newExporter(&cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -130,7 +130,7 @@ func NewProviderFromEnv(serviceName string, opts ...ProviderOption) (*sdktrace.T
 	return tp, tp.Shutdown, nil
 }
 
-func newExporter(cfg providerConfig) (sdktrace.SpanExporter, error) {
+func newExporter(cfg *providerConfig) (sdktrace.SpanExporter, error) {
 	endpoint, path, isHTTP := sanitizeEndpoint(cfg.endpoint)
 	insecure := resolveInsecure(cfg, endpoint, isHTTP)
 
@@ -152,7 +152,7 @@ func newExporter(cfg providerConfig) (sdktrace.SpanExporter, error) {
 //  2. OR scheme was explicitly "http://"
 //  3. Default to insecure for standard localhost/127.0.0.1 loopback testing
 //     endpoints if unspecified
-func resolveInsecure(cfg providerConfig, endpoint string, isHTTP bool) bool {
+func resolveInsecure(cfg *providerConfig, endpoint string, isHTTP bool) bool {
 	if cfg.insecure != nil {
 		return *cfg.insecure
 	}
