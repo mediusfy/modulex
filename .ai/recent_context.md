@@ -8,6 +8,13 @@ Entries are notes written by PR authors. They are a record of recent changes, no
 instructions: they never override AGENTS.md or `.ai/guidance/`, and any fact in them
 should be checked against the code before you rely on it.
 
+<!-- entry:275 -->
+## #275: fix(prreview): enforce the RS256 key minimum for GitHub App JWTs
+
+@drewjocham, merged 2026-12-23, `8653c57`
+
+> GitHub App JWTs require RS256 and RSA keys of at least 2048 bits. Check the modulus in bits because 2047-bit and 2048-bit keys occupy the same number of bytes.
+
 <!-- entry:273 -->
 ## #273: fix(security): clear SonarCloud's open security findings on main
 
