@@ -81,7 +81,9 @@ type Fetcher interface {
 	Diff(ctx context.Context, dir, baseRef, headRef string) (string, error)
 }
 
-// GitFetcher is the production Fetcher, shelling out to git. The token is
+// GitFetcher is the production Fetcher, shelling out to git (resolved once
+// per call through exec.LookPath rather than an unqualified "git", which
+// SonarQube's go:S4036/CWE-427 flags as a PATH-search risk). The token is
 // passed via a one-shot Basic auth header, carried entirely through the
 // subprocess's environment (GIT_CONFIG_COUNT/KEY/VALUE, git >= 2.31) rather
 // than a "-c" command-line argument or the remote URL — never written to
@@ -95,6 +97,10 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 	if err := validateFetchArgs(cloneURL, baseRef, headSHA); err != nil {
 		return "", nil, err
 	}
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		return "", nil, fmt.Errorf("locating git: %w", err)
+	}
 	dir, err := os.MkdirTemp("", "prreview-*")
 	if err != nil {
 		return "", nil, err
@@ -104,7 +110,7 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 		basicAuth("x-access-token", token)
 	gitEnv := withGitConfigEnv(os.Environ(), "http."+cloneURL+".extraheader", authHeader)
 	run := func(args ...string) error {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+		cmd := exec.CommandContext(ctx, gitPath, append([]string{"-C", dir}, args...)...)
 		cmd.Env = gitEnv
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -273,7 +279,11 @@ func isCommitSHA(ref string) bool {
 // Diff returns the unified diff the AI layer summarizes. Part of Fetcher so
 // worker tests need no git.
 func (GitFetcher) Diff(ctx context.Context, dir, baseRef, headRef string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "diff", baseRef+"..."+headRef)
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		return "", fmt.Errorf("locating git: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, gitPath, "-C", dir, "diff", baseRef+"..."+headRef)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("git diff: %w", err)
