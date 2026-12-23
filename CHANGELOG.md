@@ -31,10 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- `services/prreview` resolves `git` through `exec.LookPath` and signs the
-  GitHub App JWT through `crypto.Signer` (same RS256 signature), and CI runs
-  `npm ci --ignore-scripts` for the VSCode extension. This clears the open
-  SonarCloud security findings that held main's quality gate at a D rating.
+- `services/prreview` resolves `git` through `exec.LookPath`, and CI runs
+  `npm ci --ignore-scripts` for the VSCode extension, clearing SonarCloud's
+  open PATH and install-script findings. A new test pins the GitHub App JWT
+  to RS256 (#273).
 
 ## [0.16.0] - 2026-12-22
 

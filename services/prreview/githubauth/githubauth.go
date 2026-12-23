@@ -141,13 +141,12 @@ func (a *AppAuth) appJWT(now time.Time) (string, error) {
 	}
 	signingInput := header + "." + base64.RawURLEncoding.EncodeToString(claims)
 	digest := sha256.Sum256([]byte(signingInput))
-	// RS256 is RSASSA-PKCS1-v1_5 with SHA-256, the only algorithm GitHub
-	// accepts for App JWTs. Signing through the crypto.Signer interface
-	// with a plain crypto.Hash (not *rsa.PSSOptions) produces exactly the
-	// bytes rsa.SignPKCS1v15 would. This is a signature, not encryption,
-	// so the PKCS#1 v1.5 encryption-padding weakness go:S5542 targets
-	// does not apply.
-	sig, err := a.PrivateKey.Sign(rand.Reader, digest[:], crypto.SHA256)
+	// RS256 is RSASSA-PKCS1-v1_5 signing with SHA-256, the only algorithm
+	// GitHub accepts for App JWTs. SonarCloud's go:S5542 flags this call as
+	// weak encryption padding; that weakness concerns PKCS#1 v1.5
+	// *encryption*, not signatures, and the finding is marked false
+	// positive in SonarCloud.
+	sig, err := rsa.SignPKCS1v15(rand.Reader, a.PrivateKey, crypto.SHA256, digest[:])
 	if err != nil {
 		return "", fmt.Errorf("signing App JWT: %w", err)
 	}
