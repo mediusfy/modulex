@@ -1,13 +1,16 @@
 package githubauth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,6 +51,75 @@ func TestParsePrivateKey(t *testing.T) {
 			_, err := ParsePrivateKey(tt.pem)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// sha256DigestInfoPrefix is the DER DigestInfo header for SHA-256 from
+// RFC 8017 section 9.2, note 1.
+var sha256DigestInfoPrefix = []byte{
+	0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+	0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20,
+}
+
+// isRS256 reports whether sig is a valid RSASSA-PKCS1-v1_5/SHA-256
+// signature of signingInput under pub. It rebuilds the EMSA-PKCS1-v1_5
+// encoding from RFC 8017 directly, so the check does not depend on the
+// stdlib call appJWT uses to sign.
+func isRS256(pub *rsa.PublicKey, signingInput string, sig []byte) bool {
+	k := pub.Size()
+	if len(sig) != k {
+		return false
+	}
+	digest := sha256.Sum256([]byte(signingInput))
+	tLen := len(sha256DigestInfoPrefix) + len(digest)
+	want := make([]byte, 0, k)
+	want = append(want, 0x00, 0x01)
+	want = append(want, bytes.Repeat([]byte{0xff}, k-tLen-3)...)
+	want = append(want, 0x00)
+	want = append(want, sha256DigestInfoPrefix...)
+	want = append(want, digest[:]...)
+
+	m := new(big.Int).Exp(new(big.Int).SetBytes(sig), big.NewInt(int64(pub.E)), pub.N)
+	return bytes.Equal(m.FillBytes(make([]byte, k)), want)
+}
+
+func TestAppJWTIsRS256(t *testing.T) {
+	key := testKey(t)
+	a := &AppAuth{AppID: "42", PrivateKey: key}
+	tok, err := a.appJWT(time.Unix(1_700_000_000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		t.Fatalf("JWT has %d parts, want 3", len(parts))
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(header); got != `{"alg":"RS256","typ":"JWT"}` {
+		t.Fatalf("header = %s", got)
+	}
+
+	tests := []struct {
+		name         string
+		signingInput string
+		want         bool
+	}{
+		{name: "signature verifies over header.claims", signingInput: parts[0] + "." + parts[1], want: true},
+		{name: "tampered claims fail", signingInput: parts[0] + "." + parts[1] + "x", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isRS256(&key.PublicKey, tt.signingInput, sig); got != tt.want {
+				t.Fatalf("isRS256 = %v, want %v", got, tt.want)
 			}
 		})
 	}

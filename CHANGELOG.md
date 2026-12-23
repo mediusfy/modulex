@@ -33,6 +33,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   return errors from `run()` and exit once from `main`, so their deferred
   cleanup runs on failure (#272).
 
+### Security
+
+- `services/prreview` resolves `git` through `exec.LookPath`, and CI runs
+  `npm ci --ignore-scripts` for the VSCode extension, clearing SonarCloud's
+  open PATH and install-script findings. Its go:S5542 finding on the GitHub
+  App JWT signature is a false positive (RS256 is PKCS#1 v1.5 signing, which
+  GitHub requires), and a new test pins that signature to RS256 (#273).
+
 ## [0.16.0] - 2026-12-22
 
 ### Added

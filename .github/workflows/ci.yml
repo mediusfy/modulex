@@ -242,7 +242,7 @@ jobs:
     - name: VSCode extension unit tests
       working-directory: editors/vscode
       run: |
-        npm ci
+        npm ci --ignore-scripts
         npm test
 
     - name: Set up Java
