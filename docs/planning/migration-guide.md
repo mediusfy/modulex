@@ -392,7 +392,11 @@ start-up with an error naming the variable instead:
 | `NATS_WORKER_CONCURRENCY` | worker | integer >= 1 | `5` |
 | `RATE_LIMIT_PER_HOUR` | receiver | integer >= 0 | `60` |
 
-Before upgrading a deployment, check these variables are unset or valid.
+Each variable is checked when it is read, so the process stops at the first
+invalid one. `NATS_WORKER_CONCURRENCY` is read after the worker has opened its
+store and NATS connections; those are closed again before it exits, and no
+task is consumed. Before upgrading a deployment, check all three variables
+are unset or valid.
 
 ## General upgrade checklist
 
