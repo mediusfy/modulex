@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -51,6 +52,48 @@ func TestParsePrivateKey(t *testing.T) {
 			_, err := ParsePrivateKey(tt.pem)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestRejectUndersizedAppKey(t *testing.T) {
+	// A 2047-bit key occupies as many bytes as a 2048-bit key.
+	key, err := rsa.GenerateKey(rand.Reader, 2047)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, block := range []pem.Block{
+		{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)},
+		{Type: "PRIVATE KEY", Bytes: pkcs8},
+	} {
+		t.Run(block.Type, func(t *testing.T) {
+			got, err := ParsePrivateKey(pem.EncodeToMemory(&block))
+			if got != nil || !errors.Is(err, ErrInvalidPrivateKey) {
+				t.Fatalf("expected rejection of undersized key, got error %v", err)
+			}
+		})
+	}
+}
+
+func TestInstallationTokenRejectsInvalidSigningKey(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		key  *rsa.PrivateKey
+	}{
+		{name: "missing key"},
+		{name: "missing modulus", key: &rsa.PrivateKey{}},
+		{name: "undersized modulus", key: &rsa.PrivateKey{PublicKey: rsa.PublicKey{N: big.NewInt(3)}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := &AppAuth{AppID: "42", PrivateKey: tt.key}
+			token, err := a.InstallationToken(t.Context(), 42, "mediusfy", "demo")
+			if token != "" || !errors.Is(err, ErrInvalidPrivateKey) {
+				t.Fatalf("expected no token and ErrInvalidPrivateKey, got error %v", err)
 			}
 		})
 	}
@@ -185,10 +228,17 @@ func TestInstallationTokenScopedToInstallation(t *testing.T) {
 				t.Fatalf("path %q not scoped to installation 42", gotPath)
 			}
 			// The bearer must be a well-formed RS256 App JWT with our issuer.
-			jwt := strings.TrimPrefix(gotAuth, "Bearer ")
+			jwt, ok := strings.CutPrefix(gotAuth, "Bearer ")
+			if !ok {
+				t.Fatal("missing bearer authentication")
+			}
 			parts := strings.Split(jwt, ".")
 			if len(parts) != 3 {
 				t.Fatalf("JWT has %d parts", len(parts))
+			}
+			sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+			if err != nil || !isRS256(&a.PrivateKey.PublicKey, parts[0]+"."+parts[1], sig) {
+				t.Fatal("invalid RS256 signature on installation token request")
 			}
 			claimsJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
 			if err != nil {

@@ -97,6 +97,10 @@ infrastructure change requiring explicit human approval
 *values* (webhook secret, App private key, per-installation AI keys) are
 added by a human with `gcloud secrets versions add`, never via Terraform.
 
+For the App private key, supply a PEM-encoded RSA key in PKCS#1 or PKCS#8
+format. The worker rejects keys smaller than 2048 bits at startup, as
+required for [RS256](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.3).
+
 Build images from the repository root:
 
 ```sh

@@ -12,7 +12,7 @@ import (
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
+	_ "crypto/sha256" // Register SHA-256 for crypto.SignMessage.
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -32,8 +32,7 @@ const (
 	// ErrMalformedResponse marks a GitHub API response missing a field the
 	// caller needs.
 	ErrMalformedResponse apperrors.Error = "missing field"
-	// ErrInvalidPrivateKey is returned by ParsePrivateKey for a PEM that is
-	// not an RSA private key.
+	// ErrInvalidPrivateKey marks an unsuitable GitHub App signing key.
 	ErrInvalidPrivateKey apperrors.Error = "invalid App private key"
 )
 
@@ -107,14 +106,14 @@ type AppAuth struct {
 	HTTP       *http.Client
 }
 
-// ParsePrivateKey parses a PEM-encoded RSA private key (PKCS#1 or PKCS#8).
+// ParsePrivateKey parses a PEM-encoded PKCS#1 or PKCS#8 RSA key of at least 2048 bits.
 func ParsePrivateKey(pemBytes []byte) (*rsa.PrivateKey, error) {
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {
 		return nil, fmt.Errorf("%w: no PEM block", ErrInvalidPrivateKey)
 	}
 	if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
-		return key, nil
+		return appSigningKey(key)
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
@@ -124,11 +123,23 @@ func ParsePrivateKey(pemBytes []byte) (*rsa.PrivateKey, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: not RSA", ErrInvalidPrivateKey)
 	}
+	return appSigningKey(key)
+}
+
+func appSigningKey(key *rsa.PrivateKey) (*rsa.PrivateKey, error) {
+	const minRS256Bits = 2048 // RFC 7518, section 3.3.
+	if key == nil || key.N == nil || key.N.BitLen() < minRS256Bits {
+		return nil, fmt.Errorf("%w: RS256 requires an RSA key of at least %d bits", ErrInvalidPrivateKey, minRS256Bits)
+	}
 	return key, nil
 }
 
 // appJWT builds the App's authentication JWT (RS256, ≤10 minutes).
 func (a *AppAuth) appJWT(now time.Time) (string, error) {
+	key, err := appSigningKey(a.PrivateKey)
+	if err != nil {
+		return "", err
+	}
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
 	claims, err := json.Marshal(map[string]any{
 		// 60s clock-drift allowance, per GitHub's App auth docs.
@@ -140,13 +151,9 @@ func (a *AppAuth) appJWT(now time.Time) (string, error) {
 		return "", err
 	}
 	signingInput := header + "." + base64.RawURLEncoding.EncodeToString(claims)
-	digest := sha256.Sum256([]byte(signingInput))
-	// RS256 is RSASSA-PKCS1-v1_5 signing with SHA-256, the only algorithm
-	// GitHub accepts for App JWTs. SonarCloud's go:S5542 flags this call as
-	// weak encryption padding; that weakness concerns PKCS#1 v1.5
-	// *encryption*, not signatures, and the finding is marked false
-	// positive in SonarCloud.
-	sig, err := rsa.SignPKCS1v15(rand.Reader, a.PrivateKey, crypto.SHA256, digest[:])
+	// GitHub requires RS256. A plain SHA-256 option selects PKCS#1 v1.5
+	// signatures for RSA keys. PSS would produce an incompatible PS256 JWT.
+	sig, err := crypto.SignMessage(key, rand.Reader, []byte(signingInput), crypto.SHA256)
 	if err != nil {
 		return "", fmt.Errorf("signing App JWT: %w", err)
 	}
