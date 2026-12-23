@@ -3,10 +3,14 @@ package review
 import "testing"
 
 func TestChecksReturnsIndependentCopy(t *testing.T) {
+	want := Checks()
 	got := Checks()
-	want := got[0].Command
-	got[0].Command = "rm -rf /"
-	if again := Checks(); again[0].Command != want {
-		t.Fatalf("Checks()[0].Command = %q after mutating an earlier copy, want %q", again[0].Command, want)
+	for i := range got {
+		got[i].Command = "rm -rf /"
+	}
+	for i, c := range Checks() {
+		if c.Command != want[i].Command {
+			t.Fatalf("Checks()[%d].Command = %q after mutating an earlier copy, want %q", i, c.Command, want[i].Command)
+		}
 	}
 }

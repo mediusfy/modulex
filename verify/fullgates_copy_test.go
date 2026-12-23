@@ -3,10 +3,14 @@ package verify
 import "testing"
 
 func TestFullGatesReturnsIndependentCopy(t *testing.T) {
+	want := FullGates()
 	got := FullGates()
-	want := got[0].Command
-	got[0].Command = "rm -rf /"
-	if again := FullGates(); again[0].Command != want {
-		t.Fatalf("FullGates()[0].Command = %q after mutating an earlier copy, want %q", again[0].Command, want)
+	for i := range got {
+		got[i].Command = "rm -rf /"
+	}
+	for i, c := range FullGates() {
+		if c.Command != want[i].Command {
+			t.Fatalf("FullGates()[%d].Command = %q after mutating an earlier copy, want %q", i, c.Command, want[i].Command)
+		}
 	}
 }
