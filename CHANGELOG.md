@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the subscription's values (#271).
 - Mock files are named after their interfaces (`mocks/EventBus.go`,
   `Module.go`, `Registry.go`), matching `.mockery.yaml` (#271).
+- `.golangci.yml` enables `depguard` and denies `github.com/sirupsen/logrus`
+  (use `log/slog`). The hexagonal and remote notification example mains now
+  return errors from `run()` and exit once from `main`, so their deferred
+  cleanup runs on failure (#272).
 
 ## [0.16.0] - 2026-12-22
 
