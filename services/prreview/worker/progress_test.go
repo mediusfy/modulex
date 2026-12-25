@@ -39,6 +39,33 @@ func TestProgress(t *testing.T) {
 	}
 }
 
+// evidenceServer serves one verification report for sha-1 whose head SHA
+// and scenario status are sha and status.
+func evidenceServer(t *testing.T, sha, status string) *httptest.Server {
+	t.Helper()
+	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("sha") != "sha-1" || r.Header.Get("Authorization") != "" {
+			t.Error("wrong request")
+		}
+		if _, err := fmt.Fprintf(w, `{"sha":%q,"report":"/report","settings":"/settings","revise":"//evil.example","scenarios":[{"name":"export","definition":"/export","status":%q,"observed":"ok|\n<details>@team","recording":"/clip"}]}`, sha, status); err != nil {
+			t.Error(err)
+		}
+	}))
+}
+
+// checkVerificationComment asserts the posted comment carries want, never
+// the hostile link or mention, and links the recording when evidence was
+// usable.
+func checkVerificationComment(t *testing.T, last, want, origin string) {
+	t.Helper()
+	if !strings.Contains(last, want) || strings.Contains(last, "evil.example") || strings.Contains(last, "@team") {
+		t.Fatal(last)
+	}
+	if want != "unavailable" && !strings.Contains(last, "[Watch recording]("+origin+"/clip)") {
+		t.Fatal(last)
+	}
+}
+
 func TestVerification(t *testing.T) {
 	for _, tt := range []struct{ name, sha, status, want string }{
 		{"pass", "sha-1", "pass", "1 of 1 passed"},
@@ -47,14 +74,7 @@ func TestVerification(t *testing.T) {
 		{"invalid", "sha-1", "approved", "unavailable"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Query().Get("sha") != "sha-1" || r.Header.Get("Authorization") != "" {
-					t.Error("wrong request")
-				}
-				if _, err := fmt.Fprintf(w, `{"sha":%q,"report":"/report","settings":"/settings","revise":"//evil.example","scenarios":[{"name":"export","definition":"/export","status":%q,"observed":"ok|\n<details>@team","recording":"/clip"}]}`, tt.sha, tt.status); err != nil {
-					t.Error(err)
-				}
-			}))
+			server := evidenceServer(t, tt.sha, tt.status)
 			defer server.Close()
 			f := newFixture("")
 			f.w.EvidenceOrigin = server.URL
@@ -62,13 +82,7 @@ func TestVerification(t *testing.T) {
 			if err := f.w.Handle(t.Context(), req()); err != nil {
 				t.Fatal(err)
 			}
-			last := f.comments.history[len(f.comments.history)-1]
-			if !strings.Contains(last, tt.want) || strings.Contains(last, "evil.example") || strings.Contains(last, "@team") {
-				t.Fatal(last)
-			}
-			if tt.want != "unavailable" && !strings.Contains(last, "[Watch recording]("+server.URL+"/clip)") {
-				t.Fatal(last)
-			}
+			checkVerificationComment(t, f.comments.history[len(f.comments.history)-1], tt.want, server.URL)
 		})
 	}
 }
@@ -315,7 +329,7 @@ func TestSkippedEditReturningToOriginalTarget(t *testing.T) {
 }
 
 type failFirstSave struct {
-	store.JobStore
+	JobStore
 	failed bool
 }
 

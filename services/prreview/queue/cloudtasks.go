@@ -13,7 +13,7 @@ import (
 	"github.com/mediusfy/modulex/services/prreview/webhook"
 )
 
-// CloudTasks is the production Enqueuer (ADR-0035 "Fast ack, async work"):
+// CloudTasks is the production queue (ADR-0035 "Fast ack, async work"):
 // one shared queue for all installations — per-PR serialization is the
 // Firestore lease's job, not per-PR queues, which would hit Cloud Tasks'
 // ~1,000-queues-per-project limit at scale. Tasks call the worker's Cloud

@@ -40,7 +40,7 @@ func EnsureStream(js nats.JetStreamContext, name string, subjects ...string) err
 	return nil
 }
 
-// NATS is the production Enqueuer backed by NATS JetStream (ADR-0035 "Fast
+// NATS is a production queue backed by NATS JetStream (ADR-0035 "Fast
 // ack, async work"; self-hosted k3s deployments that have traded
 // Firestore/Cloud Tasks for a NATS cluster they already run). One shared
 // subject for all installations — per-PR serialization is the store
@@ -113,5 +113,3 @@ func Consume(ctx context.Context, bus *natsadapter.JetStreamEventBus, subject, c
 		return modulex.Ack
 	}, modulex.WithConsumerName(consumerName))
 }
-
-var _ Enqueuer = (*NATS)(nil)

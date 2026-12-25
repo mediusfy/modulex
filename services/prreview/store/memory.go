@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Memory is an in-memory JobStore + DedupStore + Ledger, used by tests and
+// Memory is an in-memory job, dedup, and ledger store, used by tests and
 // local development. Mutations are serialized per store, matching the
 // transactional contract the Firestore implementation provides per document.
 type Memory struct {

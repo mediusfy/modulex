@@ -11,7 +11,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-// Postgres implements JobStore, DedupStore, and Ledger on PostgreSQL, for
+// Postgres implements the job, dedup, and ledger stores on PostgreSQL, for
 // deployments that have traded Firestore's scale-to-zero pricing for a
 // self-hosted k3s cluster with its own always-on Postgres instance. Apply
 // store/migrations/001_init_schema.sql before using it.
@@ -250,9 +250,3 @@ func (p *Postgres) Total(ctx context.Context, installationID int64) (Usage, erro
 	}
 	return u, nil
 }
-
-var (
-	_ JobStore   = (*Postgres)(nil)
-	_ DedupStore = (*Postgres)(nil)
-	_ Ledger     = (*Postgres)(nil)
-)

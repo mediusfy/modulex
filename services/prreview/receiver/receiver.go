@@ -6,6 +6,7 @@
 package receiver
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -16,9 +17,7 @@ import (
 
 	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/services/prreview/internal/disposition"
-	"github.com/mediusfy/modulex/services/prreview/queue"
 	"github.com/mediusfy/modulex/services/prreview/ratelimit"
-	"github.com/mediusfy/modulex/services/prreview/store"
 	"github.com/mediusfy/modulex/services/prreview/webhook"
 )
 
@@ -37,12 +36,30 @@ const (
 	logKeySHA          = "sha"
 )
 
+// DedupStore records GitHub delivery IDs (MOD-83). It is declared here,
+// where it is used, rather than in the store package. Records self-expire
+// via the store's TTL mechanism; Seen returns true when the ID was already
+// recorded, atomically recording it otherwise. Forget removes a record so
+// a failed enqueue does not swallow the redelivery it provoked.
+// store.Memory, store.Firestore and store.Postgres satisfy it.
+type DedupStore interface {
+	Seen(ctx context.Context, deliveryID string, ttl time.Duration) (bool, error)
+	Forget(ctx context.Context, deliveryID string) error
+}
+
+// Enqueuer hands a review request to the worker tier (ADR-0035 "Fast ack,
+// async work"). queue.CloudTasks and queue.NATS are the production
+// implementations; queue.Memory serves tests and local development.
+type Enqueuer interface {
+	Enqueue(ctx context.Context, req webhook.ReviewRequest) error
+}
+
 // Handler is the webhook HTTP handler.
 type Handler struct {
 	Secret   []byte
-	Dedup    store.DedupStore
+	Dedup    DedupStore
 	DedupTTL time.Duration
-	Queue    queue.Enqueuer
+	Queue    Enqueuer
 	Limiter  *ratelimit.Limiter
 	Log      *slog.Logger
 }

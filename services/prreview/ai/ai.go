@@ -62,15 +62,6 @@ type Config struct {
 	BaseURL string
 }
 
-// Commentary produces the optional AI-review section of the PR comment.
-type Commentary interface {
-	// Comment drafts commentary over the engine's results for one PR. It
-	// returns the text and the model token usage the ledger records
-	// (MOD-87). A Config with no provider configured returns empty text
-	// and no error.
-	Comment(ctx context.Context, cfg Config, results []provenance.VerificationResult, diff string) (text string, tokens int64, err error)
-}
-
 // DefaultModel is used for the anthropic provider when Config.Model is empty.
 const DefaultModel = "claude-opus-5"
 
@@ -103,7 +94,7 @@ func buildPrompt(results []provenance.VerificationResult, diff string) string {
 	return fmt.Sprintf("Engine results:\n%s\nUnified diff:\n%s", summary.String(), diff)
 }
 
-// Dispatch is the production Commentary: it routes to the configured
+// Dispatch is the production commentary source (it satisfies worker.Commentary): it routes to the configured
 // provider per call — no shared client, no shared credentials, so this
 // stays caller-keyed by construction even with four providers behind it.
 // The zero value is the production configuration.
@@ -404,7 +395,7 @@ func isDisallowedSSRFTarget(ip net.IP) bool {
 		ip.IsUnspecified() || ip.IsPrivate() || ip.IsMulticast()
 }
 
-// None is a Commentary that always declines; used when an installation has
+// None is a commentary source that always declines; used when an installation has
 // no key configured and in tests.
 type None struct{}
 

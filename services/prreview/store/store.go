@@ -12,7 +12,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"time"
 )
@@ -168,35 +167,8 @@ func ReleaseDecision(job Job, owner string) Job {
 	return job
 }
 
-// JobStore persists Job documents with a serializable read-modify-write
-// primitive; implementations run mutate inside their transaction.
-type JobStore interface {
-	// Mutate reads the job (zero value if absent), applies mutate, and
-	// writes the result atomically. It returns the mutated job.
-	Mutate(ctx context.Context, key JobKey, mutate func(Job) Job) (Job, error)
-	// Get reads the job document (zero value if absent).
-	Get(ctx context.Context, key JobKey) (Job, error)
-}
-
-// DedupStore records GitHub delivery IDs (MOD-83). Records self-expire via
-// the store's TTL mechanism; Seen returns true when the ID was already
-// recorded, atomically recording it otherwise. Forget removes a record so
-// a failed enqueue does not swallow the redelivery it provoked.
-type DedupStore interface {
-	Seen(ctx context.Context, deliveryID string, ttl time.Duration) (bool, error)
-	Forget(ctx context.Context, deliveryID string) error
-}
-
 // Usage is one installation's aggregated ledger view (MOD-87).
 type Usage struct {
 	Reviews int64
 	Tokens  int64
-}
-
-// Ledger aggregates usage per installation.
-type Ledger interface {
-	// Add records a completed review's usage for an installation.
-	Add(ctx context.Context, installationID int64, reviews, tokens int64) error
-	// Total returns the installation's aggregate usage.
-	Total(ctx context.Context, installationID int64) (Usage, error)
 }

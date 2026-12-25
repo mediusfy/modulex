@@ -36,37 +36,9 @@ const (
 	ErrInvalidPrivateKey apperrors.Error = "invalid App private key"
 )
 
-// TokenMinter mints a short-lived installation-scoped access token. No job
-// ever holds a token for any other installation.
-//
-// The token is additionally scoped down to exactly the one repository being
-// reviewed, and to the minimum GitHub permissions this service's job
-// actually needs (reading PR/repo contents and commenting on issues/PRs):
-// an unscoped installation token would carry the installation's full,
-// potentially multi-repo, default-permission grant, which is far more
-// blast radius than any single review job requires if that token were ever
-// leaked or misused.
-type TokenMinter interface {
-	InstallationToken(ctx context.Context, installationID int64, owner, repo string) (string, error)
-}
-
-// Commenter posts or updates the App's single review comment on a PR
-// (ADR-0035 "update its existing PR comment instead of posting a duplicate").
-type Commenter interface {
-	// CreateComment posts a new issue comment and returns its ID.
-	CreateComment(ctx context.Context, token, owner, repo string, prNumber int, body string) (int64, error)
-	// UpdateComment replaces an existing comment's body.
-	UpdateComment(ctx context.Context, token, owner, repo string, commentID int64, body string) error
-}
-
-// PRReader resolves a PR's current head SHA — the authoritative ordering
-// source the lease state machine lacks (Cloud Tasks deliveries are
-// unordered, so the worker re-anchors its target on GitHub's answer).
-type PRReader interface {
-	PRHead(ctx context.Context, token, owner, repo string, prNumber int) (string, error)
-}
-
-// PRHead implements PRReader over the GitHub REST API.
+// PRHead resolves a PR's current head SHA over the GitHub REST API (it
+// satisfies worker.PRReader). The worker re-anchors its review target on
+// this answer because Cloud Tasks deliveries are unordered.
 func (c *RESTCommenter) PRHead(ctx context.Context, token, owner, repo string, prNumber int) (string, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.BaseURL, owner, repo, prNumber)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -95,7 +67,7 @@ func (c *RESTCommenter) PRHead(ctx context.Context, token, owner, repo string, p
 	return out.Head.SHA, nil
 }
 
-// AppAuth is the production TokenMinter: a GitHub App's ID and private key
+// AppAuth is the production token minter (it satisfies worker.TokenMinter): a GitHub App's ID and private key
 // sign a short-lived JWT, exchanged for an installation token via the REST
 // API. The private key comes from Secret Manager at startup, never from
 // Firestore or the environment of any per-tenant code path.
@@ -172,6 +144,16 @@ var minimalReviewPermissions = map[string]string{
 	"issues":        "write",
 }
 
+// InstallationToken mints a short-lived access token for one installation.
+// No job ever holds a token for any other installation.
+//
+// The token is additionally scoped down to exactly the one repository being
+// reviewed, and to the minimum GitHub permissions this service's job
+// actually needs (reading PR/repo contents and commenting on issues/PRs):
+// an unscoped installation token would carry the installation's full,
+// potentially multi-repo, default-permission grant, which is far more
+// blast radius than any single review job requires if that token were ever
+// leaked or misused.
 func (a *AppAuth) InstallationToken(ctx context.Context, installationID int64, owner, repo string) (string, error) {
 	jwt, err := a.appJWT(time.Now())
 	if err != nil {
@@ -223,7 +205,9 @@ func (a *AppAuth) InstallationToken(ctx context.Context, installationID int64, o
 	return out.Token, nil
 }
 
-// RESTCommenter is the production Commenter over the GitHub REST API.
+// RESTCommenter posts and updates the App's single review comment on a PR
+// over the GitHub REST API (ADR-0035 "update its existing PR comment instead
+// of posting a duplicate"). It satisfies worker.Commenter and worker.PRReader.
 type RESTCommenter struct {
 	BaseURL string
 	HTTP    *http.Client

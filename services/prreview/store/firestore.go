@@ -10,7 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// Firestore implements JobStore, DedupStore, and Ledger on Firestore
+// Firestore implements the job, dedup, and ledger stores on Firestore
 // (ADR-0035: "Firestore, not Cloud SQL" — no always-on instance, idle cost
 // is storage cents). Documents are partitioned by installation ID
 // (MOD-86): job documents live under installations/{id}/repos/{owner__repo}

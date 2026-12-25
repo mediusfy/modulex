@@ -1,4 +1,4 @@
-// Package queue abstracts the durable task queue between the webhook
+// Package queue implements the durable task queue between the webhook
 // receiver and the review worker (ADR-0035 "Fast ack, async work"). The
 // production implementation is Cloud Tasks (durable retries; a transient
 // worker failure re-runs rather than dropping the PR); tests and local
@@ -12,12 +12,7 @@ import (
 	"github.com/mediusfy/modulex/services/prreview/webhook"
 )
 
-// Enqueuer hands a review request to the worker tier.
-type Enqueuer interface {
-	Enqueue(ctx context.Context, req webhook.ReviewRequest) error
-}
-
-// Memory is an in-process Enqueuer that records requests (tests) and can
+// Memory is an in-process queue that records requests (tests) and can
 // optionally dispatch them synchronously to a handler (local development).
 type Memory struct {
 	mu       sync.Mutex

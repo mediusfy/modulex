@@ -48,12 +48,22 @@ const (
 )
 
 // Store is the union of store capabilities the commands need from
-// whichever backend STORE_BACKEND selects; store.Firestore and
-// store.Postgres both satisfy it.
+// whichever backend STORE_BACKEND selects: it carries the methods of
+// receiver.DedupStore, worker.JobStore and worker.Ledger, spelled out here
+// so bootstrap depends on neither command's package. It is named Store,
+// not JobStore, because it is the whole backend (dedup, jobs and ledger),
+// handed to both commands. store.Firestore and store.Postgres both satisfy
+// it; deps_test.go pins that.
 type Store interface {
-	store.DedupStore
-	store.JobStore
-	store.Ledger
+	// Seen and Forget are the receiver's delivery dedup (MOD-83).
+	Seen(ctx context.Context, deliveryID string, ttl time.Duration) (bool, error)
+	Forget(ctx context.Context, deliveryID string) error
+	// Mutate and Get are the worker's job documents and lease.
+	Mutate(ctx context.Context, key store.JobKey, mutate func(store.Job) store.Job) (store.Job, error)
+	Get(ctx context.Context, key store.JobKey) (store.Job, error)
+	// Add and Total are the worker's per-installation usage ledger (MOD-87).
+	Add(ctx context.Context, installationID, reviews, tokens int64) error
+	Total(ctx context.Context, installationID int64) (store.Usage, error)
 }
 
 // RequireEnv returns the named environment variable, or an error wrapping
