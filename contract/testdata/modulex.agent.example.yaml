@@ -50,6 +50,15 @@ boundaries:
       chi, httpx are all optional, separately importable).
     paths:
       - modulex.go
+      - dag.go
+      - eventbus.go
+      - health.go
+      - interfaces.go
+      - lifecycle.go
+      - options.go
+      - registry.go
+      - tasks.go
+      - tracing.go
       - wire.go
       - diagnostics.go
     rule: enforced by `make check-consumer-boundary` (scripts/check-consumer-boundary.sh)

@@ -11,7 +11,7 @@ Condensed from [CODING_STANDARDS.md](../../CODING_STANDARDS.md) and [CONTRIBUTIN
 
 ## Module layout
 
-- The root package `modulex` is the core: `Manager`, module wiring, supervised tasks, health and readiness. It must not import any adapter package (`nats`, `rabbitmq`, `watermill`, `otel`, `chi`, `httpx`, `grpc`); `make check-consumer-boundary` enforces this for `modulex.go`, `wire.go` and `diagnostics.go`.
+- The root package `modulex` is the core: `Manager`, module wiring, supervised tasks, health and readiness. It must not import any adapter package (`nats`, `rabbitmq`, `watermill`, `otel`, `chi`, `httpx`, `grpc`); `make check-consumer-boundary` enforces this for the whole root package.
 - Adapters and agent-support packages are separate, optional packages in this module. Executables and heavier tools are nested Go modules with their own `go.mod` (`tools/agentcli`, `tools/mcpserver`, `tools/modboundary`, `tools/provenanceci`, `tools/scaffold`, `examples/external-consumer`, `services/prreview`). A change to the root API must keep them building.
 - Feature modules (in `examples/` and in consumers) follow `domain/`, `ports/`, `service/`, `adapters/`, `module.go` (README "Directory Standards"). Features depend on each other's `ports/` only; `make check-module-boundary` enforces it on `examples/deployment`.
 - The public API is a compatibility surface ([COMPATIBILITY.md](../../COMPATIBILITY.md)). `make check-api-compat` reports changes since the latest tag; v0 minor releases may break it, but every break gets a `CHANGELOG.md` entry.

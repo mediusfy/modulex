@@ -53,7 +53,7 @@ Run what is available and record versions and hit counts. Treat output as leads:
 Read in order and write a half-page system model:
 
 1. `README.md`, `.ai/guidance/architecture.md`, `docs/adr/adr-0030` to `adr-0035`, `docs/planning/lifecycle-guide.md`, `task-supervision-guide.md`, `error-handling-guide.md`.
-2. `modulex.go`, `wire.go`, `typedconfig.go`, `diagnostics.go`, `app/app.go`.
+2. `modulex.go`, `lifecycle.go`, `tasks.go`, `registry.go`, `wire.go`, `typedconfig.go`, `diagnostics.go`, `app/app.go`.
 3. One adapter end to end (`nats/nats.go`), then `workerpool/workerpool.go`.
 4. The agent toolkit: `contract/`, `agentdocs/`, `review/`, `patchapply/`, `approval/`, `provenance/`, `agentreview/`, `tools/agentcli`, `tools/mcpserver`, `scripts/agenthooks/`.
 5. `services/prreview/README.md` and its packages.
@@ -99,11 +99,11 @@ If you can run sub-agents, split section 4 by area. You deduplicate by root caus
 ## 4. What to look for, by area
 
 ### 4.1 Core lifecycle and wiring
-Files: `modulex.go`, `wire.go`, `typedconfig.go`, `diagnostics.go`, `app/`.
+Files: root package (`modulex.go`, `lifecycle.go`, `registry.go`, `dag.go`, ...), `wire.go`, `typedconfig.go`, `diagnostics.go`, `app/`.
 - I1, I2. Concurrent `Register` and `Start`, double `Stop`, `Stop` without `Start`, context cancelled during `Init`, health and readiness during shutdown.
 
 ### 4.2 Concurrency
-Files: `workerpool/`, supervised task code in `modulex.go`, `internal/busshutdown`, `internal/handlerpanic`.
+Files: `workerpool/`, supervised task code in `tasks.go`, `internal/busshutdown`, `internal/handlerpanic`.
 - I2. Run the race detector; write probes for submit-after-stop, panics, and cancellation while queued.
 
 ### 4.3 EventBus adapters
