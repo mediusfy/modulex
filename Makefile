@@ -43,7 +43,10 @@ deps:
 # and the Editor Plugins job (needs Node and Java; run npm test in
 # editors/vscode and ./gradlew test in editors/intellij by hand when
 # editors/ changed). make stops at the first failure; make -k ci runs
-# every check and reports all failures.
+# every check and reports all failures. The order above holds for a plain
+# (serial) make. Every check only reads the tree (ci-tidy uses
+# go mod tidy -diff, which never rewrites go.mod), so make -j ci is safe
+# too, but its output interleaves.
 ci: ci-tidy ci-fmt ci-test test-integration lint vuln check-consumer-boundary check-module-boundary check-api-compat check-changelog check-nested-modules
 	@echo "ok: every CI check passed locally"
 
