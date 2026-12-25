@@ -4,8 +4,8 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
+	"os"
 
 	"github.com/mediusfy/modulex"
 )
@@ -44,7 +44,7 @@ func (m *GreeterModule) Init(ctx context.Context, reg modulex.Registry) error {
 }
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	manager, err := modulex.NewManager(modulex.WithLogger(logger))
 	if err != nil {
 		panic(err)
