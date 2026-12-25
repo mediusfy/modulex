@@ -1,11 +1,14 @@
 name: PR Pipeline
 
-# SECURITY: Use pull_request_target so GitHub executes the workflow definition
-# from the trusted default branch (main), preventing a PR author from modifying
-# this caller workflow to exfiltrate organization secrets. The reusable workflow
-# reads PR content via the API and must never execute untrusted PR-head code.
+# SECURITY: Use pull_request, not pull_request_target. GitHub's default Actions
+# event policy blocks pull_request_target in public repositories, which made
+# every run fail at startup. With pull_request, fork PRs get no secrets, and the
+# job-level `if` below also skips forks, so only same-repo branches (pushed by
+# collaborators who already have write access) reach the secret-bearing
+# reusable workflow. The reusable workflow reads PR content via the API and
+# must never execute PR-head code.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 # GITHUB_TOKEN is intentionally read-only; review comments are posted via the
