@@ -62,8 +62,10 @@ ci-fmt:
 	fi
 
 # Same as CI's Run Tests step: integration/ runs once, in test-integration.
+# The package list is captured first so a go list failure stops the
+# target instead of silently testing only the root package.
 ci-test:
-	go test -race -count=1 $$(go list ./... | grep -v '/integration$$')
+	pkgs="$$(go list ./...)" && go test -race -count=1 $$(printf '%s\n' "$$pkgs" | grep -v '/integration$$')
 
 test:
 	go test -v ./...
