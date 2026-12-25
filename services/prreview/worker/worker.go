@@ -25,10 +25,7 @@ import (
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/services/prreview/ai"
 	"github.com/mediusfy/modulex/services/prreview/engine"
-	"github.com/mediusfy/modulex/services/prreview/githubauth"
-	"github.com/mediusfy/modulex/services/prreview/queue"
 	"github.com/mediusfy/modulex/services/prreview/store"
-	"github.com/mediusfy/modulex/services/prreview/tenants"
 	"github.com/mediusfy/modulex/services/prreview/webhook"
 )
 
@@ -56,20 +53,20 @@ type Worker struct {
 	EvidenceOrigin string
 	// EvidenceTransport optionally supplies an authenticated verification transport.
 	EvidenceTransport http.RoundTripper
-	Jobs              store.JobStore
-	Queue             queue.Enqueuer
-	Tokens            githubauth.TokenMinter
-	Fetcher           engine.Fetcher
-	Reviewer          engine.Reviewer
-	Commentary        ai.Commentary
-	Comments          githubauth.Commenter
+	Jobs              JobStore
+	Queue             Enqueuer
+	Tokens            TokenMinter
+	Fetcher           Fetcher
+	Reviewer          Reviewer
+	Commentary        Commentary
+	Comments          Commenter
 	// PRs resolves the PR's true head from GitHub after the lease is
 	// acquired: Cloud Tasks deliveries are unordered, so a late or
 	// retried task must be re-anchored on the authoritative head rather
 	// than trusted. Optional (nil skips the correction, e.g. in tests).
-	PRs      githubauth.PRReader
-	Ledger   store.Ledger
-	Tenants  tenants.Resolver
+	PRs      PRReader
+	Ledger   Ledger
+	Tenants  TenantResolver
 	LeaseTTL time.Duration
 	Log      *slog.Logger
 	Now      func() time.Time

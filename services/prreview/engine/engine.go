@@ -29,12 +29,8 @@ import (
 	"github.com/mediusfy/modulex/review"
 )
 
-// Reviewer runs the deterministic review engine over a checkout.
-type Reviewer interface {
-	Review(ctx context.Context, dir, baseRef, headRef string) ([]provenance.VerificationResult, error)
-}
-
-// Modulex is the production Reviewer: the pure-check subset of the review
+// Modulex is the production review engine (it satisfies worker.Reviewer):
+// the pure-check subset of the review
 // engine (see the package comment for why declared commands never run
 // here).
 type Modulex struct{}
@@ -70,18 +66,8 @@ func (Modulex) Review(ctx context.Context, dir, baseRef, headRef string) ([]prov
 	return results, nil
 }
 
-// Fetcher produces a local checkout of the PR to review and the diff text
-// the AI layer summarizes.
-type Fetcher interface {
-	// Fetch clones owner/repo at headSHA (with baseRef available for the
-	// diff as BaseRefName) into a fresh directory, authenticating with
-	// token. The caller runs cleanup when done.
-	Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA string) (dir string, cleanup func(), err error)
-	// Diff returns the unified diff between baseRef and headRef in dir.
-	Diff(ctx context.Context, dir, baseRef, headRef string) (string, error)
-}
-
-// GitFetcher is the production Fetcher, shelling out to git (resolved once
+// GitFetcher is the production checkout fetcher (it satisfies
+// worker.Fetcher), shelling out to git (resolved once
 // per call through exec.LookPath rather than an unqualified "git", which
 // SonarQube's go:S4036/CWE-427 flags as a PATH-search risk). The token is
 // passed via a one-shot Basic auth header, carried entirely through the
@@ -176,7 +162,7 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 	// git version.
 	//
 	// It must also use BaseRefName specifically, matching what worker.go
-	// passes to Reviewer.Review and Fetcher.Diff (see both call sites) —
+	// passes to Modulex.Review and GitFetcher.Diff (see both call sites in the worker) —
 	// warming any other range (e.g. "origin/"+baseRef) would materialize
 	// the wrong blobs. This holds today because every Fetch call builds a
 	// brand-new temp directory and creates BaseRefName fresh within it
@@ -276,8 +262,8 @@ func isCommitSHA(ref string) bool {
 	return true
 }
 
-// Diff returns the unified diff the AI layer summarizes. Part of Fetcher so
-// worker tests need no git.
+// Diff returns the unified diff the AI layer summarizes. It is part of
+// worker.Fetcher so worker tests need no git.
 func (GitFetcher) Diff(ctx context.Context, dir, baseRef, headRef string) (string, error) {
 	gitPath, err := exec.LookPath("git")
 	if err != nil {

@@ -315,7 +315,7 @@ func TestSkippedEditReturningToOriginalTarget(t *testing.T) {
 }
 
 type failFirstSave struct {
-	store.JobStore
+	JobStore
 	failed bool
 }
 

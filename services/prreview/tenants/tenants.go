@@ -31,12 +31,8 @@ func (c AIConfig) Enabled() bool {
 	return c.APIKey != "" || c.BaseURL != ""
 }
 
-// Resolver looks up an installation's AI configuration.
-type Resolver interface {
-	AIConfig(ctx context.Context, installationID int64) (AIConfig, error)
-}
-
-// Static is a fixed-map Resolver for tests and local development.
+// Static is a fixed-map AI-configuration lookup for tests and local
+// development.
 type Static map[int64]AIConfig
 
 func (s Static) AIConfig(_ context.Context, installationID int64) (AIConfig, error) {

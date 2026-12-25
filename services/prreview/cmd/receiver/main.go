@@ -86,7 +86,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 // newEnqueuer selects the queue backend per QUEUE_BACKEND. The returned
 // func releases the backend's client and is safe to call once the server
 // has shut down.
-func newEnqueuer(ctx context.Context, log *slog.Logger) (queue.Enqueuer, func(), error) {
+func newEnqueuer(ctx context.Context, log *slog.Logger) (receiver.Enqueuer, func(), error) {
 	switch backend := bootstrap.EnvOr("QUEUE_BACKEND", "cloudtasks"); backend {
 	case "cloudtasks":
 		env, err := bootstrap.RequireEnvs("TASKS_QUEUE_PATH", "WORKER_URL", "INVOKER_SERVICE_ACCOUNT")
