@@ -15,7 +15,7 @@
 
 ## 2. Imports
 
-Three groups, blank line between each, alphabetized within:
+Three groups, blank line between each, alphabetized within. `make lint` enforces this (the `gci` formatter in `.golangci.yml`); `golangci-lint fmt ./...` fixes it:
 
 ```go
 import (
@@ -26,7 +26,7 @@ import (
     "github.com/go-chi/chi/v5"
     "go.opentelemetry.io/otel/metric"
 
-    "github.com/mediusfy/platform/modulex/internal/<name of package>"
+    "github.com/mediusfy/modulex/internal/<name of package>"
 )
 ```
 

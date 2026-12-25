@@ -6,8 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mediusfy/modulex/provenance"
 	"gopkg.in/yaml.v3"
+
+	"github.com/mediusfy/modulex/provenance"
 )
 
 // validContract returns a fully-populated Contract that Validate should

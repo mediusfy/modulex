@@ -8,11 +8,12 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/mediusfy/modulex"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	oteltrace "go.opentelemetry.io/otel/trace"
+
+	"github.com/mediusfy/modulex"
 )
 
 // Tracer adapts an OpenTelemetry TracerProvider to modulex.Tracer.

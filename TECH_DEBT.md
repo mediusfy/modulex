@@ -13,4 +13,3 @@ These were left out on purpose when the rest of the audit was fixed. Each needs 
 - **`nlreturn`** (blank line before return) is not enabled. The codebase never followed it, and adopting it rewrites ~860 lines.
 - **Log messages are literals**, not `logMsg*` constants (~25 library sites). The messages are each used once.
 - **External `_test` packages** (`testpackage` flags 32 in root). Both styles are in use; pick one before enforcing either.
-- **Import grouping.** The repo's `CODING_STANDARDS.md` asks for three groups (stdlib, third-party, module); the Go standards doc asks for two. Reconcile the docs before enforcing either.

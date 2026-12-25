@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mediusfy/modulex"
-	natsadapter "github.com/mediusfy/modulex/nats"
 	"github.com/nats-io/nats.go"
 
+	"github.com/mediusfy/modulex"
+	natsadapter "github.com/mediusfy/modulex/nats"
 	"github.com/mediusfy/modulex/services/prreview/webhook"
 )
 

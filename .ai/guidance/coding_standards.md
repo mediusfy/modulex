@@ -7,7 +7,7 @@ Condensed from [CODING_STANDARDS.md](../../CODING_STANDARDS.md) and [CONTRIBUTIN
 - Go `1.26.0` minimum (`go.mod`); CI builds and tests on `1.26.x` and `stable`, on Linux and macOS. `go mod tidy -diff` must be clean in the root module and in every nested module (`make check-nested-modules`).
 - Formatting: `gofmt -s` (CI fails on any file `gofmt -s -l .` lists). `make fmt` rewrites files.
 - Lint: golangci-lint v2 (`.golangci.yml`, CI pins `v2.12.2`) with `errcheck`, `govet`, `ineffassign`, `misspell`, `staticcheck`, `unused`, and formatters `gofmt`, `goimports`. `examples/` is excluded from linting. `make lint` silently skips when golangci-lint is not installed, so check that it actually ran.
-- Imports in three groups separated by a blank line: standard library, third party, this module (`github.com/mediusfy/modulex/...`).
+- Imports in three groups separated by a blank line: standard library, third party, this module (`github.com/mediusfy/modulex/...`). `make lint` enforces it through the `gci` formatter; run `golangci-lint fmt ./...` to fix.
 
 ## Module layout
 

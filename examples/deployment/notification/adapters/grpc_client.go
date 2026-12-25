@@ -5,10 +5,9 @@ import (
 
 	googlegrpc "google.golang.org/grpc"
 
-	modulexgrpc "github.com/mediusfy/modulex/grpc"
-
 	"github.com/mediusfy/modulex/examples/deployment/notification/notificationpb"
 	"github.com/mediusfy/modulex/examples/deployment/notification/ports"
+	modulexgrpc "github.com/mediusfy/modulex/grpc"
 )
 
 // GRPCClient implements ports.Sender by calling a remote notification

@@ -6,9 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/mediusfy/modulex/watermill"
 	"github.com/mediusfy/modulex/workerpool"
-	"github.com/stretchr/testify/require"
 )
 
 func TestEventBus_SubscribeWithOptionsBoundsConcurrency(t *testing.T) {

@@ -4,11 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"github.com/mediusfy/modulex"
-	"github.com/mediusfy/modulex/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+
+	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/mocks"
 )
 
 type typedSvc struct {

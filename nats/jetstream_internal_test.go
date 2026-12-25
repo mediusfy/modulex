@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex"
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
+
+	"github.com/mediusfy/modulex"
 )
 
 // TestIsTerminalFetchError locks in the fix for M3: durableConsumeLoop must

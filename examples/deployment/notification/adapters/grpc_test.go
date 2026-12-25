@@ -15,11 +15,10 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
-	modulexgrpc "github.com/mediusfy/modulex/grpc"
-
 	"github.com/mediusfy/modulex/examples/deployment/notification/adapters"
 	"github.com/mediusfy/modulex/examples/deployment/notification/notificationpb"
 	"github.com/mediusfy/modulex/examples/deployment/notification/service"
+	modulexgrpc "github.com/mediusfy/modulex/grpc"
 )
 
 // grpcErrorMapping mirrors notification.grpcErrorMapping (unexported in the
