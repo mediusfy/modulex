@@ -18,41 +18,37 @@ defaults:
     shell: bash
 
 jobs:
-  # changes decides which path-scoped jobs need to run and publishes the
-  # nested-module list (from the Makefile, so CI and `make` never drift).
+  # changes decides whether the path-scoped Editor Plugins job runs on a PR.
   changes:
     name: Detect Changes
     runs-on: ubuntu-latest
     outputs:
       editors: ${{ steps.diff.outputs.editors }}
-      nested_modules: ${{ steps.nested.outputs.modules }}
 
     steps:
     - name: Checkout Code
+      if: github.event_name == 'pull_request'
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         fetch-depth: 0
 
     # editors/ changes in roughly 1% of commits, and its tests are
     # self-contained (the real-server e2e tests only run with MODULEX_E2E=1),
-    # so the ~2.5 minute Editor Plugins job runs only when editors/ or this
-    # workflow changed. Anything unexpected (first push, missing base) runs it.
+    # so on a PR the ~2.5 minute Editor Plugins job runs only when editors/
+    # or this workflow changed. Pushes to main always run it: a cancelled
+    # run on main must not let a later unrelated push skip editor checks.
+    # Anything unexpected (missing base, failed diff) runs it.
     - name: Diff against base
       id: diff
       env:
         EVENT: ${{ github.event_name }}
         BASE_REF: ${{ github.event.pull_request.base.ref }}
-        BEFORE: ${{ github.event.before }}
       run: |
-        if [ "$EVENT" = "pull_request" ]; then
-          range="origin/$BASE_REF...HEAD"
-        elif [ -n "$BEFORE" ] && ! [[ "$BEFORE" =~ ^0+$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-          range="$BEFORE..HEAD"
-        else
+        if [ "$EVENT" != "pull_request" ]; then
           echo "editors=true" >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        if ! files=$(git diff --name-only "$range"); then
+        if ! files=$(git diff --name-only "origin/$BASE_REF...HEAD"); then
           echo "editors=true" >> "$GITHUB_OUTPUT"
           exit 0
         fi
@@ -61,6 +57,18 @@ jobs:
         else
           echo "editors=false" >> "$GITHUB_OUTPUT"
         fi
+
+  # nested-list publishes the nested-module matrix. It is its own job so a
+  # failure here cannot skip Editor Plugins.
+  nested-list:
+    name: List Nested Modules
+    runs-on: ubuntu-latest
+    outputs:
+      modules: ${{ steps.nested.outputs.modules }}
+
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
     - name: List nested modules
       id: nested
@@ -283,11 +291,11 @@ jobs:
   nested-modules:
     name: Nested Go Module (${{ matrix.module }})
     runs-on: ubuntu-latest
-    needs: changes
+    needs: nested-list
     strategy:
       fail-fast: false
       matrix:
-        module: ${{ fromJSON(needs.changes.outputs.nested_modules) }}
+        module: ${{ fromJSON(needs.nested-list.outputs.modules) }}
 
     steps:
     - name: Checkout Code
@@ -353,6 +361,7 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - changes
+      - nested-list
       - build-and-test
       - integration-test
       - integration-smoke
@@ -390,6 +399,7 @@ jobs:
         COMMIT: ${{ github.sha }}
         BRANCH: ${{ github.ref_name }}
         RESULT_CHANGES: ${{ needs.changes.result }}
+        RESULT_NESTED_LIST: ${{ needs.nested-list.result }}
         RESULT_BUILD_AND_TEST: ${{ needs.build-and-test.result }}
         RESULT_INTEGRATION_TEST: ${{ needs.integration-test.result }}
         RESULT_INTEGRATION_SMOKE: ${{ needs.integration-smoke.result }}
@@ -407,6 +417,7 @@ jobs:
           -branch "$BRANCH" \
           -out provenance.json \
           -job "changes=$RESULT_CHANGES" \
+          -job "nested-list=$RESULT_NESTED_LIST" \
           -job "build-and-test=$RESULT_BUILD_AND_TEST" \
           -job "integration-test=$RESULT_INTEGRATION_TEST" \
           -job "integration-smoke=$RESULT_INTEGRATION_SMOKE" \
