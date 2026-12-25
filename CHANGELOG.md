@@ -7,16 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-25
+
 ### Changed
 
 - The quickstart, external-consumer and deployment example programs
   (`monolith` and the four `remote` processes) now log to stderr instead of
-  discarding their logs, so running them shows what the framework is doing.
+  discarding their logs, so running them shows what the framework is doing
+  (#276).
 - The PR review service (`services/prreview`) now declares its dependency
   interfaces in the packages that use them: `worker` and `receiver` define
   the store, queue, GitHub, engine, AI and tenant interfaces they call, and
   the `store`, `queue`, `githubauth`, `engine`, `ai` and `tenants` packages
-  export only concrete types. No behaviour change.
+  export only concrete types. No behaviour change (#277).
 
 ## [0.17.1] - 2026-12-23
 
