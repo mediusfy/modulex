@@ -300,9 +300,11 @@ func partitionGlobs(patterns []string) (valid, invalid []string) {
 // semantics. Returns path.ErrBadPattern if the pattern is malformed.
 //
 // Matching is delegated to doublestar, whose matcher is linear in the
-// input. Tenants control both the patterns and, through the PR diff, the
-// paths, so an exponential matcher would be a remotely triggerable DoS
-// (#181; see TestMatchProtectedPath_PathologicalGlobTerminates).
+// input. The hand-rolled matcher it replaced cost O(n^k) for k "**"
+// segments (about 6s at k=7 on a 40-segment path, an hour near k=10).
+// Tenants control both the patterns and, through the PR diff, the paths,
+// so that was a remotely triggerable DoS (#181; see
+// TestMatchProtectedPath_PathologicalGlobTerminates).
 func matchProtectedPath(pattern, name string) (bool, error) {
 	return doublestar.Match(pattern, name)
 }

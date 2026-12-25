@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -284,10 +285,9 @@ func TestDiscover_GitDirtyDetection(t *testing.T) {
 	}
 }
 
-// TestDiscoverContext_CanceledSkipsGitStatus checks that DiscoverContext
-// does not run `git status` on an ended ctx: the repository is still found,
-// and Dirty reads false as for any other git failure.
-func TestDiscoverContext_CanceledSkipsGitStatus(t *testing.T) {
+// TestDiscoverContext_CanceledReturnsError checks that a cancelled scan
+// returns ctx's error instead of reporting the worktree as clean.
+func TestDiscoverContext_CanceledReturnsError(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available on PATH")
 	}
@@ -305,12 +305,8 @@ func TestDiscoverContext_CanceledSkipsGitStatus(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	repo, err = DiscoverContext(ctx, root)
-	if err != nil {
-		t.Fatalf("DiscoverContext (canceled): %v", err)
-	}
-	if !repo.IsGitRepo || repo.Dirty {
-		t.Errorf("IsGitRepo, Dirty = %v, %v with a canceled ctx, want true, false", repo.IsGitRepo, repo.Dirty)
+	if _, err := DiscoverContext(ctx, root); !errors.Is(err, context.Canceled) {
+		t.Errorf("DiscoverContext error = %v, want context.Canceled", err)
 	}
 }
 

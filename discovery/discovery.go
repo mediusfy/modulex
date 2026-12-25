@@ -176,8 +176,9 @@ func Discover(root string) (Repository, error) {
 
 // DiscoverContext is Discover with a context that bounds the `git status`
 // call, so a caller such as an MCP request handler can cancel a scan of a
-// slow or very large worktree. When ctx ends first, Dirty is left false,
-// the same as for any other git failure.
+// slow or very large worktree. If ctx ends before the scan finishes,
+// DiscoverContext returns ctx's error, so a cancelled scan is never
+// mistaken for a clean worktree.
 func DiscoverContext(ctx context.Context, root string) (Repository, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -217,6 +218,9 @@ func DiscoverContext(ctx context.Context, root string) (Repository, error) {
 	}
 
 	isGitRepo, dirty := discoverGitStatus(ctx, absRoot)
+	if err := ctx.Err(); err != nil {
+		return Repository{}, fmt.Errorf("discovery: %w", err)
+	}
 
 	return Repository{
 		Root:             absRoot,
