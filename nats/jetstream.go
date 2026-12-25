@@ -49,6 +49,8 @@ const (
 	logKeyPanic             = "panic"
 	logKeyDecision          = "decision"
 	logKeyDeadLetterSubject = "dead_letter_subject"
+	logKeyBatchSize         = "batch_size"
+	logKeyWorkers           = "workers"
 
 	// defaultDurableMaxDeliver is the default maximum number of delivery
 	// attempts (including the first) JetStream makes for a message before

@@ -38,7 +38,11 @@ import (
 // When the subscription ends (ctx is cancelled or Close is called), fetched
 // messages whose handlers have not started are nacked at once so another
 // consumer can take them; handlers already running finish, and Close waits
-// for them.
+// for them. As with SubscribeDurable, a running handler sees its ctx
+// cancelled at that point and should wind down promptly.
+//
+// A WithDurableBatchSize below options.Workers is accepted but logged as a
+// warning, since such a subscription can never keep every worker busy.
 func (j *JetStreamEventBus) SubscribeDurableWithOptions(ctx context.Context, topic string, handler modulex.DurableHandler,
 	options workerpool.Options, opts ...modulex.DurableSubscribeOption) error {
 	if handler == nil {
@@ -50,6 +54,13 @@ func (j *JetStreamEventBus) SubscribeDurableWithOptions(ctx context.Context, top
 	processor, err := workerpool.New(options)
 	if err != nil {
 		return fmt.Errorf("failed to subscribe durably to %q: invalid worker options: %w", topic, err)
+	}
+	if j.durableBatchSize < options.Workers {
+		j.logger.WarnContext(ctx, "durable batch size is below the worker count; some workers will stay idle",
+			slog.String(logKeyTopic, topic),
+			slog.Int(logKeyBatchSize, j.durableBatchSize),
+			slog.Int(logKeyWorkers, options.Workers),
+		)
 	}
 	if err := j.subscribeDurable(ctx, topic, handler, processor, opts); err != nil {
 		// Nothing was ever submitted, so Close returns at once; WithoutCancel
@@ -96,7 +107,10 @@ func (j *JetStreamEventBus) concurrentDurableConsumeLoop(ctx context.Context, st
 
 		ka.add(msgs)
 		for i, msg := range msgs {
-			if !j.submitDurableMessage(ctx, topic, consumerName, msg, handler, processor, ka) {
+			// msgs[i] was not accepted, so it and every later message are
+			// still pending and are handed back; earlier ones belong to
+			// the pool, which resolves or hands back each of them.
+			if !j.trySubmitDurableMessage(ctx, topic, consumerName, msg, handler, processor, ka) {
 				ka.handBack(msgs[i:]...)
 				return
 			}
@@ -104,10 +118,10 @@ func (j *JetStreamEventBus) concurrentDurableConsumeLoop(ctx context.Context, st
 	}
 }
 
-// submitDurableMessage hands msg to processor. It reports false when the
-// pool did not accept it (ctx ended while waiting for capacity, or the pool
+// trySubmitDurableMessage hands msg to processor and reports whether the
+// pool accepted it. It reports false when the pool did not accept it (ctx ended while waiting for capacity, or the pool
 // is closed); the caller then hands msg and the rest of its batch back.
-func (j *JetStreamEventBus) submitDurableMessage(ctx context.Context, topic, consumerName string, msg *nats.Msg,
+func (j *JetStreamEventBus) trySubmitDurableMessage(ctx context.Context, topic, consumerName string, msg *nats.Msg,
 	handler modulex.DurableHandler, processor *workerpool.Processor, ka *inflightKeepAlive) bool {
 	_, err := processor.Submit(ctx, func(context.Context) error {
 		// A task dequeued after the subscription ended never runs its

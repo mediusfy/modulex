@@ -3,6 +3,7 @@ package nats_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/internal/eventbustest"
 	natsadapter "github.com/mediusfy/modulex/nats"
 	"github.com/mediusfy/modulex/workerpool"
 )
@@ -158,13 +160,14 @@ func TestJetStreamEventBus_SubscribeDurableWithOptions_AckDecisions(t *testing.T
 }
 
 // Messages fetched while every worker is busy wait in the batch without
-// being redelivered, however long they wait.
+// being redelivered, however long they wait: each handler outlives AckWait,
+// and the last queued message waits several AckWait periods.
 func TestJetStreamEventBus_SubscribeDurableWithOptions_NoRedeliveryWhileQueued(t *testing.T) {
 	const ackWait = 500 * time.Millisecond
 	js := newJetStream(t)
 	topic := durableTestSubject(t, js)
-	eb := newDurableBus(t, js, natsadapter.WithDurableAckWait(ackWait), natsadapter.WithDurableBatchSize(4))
-	payloads := []string{"a", "b", "c", "d"}
+	eb := newDurableBus(t, js, natsadapter.WithDurableAckWait(ackWait), natsadapter.WithDurableBatchSize(3))
+	payloads := []string{"a", "b", "c"}
 	for _, p := range payloads {
 		require.NoError(t, eb.Publish(context.Background(), topic, []byte(p)))
 	}
@@ -177,10 +180,10 @@ func TestJetStreamEventBus_SubscribeDurableWithOptions_NoRedeliveryWhileQueued(t
 		mu.Lock()
 		seen = append(seen, fmt.Sprintf("%s#%d", dm.Payload, dm.DeliveryCount))
 		mu.Unlock()
-		time.Sleep(4 * ackWait / 5)
+		time.Sleep(3 * ackWait / 2)
 		return modulex.Ack
 	}
-	subscribeConcurrent(t, eb, topic, "queued", workerpool.Options{Workers: 2}, handler)
+	subscribeConcurrent(t, eb, topic, "queued", workerpool.Options{Workers: 1}, handler)
 	// A competing loop gives an expired message somewhere to go.
 	subscribeDurable(t, eb, topic, "queued", handler)
 
@@ -246,4 +249,31 @@ func TestJetStreamEventBus_SubscribeDurableWithOptions_HandsBackOnCancel(t *test
 
 	closeWithin(t, eb, 5*time.Second, "Close must not time out while a handler is in flight")
 	assert.True(t, finished.Load(), "Close must wait for the running handler")
+}
+
+// A batch size below the worker count is allowed but logged, since such a
+// subscription can never keep every worker busy.
+func TestJetStreamEventBus_SubscribeDurableWithOptions_WarnsOnSmallBatch(t *testing.T) {
+	tests := []struct {
+		name      string
+		batchSize int
+		workers   int
+		wantWarn  bool
+	}{
+		{name: "batch below workers", batchSize: 2, workers: 4, wantWarn: true},
+		{name: "batch equal to workers", batchSize: 4, workers: 4},
+	}
+	js := newJetStream(t)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logBuf eventbustest.SyncBuffer
+			eb := newDurableBus(t, js,
+				natsadapter.WithJetStreamLogger(slog.New(slog.NewTextHandler(&logBuf, nil))),
+				natsadapter.WithDurableBatchSize(tt.batchSize),
+			)
+			topic := durableTestSubject(t, js)
+			subscribeConcurrent(t, eb, topic, "warn", workerpool.Options{Workers: tt.workers}, ackHandler)
+			assert.Equal(t, tt.wantWarn, strings.Contains(logBuf.String(), "batch size is below the worker count"), logBuf.String())
+		})
+	}
 }
