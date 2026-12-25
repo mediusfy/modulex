@@ -18,6 +18,59 @@ defaults:
     shell: bash
 
 jobs:
+  # changes decides which path-scoped jobs need to run and publishes the
+  # nested-module list (from the Makefile, so CI and `make` never drift).
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    outputs:
+      editors: ${{ steps.diff.outputs.editors }}
+      nested_modules: ${{ steps.nested.outputs.modules }}
+
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        fetch-depth: 0
+
+    # editors/ changes in roughly 1% of commits, and its tests are
+    # self-contained (the real-server e2e tests only run with MODULEX_E2E=1),
+    # so the ~2.5 minute Editor Plugins job runs only when editors/ or this
+    # workflow changed. Anything unexpected (first push, missing base) runs it.
+    - name: Diff against base
+      id: diff
+      env:
+        EVENT: ${{ github.event_name }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        BEFORE: ${{ github.event.before }}
+      run: |
+        if [ "$EVENT" = "pull_request" ]; then
+          range="origin/$BASE_REF...HEAD"
+        elif [ -n "$BEFORE" ] && ! [[ "$BEFORE" =~ ^0+$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+          range="$BEFORE..HEAD"
+        else
+          echo "editors=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if ! files=$(git diff --name-only "$range"); then
+          echo "editors=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if grep -qE '^(editors/|\.github/workflows/ci\.yml$)' <<<"$files"; then
+          echo "editors=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "editors=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: List nested modules
+      id: nested
+      # Read NESTED_MODULES straight from the Makefile so CI and
+      # `make check-nested-modules` can never drift apart.
+      run: |
+        mods=$(make -s --no-print-directory --eval='ci-print-nested: ; @echo $(NESTED_MODULES)' ci-print-nested)
+        json=$(printf '%s\n' $mods | jq -Rnc '[inputs | select(length > 0)]')
+        echo "modules=$json" >> "$GITHUB_OUTPUT"
+
   build-and-test:
     name: Build & Test (${{ matrix.os }}, Go ${{ matrix.go }})
     runs-on: ${{ matrix.os }}
@@ -51,14 +104,30 @@ jobs:
           exit 1
         fi
 
-    - name: Build Code
-      run: go build -v ./...
-
-    - name: Run Vet
-      run: go vet ./...
-
+    # No separate `go build` or `go vet` here: `go test` compiles every
+    # package (coverage mode includes packages without tests), and the Lint
+    # job runs govet. The integration/ package builds and smoke-tests every
+    # entry point; it runs once in the Integration Smoke job, not per leg.
     - name: Run Tests
-      run: go test -v -race -count=1 -coverprofile=coverage.out ./...
+      run: go test -race -count=1 -coverprofile=coverage.out $(go list ./... | grep -v '/integration$')
+
+  integration-smoke:
+    name: Integration Smoke (entry points)
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+      with:
+        go-version: '1.26.x'
+        # The harness builds nested-module entry points too.
+        cache-dependency-path: '**/go.sum'
+
+    - name: Build and smoke-test every entry point
+      run: make test-integration
 
   integration-test:
     name: Integration Tests (RabbitMQ)
@@ -208,8 +277,13 @@ jobs:
       run: ./scripts/check-changelog.sh "origin/${{ github.event.pull_request.base.ref }}" "${{ github.event.pull_request.head.sha }}"
 
   nested-modules:
-    name: Nested Go Modules
+    name: Nested Go Module (${{ matrix.module }})
     runs-on: ubuntu-latest
+    needs: changes
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.changes.outputs.nested_modules) }}
 
     steps:
     - name: Checkout Code
@@ -219,16 +293,24 @@ jobs:
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
       with:
         go-version: '1.26.x'
+        # Key the module cache on this module's go.sum, not the root's,
+        # so its dependencies are restored instead of downloaded each run.
+        cache-dependency-path: ${{ matrix.module }}/go.sum
 
     # Root-module go build/test never descends into the nested modules
     # (tools/*, examples/external-consumer, services/prreview); this is
-    # the only CI job that compiles and tests them.
-    - name: Verify nested modules are tidy and build/test cleanly
-      run: make check-nested-modules
+    # the only CI job that compiles and tests them. One leg per module
+    # (from NESTED_MODULES in the Makefile), so they run in parallel.
+    - name: Verify module is tidy and builds/tests cleanly
+      # Same commands as `make check-nested-modules`, for this module only.
+      working-directory: ${{ matrix.module }}
+      run: go mod tidy -diff && go build ./... && go test ./...
 
   editor-plugins:
     name: Editor Plugins
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.editors == 'true'
 
     steps:
     - name: Checkout Code
@@ -238,6 +320,8 @@ jobs:
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: '22'
+        cache: npm
+        cache-dependency-path: editors/vscode/package-lock.json
 
     - name: VSCode extension unit tests
       working-directory: editors/vscode
@@ -250,6 +334,11 @@ jobs:
       with:
         distribution: temurin
         java-version: '21'
+        cache: gradle
+        cache-dependency-path: |
+          editors/intellij/*.gradle*
+          editors/intellij/gradle.lockfile
+          editors/intellij/gradle/wrapper/gradle-wrapper.properties
 
     - name: IntelliJ plugin tests
       working-directory: editors/intellij
@@ -261,6 +350,7 @@ jobs:
     needs:
       - build-and-test
       - integration-test
+      - integration-smoke
       - lint
       - vuln
       - consumer-boundary
@@ -296,6 +386,7 @@ jobs:
         BRANCH: ${{ github.ref_name }}
         RESULT_BUILD_AND_TEST: ${{ needs.build-and-test.result }}
         RESULT_INTEGRATION_TEST: ${{ needs.integration-test.result }}
+        RESULT_INTEGRATION_SMOKE: ${{ needs.integration-smoke.result }}
         RESULT_LINT: ${{ needs.lint.result }}
         RESULT_VULN: ${{ needs.vuln.result }}
         RESULT_CONSUMER_BOUNDARY: ${{ needs.consumer-boundary.result }}
@@ -311,6 +402,7 @@ jobs:
           -out provenance.json \
           -job "build-and-test=$RESULT_BUILD_AND_TEST" \
           -job "integration-test=$RESULT_INTEGRATION_TEST" \
+          -job "integration-smoke=$RESULT_INTEGRATION_SMOKE" \
           -job "lint=$RESULT_LINT" \
           -job "vuln=$RESULT_VULN" \
           -job "consumer-boundary=$RESULT_CONSUMER_BOUNDARY" \
