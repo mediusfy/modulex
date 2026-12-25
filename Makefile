@@ -54,7 +54,7 @@ ci-tidy:
 	go mod tidy -diff
 
 ci-fmt:
-	@out="$$(gofmt -s -l .)"; \
+	@out="$$(gofmt -s -l .)" || exit $$?; \
 	if [ -n "$$out" ]; then \
 		echo "code is not formatted. Run make fmt"; \
 		echo "$$out"; \
