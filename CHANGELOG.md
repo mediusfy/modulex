@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   API compatibility, CHANGELOG check and the nested modules), for use when
   GitHub Actions is backed up. `make -k ci` reports every failing check.
 
+- `nats.EventBus.SubscribeWithOptions` runs core NATS handlers on a
+  bounded `workerpool` (up to `Workers` at once, `QueueCapacity` waiting),
+  matching the Watermill and RabbitMQ adapters. Handler errors and panics
+  are still logged; `Close` waits for accepted handlers.
+
+- `verify.PlanForModules(changedFiles, modules)` maps changed files to
+  focused checks using the Go modules `discovery.Discover` found on disk
+  instead of the hardcoded `tools/`, `services/` convention. `modulex agent
+  verify` now uses it.
+
 - `nats.JetStreamEventBus.SubscribeDurableWithOptions` runs up to
   `workerpool.Options.Workers` durable handlers at once for one
   subscription (ADR-0034 item 4). Ordering within the subscription is

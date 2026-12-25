@@ -15,6 +15,7 @@ import (
 	"github.com/mediusfy/modulex/internal/busshutdown"
 	"github.com/mediusfy/modulex/internal/handlerpanic"
 	"github.com/mediusfy/modulex/internal/subscope"
+	"github.com/mediusfy/modulex/workerpool"
 )
 
 const (
@@ -41,6 +42,10 @@ type EventBus struct {
 	// JetStreamEventBus.durableWG and rabbitmq.EventBus's active/stopped
 	// bookkeeping).
 	handlersWG sync.WaitGroup
+
+	// processors are the worker pools of SubscribeWithOptions
+	// subscriptions, closed by Close once every handler has finished.
+	processors []*workerpool.Processor
 }
 
 // Option configures an EventBus during construction.
@@ -107,6 +112,51 @@ func (n *EventBus) Publish(ctx context.Context, topic string, payload []byte) er
 // create a consumer Close has no further opportunity to wait for or clean
 // up.
 func (n *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.EventHandler) error {
+	return n.subscribe(ctx, topic, handler, nil)
+}
+
+// SubscribeWithOptions is Subscribe with opt-in bounded concurrent
+// processing: up to options.Workers handlers run at once for this
+// subscription, and up to options.QueueCapacity messages wait for a free
+// worker. Processing order is not guaranteed when Workers is greater than
+// one.
+//
+// Core NATS has no acknowledgement or redelivery, so the pool changes only
+// where handlers run, not delivery semantics: handler errors and panics are
+// logged as with Subscribe. When the pool is full, the subscription's
+// delivery goroutine waits for room, and further messages accumulate in the
+// NATS client's pending buffer for this subscription. Once that buffer's
+// limits are reached the client drops messages and reports a slow consumer
+// (nats.ErrSlowConsumer) through the connection's error handler, so size
+// Workers and QueueCapacity for the expected rate.
+//
+// When the subscription ends (ctx is cancelled or Close is called), messages
+// already accepted by the pool still run; Close waits for them, bounded by
+// its ctx. See Subscribe for how ctx governs the subscription's lifetime.
+func (n *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handler modulex.EventHandler, options workerpool.Options) error {
+	if handler == nil {
+		return fmt.Errorf("failed to subscribe to %s: %w", topic, modulex.ErrHandlerNil)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	processor, err := workerpool.New(options)
+	if err != nil {
+		return fmt.Errorf("failed to subscribe to %s: invalid worker options: %w", topic, err)
+	}
+	if err := n.subscribe(ctx, topic, handler, processor); err != nil {
+		// Nothing was ever submitted, so Close returns at once; WithoutCancel
+		// keeps ctx's values without letting its cancellation cut that short.
+		_ = processor.Close(context.WithoutCancel(ctx))
+		return err
+	}
+	return nil
+}
+
+// subscribe registers the NATS subscription. A nil processor runs handler on
+// the subscription's own delivery goroutine; a non-nil one runs it on the
+// pool, which this EventBus closes once the subscription ends.
+func (n *EventBus) subscribe(ctx context.Context, topic string, handler modulex.EventHandler, processor *workerpool.Processor) error {
 	if handler == nil {
 		return fmt.Errorf("failed to subscribe to %s: %w", topic, modulex.ErrHandlerNil)
 	}
@@ -137,19 +187,13 @@ func (n *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 		}
 		n.handlersWG.Add(1)
 		n.subsMu.Unlock()
-		defer n.handlersWG.Done()
 
-		msgCtx := messageContext(subCtx, msg)
-		// handlerpanic.Recover converts a panicking handler into an error so
-		// it is reported through the same "handler error" log line as any
-		// other handler failure, instead of a separate log shape — see the
-		// package doc comment's acknowledge-and-log policy note.
-		if err := handlerpanic.Recover(func() error { return handler(msgCtx, msg.Data) }); err != nil {
-			n.logger.ErrorContext(msgCtx, "handler error",
-				slog.String(logKeyTopic, topic),
-				slog.Any(logKeyError, err),
-			)
+		if processor == nil {
+			defer n.handlersWG.Done()
+			n.handle(subCtx, topic, handler, msg)
+			return
 		}
+		n.submit(subCtx, topic, handler, msg, processor)
 	})
 	if err != nil {
 		cancel()
@@ -158,6 +202,9 @@ func (n *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 
 	n.subs = append(n.subs, sub)
 	n.cancels = append(n.cancels, cancel)
+	if processor != nil {
+		n.processors = append(n.processors, processor)
+	}
 
 	// The subscription lives until Close or until ctx ends. Unsubscribe
 	// when ctx ends, rather than keep delivering messages to handlers whose
@@ -172,12 +219,52 @@ func (n *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 		n.subsMu.Unlock()
 		if !closed {
 			subscope.NoteStopped(ctx, n.logger, slog.String(logKeyTopic, topic))
+			if processor != nil {
+				// Let accepted handlers finish, then stop the workers.
+				// A callback still in flight finds the pool closed and
+				// logs the drop.
+				_ = processor.Close(context.WithoutCancel(ctx))
+			}
 		}
 	})
 	// Close unregisters the callback, so a closed bus is not kept reachable
 	// by a long-lived ctx (stop's bool result is not needed).
 	n.cancels = append(n.cancels, func() { stop() })
 	return nil
+}
+
+// handle runs handler for msg and logs its error or panic.
+func (n *EventBus) handle(subCtx context.Context, topic string, handler modulex.EventHandler, msg *nats.Msg) {
+	msgCtx := messageContext(subCtx, msg)
+	// handlerpanic.Recover converts a panicking handler into an error so
+	// it is reported through the same "handler error" log line as any
+	// other handler failure, instead of a separate log shape — see the
+	// package doc comment's acknowledge-and-log policy note.
+	if err := handlerpanic.Recover(func() error { return handler(msgCtx, msg.Data) }); err != nil {
+		n.logger.ErrorContext(msgCtx, "handler error",
+			slog.String(logKeyTopic, topic),
+			slog.Any(logKeyError, err),
+		)
+	}
+}
+
+// submit hands msg to processor, waiting for room. The handlersWG slot taken
+// by the caller is released when the handler finishes, or at once if the pool
+// does not accept msg (the subscription ended while waiting for room); core
+// NATS cannot redeliver it, so that drop is logged.
+func (n *EventBus) submit(subCtx context.Context, topic string, handler modulex.EventHandler, msg *nats.Msg, processor *workerpool.Processor) {
+	_, err := processor.Submit(subCtx, func(context.Context) error {
+		defer n.handlersWG.Done()
+		n.handle(subCtx, topic, handler, msg)
+		return nil
+	})
+	if err != nil {
+		n.handlersWG.Done()
+		n.logger.WarnContext(subCtx, "worker pool did not accept message; core NATS cannot redeliver it",
+			slog.String(logKeyTopic, topic),
+			slog.Any(logKeyError, err),
+		)
+	}
 }
 
 // messageContext returns the subscriber context enriched with any trace context
@@ -204,8 +291,10 @@ func (n *EventBus) Close(ctx context.Context) error {
 	n.closed = true
 	subs := append([]*nats.Subscription(nil), n.subs...)
 	cancels := append([]context.CancelFunc(nil), n.cancels...)
+	processors := append([]*workerpool.Processor(nil), n.processors...)
 	n.subs = nil
 	n.cancels = nil
+	n.processors = nil
 	n.subsMu.Unlock()
 
 	for _, sub := range subs {
@@ -215,7 +304,15 @@ func (n *EventBus) Close(ctx context.Context) error {
 		cancel()
 	}
 
-	return busshutdown.WaitGroup(ctx, &n.handlersWG, "nats")
+	err := busshutdown.WaitGroup(ctx, &n.handlersWG, "nats")
+	// Close starts each pool's shutdown even when ctx has expired: the pool
+	// then finishes its accepted tasks and stops its workers in the
+	// background. Once the wait above succeeded every task is done, so
+	// these return at once.
+	for _, p := range processors {
+		_ = p.Close(ctx)
+	}
+	return err
 }
 
 var (
