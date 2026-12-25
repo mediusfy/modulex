@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   API compatibility, CHANGELOG check and the nested modules), for use when
   GitHub Actions is backed up. `make -k ci` reports every failing check.
 
+- `discovery.DiscoverContext(ctx, root)` bounds the `git status` call that
+  `Discover` makes and returns ctx's error if the scan is cancelled. The MCP
+  server passes each request's context through.
+
 ### Changed
 
 - The root package's `modulex.go` is split into files by concern
@@ -26,6 +30,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   formatter; `golangci-lint fmt ./...` fixes violations. Existing files were
   reformatted to match, and `CODING_STANDARDS.md` now shows the module's
   real import path.
+
+### Fixed
+
+- `httpx.Serve` now closes connections still open when graceful shutdown
+  runs past its timeout, instead of leaving them and their handlers running
+  after the task has ended.
+- The PR review worker releases its lease, and the webhook receiver clears
+  its duplicate-delivery record, even when the request's context has already
+  ended. Before, a review cut short by its deadline blocked the retry until
+  the lease expired, and a webhook GitHub hung up on had its redelivery
+  dropped as a duplicate.
 
 ## [0.17.2] - 2026-12-25
 

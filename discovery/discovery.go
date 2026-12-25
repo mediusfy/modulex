@@ -217,8 +217,8 @@ func DiscoverContext(ctx context.Context, root string) (Repository, error) {
 		return Repository{}, fmt.Errorf("discovery: scanning for CI workflows: %w", err)
 	}
 
-	isGitRepo, dirty := discoverGitStatus(ctx, absRoot)
-	if err := ctx.Err(); err != nil {
+	isGitRepo, dirty, err := discoverGitStatus(ctx, absRoot)
+	if err != nil {
 		return Repository{}, fmt.Errorf("discovery: %w", err)
 	}
 
@@ -613,19 +613,22 @@ func discoverTools(names []string) []ToolStatus {
 // (git missing from PATH, or a non-functional .git directory such as a
 // test fixture's bare os.Mkdir(".git")), discoverGitStatus still reports
 // IsGitRepo: true (a .git entry is present) but leaves Dirty at its zero
-// value (false) rather than failing discovery as a whole.
-func discoverGitStatus(ctx context.Context, root string) (isGitRepo, dirty bool) {
-	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
-		return false, false
+// value (false) rather than failing discovery as a whole, unless the
+// failure came from ctx ending, which is returned as an error.
+func discoverGitStatus(ctx context.Context, root string) (isGitRepo, dirty bool, err error) {
+	if _, statErr := os.Stat(filepath.Join(root, ".git")); statErr != nil {
+		return false, false, nil
 	}
 
-	gitPath, err := exec.LookPath("git")
-	if err != nil {
-		return true, false
+	gitPath, lookErr := exec.LookPath("git")
+	if lookErr != nil {
+		return true, false, nil
 	}
-	out, err := exec.CommandContext(ctx, gitPath, "-C", root, "status", "--porcelain").Output()
-	if err != nil {
-		return true, false
+	out, runErr := exec.CommandContext(ctx, gitPath, "-C", root, "status", "--porcelain").Output()
+	if runErr != nil {
+		// Only a failure caused by ctx is an error: a result that finished
+		// just as ctx ended is still a valid result.
+		return true, false, ctx.Err()
 	}
-	return true, len(strings.TrimSpace(string(out))) > 0
+	return true, len(strings.TrimSpace(string(out))) > 0, nil
 }
