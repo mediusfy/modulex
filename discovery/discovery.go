@@ -168,8 +168,17 @@ var wellKnownInstructionNames = map[string]bool{
 // Discover never mutates the repository and never executes a discovered
 // binary or Make target; it only reads files, walks directories, checks
 // PATH, and (for dirty-worktree detection only) runs `git status
-// --porcelain`.
+// --porcelain`. That command runs without a deadline; use DiscoverContext
+// to bound or cancel it.
 func Discover(root string) (Repository, error) {
+	return DiscoverContext(context.Background(), root)
+}
+
+// DiscoverContext is Discover with a context that bounds the `git status`
+// call, so a caller such as an MCP request handler can cancel a scan of a
+// slow or very large worktree. When ctx ends first, Dirty is left false,
+// the same as for any other git failure.
+func DiscoverContext(ctx context.Context, root string) (Repository, error) {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return Repository{}, fmt.Errorf("discovery: resolving root %q: %w", root, err)
@@ -207,7 +216,7 @@ func Discover(root string) (Repository, error) {
 		return Repository{}, fmt.Errorf("discovery: scanning for CI workflows: %w", err)
 	}
 
-	isGitRepo, dirty := discoverGitStatus(absRoot)
+	isGitRepo, dirty := discoverGitStatus(ctx, absRoot)
 
 	return Repository{
 		Root:             absRoot,
@@ -601,7 +610,7 @@ func discoverTools(names []string) []ToolStatus {
 // test fixture's bare os.Mkdir(".git")), discoverGitStatus still reports
 // IsGitRepo: true (a .git entry is present) but leaves Dirty at its zero
 // value (false) rather than failing discovery as a whole.
-func discoverGitStatus(root string) (isGitRepo, dirty bool) {
+func discoverGitStatus(ctx context.Context, root string) (isGitRepo, dirty bool) {
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
 		return false, false
 	}
@@ -610,7 +619,7 @@ func discoverGitStatus(root string) (isGitRepo, dirty bool) {
 	if err != nil {
 		return true, false
 	}
-	out, err := exec.CommandContext(context.Background(), gitPath, "-C", root, "status", "--porcelain").Output()
+	out, err := exec.CommandContext(ctx, gitPath, "-C", root, "status", "--porcelain").Output()
 	if err != nil {
 		return true, false
 	}

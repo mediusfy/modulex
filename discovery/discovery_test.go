@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -280,6 +281,36 @@ func TestDiscover_GitDirtyDetection(t *testing.T) {
 				t.Errorf("Dirty = %v, want %v after modifying a tracked file", repo.Dirty, tt.wantDirtyAt1)
 			}
 		})
+	}
+}
+
+// TestDiscoverContext_CanceledSkipsGitStatus checks that DiscoverContext
+// does not run `git status` on an ended ctx: the repository is still found,
+// and Dirty reads false as for any other git failure.
+func TestDiscoverContext_CanceledSkipsGitStatus(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available on PATH")
+	}
+	root := t.TempDir()
+	runGit(t, root, "init")
+	writeFile(t, root, "untracked.txt", "dirty\n")
+
+	repo, err := DiscoverContext(context.Background(), root)
+	if err != nil {
+		t.Fatalf("DiscoverContext: %v", err)
+	}
+	if !repo.Dirty {
+		t.Fatal("Dirty = false with a live ctx, want true for an untracked file")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	repo, err = DiscoverContext(ctx, root)
+	if err != nil {
+		t.Fatalf("DiscoverContext (canceled): %v", err)
+	}
+	if !repo.IsGitRepo || repo.Dirty {
+		t.Errorf("IsGitRepo, Dirty = %v, %v with a canceled ctx, want true, false", repo.IsGitRepo, repo.Dirty)
 	}
 }
 

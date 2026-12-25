@@ -1,6 +1,9 @@
 package mcpserver
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestDiscoverRepository(t *testing.T) {
 	tests := []struct {
@@ -10,7 +13,7 @@ func TestDiscoverRepository(t *testing.T) {
 		{
 			name: "valid root with a go.mod",
 			run: func(t *testing.T) {
-				out, err := discoverRepository("../..")
+				out, err := discoverRepository(context.Background(), "../..")
 				if err != nil {
 					t.Fatalf("discoverRepository() error = %v", err)
 				}
@@ -22,7 +25,7 @@ func TestDiscoverRepository(t *testing.T) {
 		{
 			name: "nonexistent root",
 			run: func(t *testing.T) {
-				_, err := discoverRepository("/does/not/exist/at/all")
+				_, err := discoverRepository(context.Background(), "/does/not/exist/at/all")
 				if err == nil {
 					t.Fatal("discoverRepository() error = nil, want an error for a nonexistent root")
 				}
@@ -31,7 +34,7 @@ func TestDiscoverRepository(t *testing.T) {
 		{
 			name: "empty root defaults to dot",
 			run: func(t *testing.T) {
-				out, err := discoverRepository("")
+				out, err := discoverRepository(context.Background(), "")
 				if err != nil {
 					t.Fatalf("discoverRepository() error = %v", err)
 				}

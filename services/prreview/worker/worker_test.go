@@ -511,3 +511,44 @@ func TestHandleTaskForReviewedHead(t *testing.T) {
 		})
 	}
 }
+
+// ctxJobs is a JobStore whose calls fail on an ended ctx, as a networked
+// store would.
+type ctxJobs struct{ *store.Memory }
+
+func (j ctxJobs) Mutate(ctx context.Context, key store.JobKey, mutate func(store.Job) store.Job) (store.Job, error) {
+	if err := ctx.Err(); err != nil {
+		return store.Job{}, err
+	}
+	return j.Memory.Mutate(ctx, key, mutate)
+}
+
+func (j ctxJobs) Get(ctx context.Context, key store.JobKey) (store.Job, error) {
+	if err := ctx.Err(); err != nil {
+		return store.Job{}, err
+	}
+	return j.Memory.Get(ctx, key)
+}
+
+// TestHandleReleasesLeaseAfterDeadline checks that a review cut short by
+// its task ctx still releases the lease, so the queue's retry is not
+// blocked until the lease TTL expires.
+func TestHandleReleasesLeaseAfterDeadline(t *testing.T) {
+	f := newFixture("")
+	f.w.Jobs = ctxJobs{f.mem}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.reviewer.during = cancel
+	f.reviewer.err = context.Canceled
+
+	if err := f.w.Handle(ctx, req()); err == nil {
+		t.Fatal("Handle error = nil, want the review's ctx error")
+	}
+	job, err := f.mem.Get(context.Background(), key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != store.StatusIdle || job.LeaseOwner != "" {
+		t.Fatalf("lease not released after the ctx ended: %+v", job)
+	}
+}

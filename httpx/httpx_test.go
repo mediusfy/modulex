@@ -301,6 +301,62 @@ func TestServe(t *testing.T) {
 	}
 }
 
+// TestServeForceClosesAfterShutdownTimeout checks that a request still
+// running when the shutdown timeout ends has its connection closed, rather
+// than being left open with its handler running after the task has ended.
+func TestServeForceClosesAfterShutdownTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close())
+
+	started := make(chan struct{})
+	handlerDone := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
+		defer close(handlerDone)
+		close(started)
+		<-r.Context().Done()
+	})
+	server := &http.Server{Addr: addr, Handler: mux}
+
+	manager := newTestManager(t)
+	handle, err := httpx.Serve(context.Background(), manager, "slow-server", server, 50*time.Millisecond)
+	require.NoError(t, err)
+
+	clientErr := make(chan error, 1)
+	go func() {
+		client := &http.Client{Timeout: 5 * time.Second}
+		resp, err := client.Get("http://" + addr + "/slow")
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		clientErr <- err
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("slow handler never started")
+	}
+
+	// StopModules reports the task's graceful-shutdown failure.
+	require.Error(t, manager.StopModules(context.Background()))
+	require.ErrorContains(t, handle.Wait(), "graceful shutdown failed")
+
+	select {
+	case <-handlerDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("handler still running after the shutdown timeout")
+	}
+	select {
+	case err := <-clientErr:
+		assert.Error(t, err, "the open request should see its connection closed")
+	case <-time.After(3 * time.Second):
+		t.Fatal("client request still open after the shutdown timeout")
+	}
+}
+
 // TestServeIgnoresCallerContextCancellation proves the fix for M8: the ctx
 // passed into Serve (typically a short, bounded context such as the
 // caller's Init/Start timeout) no longer controls the server's shutdown.

@@ -51,6 +51,7 @@
 package mcpserver
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -117,14 +118,14 @@ func resolveRoot(root string) string {
 	return root
 }
 
-// resolveTools runs discovery.Discover(root) and returns its Tools field,
+// resolveTools runs discovery.DiscoverContext(ctx, root) and returns its Tools field,
 // the []discovery.ToolStatus that verify.Run uses to gate a
 // CheckSpec.RequiredTool. Used by run_verification; review_diff discovers
 // the repository itself (it needs the whole discovery.Repository, not just
 // Tools).
-func resolveTools(root string) ([]discovery.ToolStatus, error) {
+func resolveTools(ctx context.Context, root string) ([]discovery.ToolStatus, error) {
 	resolvedRoot := resolveRoot(root)
-	repo, err := discovery.Discover(resolvedRoot)
+	repo, err := discovery.DiscoverContext(ctx, resolvedRoot)
 	if err != nil {
 		return nil, fmt.Errorf("mcpserver: discover %q: %w", resolvedRoot, err)
 	}

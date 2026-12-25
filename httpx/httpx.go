@@ -195,25 +195,16 @@ func ReadinessHandler(p modulex.ReadinessProvider, opts ...HandlerOption) http.H
 // Serve starts an HTTP server within a modulex.TaskSpawner and manages
 // graceful shutdown.
 //
-// Serve binds the listener synchronously, before returning, mirroring the
-// grpc package's pattern of requiring an already-bound net.Listener (see
-// grpc.NewServer's doc comment): server.ListenAndServe performs its bind
-// internally, inside the spawned task's goroutine, so without this a bind
-// failure (e.g. "address already in use") would only surface later, as a
-// task error collected when modulex.Manager.StopModules drains task
-// errors — by which point Manager.StartModules may already have reported
-// success even though nothing is actually listening. Binding here instead
-// means a bind failure is returned directly from this call.
+// Serve binds the listener before it returns, so a bind failure such as
+// "address already in use" is returned from this call rather than surfacing
+// later as a task error after StartModules has reported success.
 //
-// Shutdown is driven solely by taskCtx, the long-lived context the
-// spawner's Go hands to the spawned task (cancelled only when the spawner
-// itself shuts the task down, e.g. via Manager.StopModules) — not by ctx,
-// the context passed into this call. ctx is typically a short, bounded
-// context such as the caller's Init/Start timeout; shutting the server
-// down when that context's deadline passes (as a prior version of this
-// function did, by also selecting on ctx.Done()) would stop the server
-// right after startup completes instead of letting it run for the task's
-// full lifetime.
+// The server runs until taskCtx, the context the spawner gives the task,
+// is cancelled (for example by Manager.StopModules). ctx only bounds the
+// bind and the spawn: it is usually a short Init/Start context, so its
+// deadline must not stop the server. When the task stops, Serve waits up
+// to shutdownTimeout for in-flight requests, then closes any connections
+// still open and reports the graceful shutdown as failed.
 func Serve(ctx context.Context, spawner modulex.TaskSpawner, name string, server *http.Server,
 	shutdownTimeout time.Duration) (*modulex.TaskHandle, error) {
 	if spawner == nil {
@@ -248,22 +239,18 @@ func Serve(ctx context.Context, spawner modulex.TaskSpawner, name string, server
 		case <-taskCtx.Done():
 		}
 
-		// Detach shutdown context from cancellation using context.WithoutCancel,
-		// ensuring in-flight requests can finish during the shutdown timeout
-		// window. Derive from taskCtx, not the outer ctx: taskCtx is the
-		// context modulex.Manager.Go actually runs this task under, and it
-		// already carries this task's own tracer span (re-attached from ctx's
-		// span context by the manager before this function ever runs — see
-		// Manager.Go) plus the manager's task-lifecycle cancellation
-		// generation. The outer ctx is a different, unrelated context tree
-		// (typically the caller's Init/Start context) with no such span of
-		// its own; deriving from it instead would leave server.Shutdown's
-		// spans and logs orphaned from this task's span for the whole
-		// shutdown window.
+		// taskCtx is already cancelled; keep its values (the task's tracer
+		// span) but not its cancellation, so requests get the full window.
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(taskCtx), shutdownTimeout)
 		defer cancel()
 
 		shutdownErr := server.Shutdown(shutdownCtx)
+		if shutdownErr != nil {
+			// Shutdown gave up at the deadline but leaves the connections
+			// it was waiting on open, with their handlers still running.
+			// Close them so the task does not leak them past its own end.
+			_ = server.Close()
+		}
 
 		if err := <-serveErrCh; err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("httpx: server exited: %w", err)
