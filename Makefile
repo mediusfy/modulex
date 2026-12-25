@@ -1,7 +1,8 @@
-.PHONY: deps test test-arch test-integration fmt lint lint-nested build vuln check-consumer-boundary check-module-boundary check-api-compat check-changelog check-nested-modules release publish-godev proto-gen help
+.PHONY: ci ci-tidy ci-fmt ci-test deps test test-arch test-integration fmt lint lint-nested build vuln check-consumer-boundary check-module-boundary check-api-compat check-changelog check-nested-modules release publish-godev proto-gen help
 
 help:
 	@echo "Available targets:"
+	@echo "  ci                      - Run every check the CI workflow runs (use make -k ci to see all failures)"
 	@echo "  deps                    - Download Go module dependencies"
 	@echo "  test                    - Run go test"
 	@echo "  test-arch               - Run go test -race ./..."
@@ -22,6 +23,44 @@ help:
 
 deps:
 	go mod download
+
+# ci runs locally the checks that .github/workflows/ci.yml runs, for when
+# GitHub Actions is backed up. Each prerequisite matches one CI step, in
+# this order:
+#   ci-tidy, ci-fmt, ci-test     Build & Test (one leg: the local Go only,
+#                                not the ubuntu/macOS x 1.26.x/stable matrix)
+#   test-integration             Integration Smoke
+#   lint                         Lint (root + nested modules; uses whatever
+#                                golangci-lint is installed, CI pins v2.12.2)
+#   vuln                         Vulnerability Scan
+#   check-consumer-boundary      Consumer Dependency Boundary
+#   check-module-boundary        Module Boundary Analyzer
+#   check-api-compat             API Compatibility Report (advisory)
+#   check-changelog              CHANGELOG.md Check (diff vs origin/main)
+#   check-nested-modules         Nested Go Module matrix
+# Not covered: the RabbitMQ integration tests run inside ci-test but skip
+# unless a broker is reachable at RABBITMQ_URL (default localhost:5672),
+# and the Editor Plugins job (needs Node and Java; run npm test in
+# editors/vscode and ./gradlew test in editors/intellij by hand when
+# editors/ changed). make stops at the first failure; make -k ci runs
+# every check and reports all failures.
+ci: ci-tidy ci-fmt ci-test test-integration lint vuln check-consumer-boundary check-module-boundary check-api-compat check-changelog check-nested-modules
+	@echo "ok: every CI check passed locally"
+
+ci-tidy:
+	go mod tidy -diff
+
+ci-fmt:
+	@out="$$(gofmt -s -l .)"; \
+	if [ -n "$$out" ]; then \
+		echo "code is not formatted. Run make fmt"; \
+		echo "$$out"; \
+		exit 1; \
+	fi
+
+# Same as CI's Run Tests step: integration/ runs once, in test-integration.
+ci-test:
+	go test -race -count=1 $$(go list ./... | grep -v '/integration$$')
 
 test:
 	go test -v ./...

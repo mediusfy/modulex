@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `make ci` runs locally the checks the CI workflow runs (tidy, formatting,
+  race tests, integration smoke, lint, govulncheck, the boundary checks,
+  API compatibility, CHANGELOG check and the nested modules), for use when
+  GitHub Actions is backed up. `make -k ci` reports every failing check.
+
 ## [0.17.2] - 2026-12-25
 
 ### Changed
