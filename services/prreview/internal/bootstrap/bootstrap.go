@@ -62,7 +62,7 @@ type Store interface {
 	Mutate(ctx context.Context, key store.JobKey, mutate func(store.Job) store.Job) (store.Job, error)
 	Get(ctx context.Context, key store.JobKey) (store.Job, error)
 	// Add and Total are the worker's per-installation usage ledger (MOD-87).
-	Add(ctx context.Context, installationID int64, reviews, tokens int64) error
+	Add(ctx context.Context, installationID, reviews, tokens int64) error
 	Total(ctx context.Context, installationID int64) (store.Usage, error)
 }
 

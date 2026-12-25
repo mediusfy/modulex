@@ -30,7 +30,7 @@ type JobStore interface {
 // Ledger aggregates usage per installation (MOD-87).
 type Ledger interface {
 	// Add records a completed review's usage for an installation.
-	Add(ctx context.Context, installationID int64, reviews, tokens int64) error
+	Add(ctx context.Context, installationID, reviews, tokens int64) error
 	// Total returns the installation's aggregate usage.
 	Total(ctx context.Context, installationID int64) (store.Usage, error)
 }
