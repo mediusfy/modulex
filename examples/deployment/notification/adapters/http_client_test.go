@@ -9,10 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex/examples/deployment/notification/adapters"
-	"github.com/mediusfy/modulex/examples/deployment/notification/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/mediusfy/modulex/examples/deployment/notification/adapters"
+	"github.com/mediusfy/modulex/examples/deployment/notification/service"
 )
 
 func TestNewHTTPClientRejectsBadBaseURL(t *testing.T) {

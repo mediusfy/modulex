@@ -4,9 +4,10 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/mediusfy/modulex/examples/deployment/notification"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/mediusfy/modulex/examples/deployment/notification"
 )
 
 func TestNewRemoteModule(t *testing.T) {

@@ -6,8 +6,9 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/mediusfy/modulex/examples/deployment/notification/service"
 	"github.com/stretchr/testify/assert"
+
+	"github.com/mediusfy/modulex/examples/deployment/notification/service"
 )
 
 func TestNotificationServiceSend(t *testing.T) {

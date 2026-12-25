@@ -11,11 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex"
-	"github.com/mediusfy/modulex/httpx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
+
+	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/httpx"
 )
 
 func TestMain(m *testing.M) {

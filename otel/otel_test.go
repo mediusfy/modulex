@@ -8,8 +8,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/mediusfy/modulex"
-	modulexotel "github.com/mediusfy/modulex/otel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -18,6 +16,9 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	nooptrace "go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/goleak"
+
+	"github.com/mediusfy/modulex"
+	modulexotel "github.com/mediusfy/modulex/otel"
 )
 
 func TestMain(m *testing.M) {

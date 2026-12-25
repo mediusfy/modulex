@@ -7,10 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex/internal/eventbustest"
-	natsadapter "github.com/mediusfy/modulex/nats"
 	"github.com/nats-io/nats-server/v2/test"
 	"github.com/nats-io/nats.go"
+
+	"github.com/mediusfy/modulex/internal/eventbustest"
+	natsadapter "github.com/mediusfy/modulex/nats"
 )
 
 // BenchmarkEventBus_Subscribe is core NATS's current delivery path:

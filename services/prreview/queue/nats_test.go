@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex/services/prreview/webhook"
 	"github.com/nats-io/nats-server/v2/server"
 	natsserver "github.com/nats-io/nats-server/v2/test"
 	"github.com/nats-io/nats.go"
 
 	natsadapter "github.com/mediusfy/modulex/nats"
+	"github.com/mediusfy/modulex/services/prreview/webhook"
 )
 
 // startJetStreamEmbeddedServer mirrors nats/jetstream_test.go's helper of

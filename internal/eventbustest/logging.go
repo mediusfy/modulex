@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex"
-	"github.com/mediusfy/modulex/apperrors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/apperrors"
 )
 
 func RunHandlerErrorLoggingTests(t *testing.T, newBus func(logger *slog.Logger) modulex.EventBus, topic string, timeout, logWait time.Duration) {

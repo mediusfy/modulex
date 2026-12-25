@@ -6,12 +6,12 @@ Condensed from [CODING_STANDARDS.md](../../CODING_STANDARDS.md) and [CONTRIBUTIN
 
 - Go `1.26.0` minimum (`go.mod`); CI builds and tests on `1.26.x` and `stable`, on Linux and macOS. `go mod tidy -diff` must be clean in the root module and in every nested module (`make check-nested-modules`).
 - Formatting: `gofmt -s` (CI fails on any file `gofmt -s -l .` lists). `make fmt` rewrites files.
-- Lint: golangci-lint v2 (`.golangci.yml`, CI pins `v2.12.2`) with `errcheck`, `govet`, `ineffassign`, `misspell`, `staticcheck`, `unused`, and formatters `gofmt`, `goimports`. `examples/` is excluded from linting. `make lint` silently skips when golangci-lint is not installed, so check that it actually ran.
-- Imports in three groups separated by a blank line: standard library, third party, this module (`github.com/mediusfy/modulex/...`).
+- Lint: golangci-lint v2 (`.golangci.yml`, CI pins `v2.12.2`) with `errcheck`, `govet`, `ineffassign`, `misspell`, `staticcheck`, `unused`, and formatters `gci`, `gofmt`, `goimports` (see `.golangci.yml` for the full linter list). `examples/` is excluded from linting. `make lint` fails if golangci-lint is not installed.
+- Imports in three groups separated by a blank line: standard library, third party, this module (`github.com/mediusfy/modulex/...`). `make lint` enforces it through the `gci` formatter; run `golangci-lint fmt ./...` to fix.
 
 ## Module layout
 
-- The root package `modulex` is the core: `Manager`, module wiring, supervised tasks, health and readiness. It must not import any adapter package (`nats`, `rabbitmq`, `watermill`, `otel`, `chi`, `httpx`, `grpc`); `make check-consumer-boundary` enforces this for `modulex.go`, `wire.go` and `diagnostics.go`.
+- The root package `modulex` is the core: `Manager`, module wiring, supervised tasks, health and readiness. It must not import any adapter package (`nats`, `rabbitmq`, `watermill`, `otel`, `chi`, `httpx`, `grpc`); `make check-consumer-boundary` enforces this for the whole root package.
 - Adapters and agent-support packages are separate, optional packages in this module. Executables and heavier tools are nested Go modules with their own `go.mod` (`tools/agentcli`, `tools/mcpserver`, `tools/modboundary`, `tools/provenanceci`, `tools/scaffold`, `examples/external-consumer`, `services/prreview`). A change to the root API must keep them building.
 - Feature modules (in `examples/` and in consumers) follow `domain/`, `ports/`, `service/`, `adapters/`, `module.go` (README "Directory Standards"). Features depend on each other's `ports/` only; `make check-module-boundary` enforces it on `examples/deployment`.
 - The public API is a compatibility surface ([COMPATIBILITY.md](../../COMPATIBILITY.md)). `make check-api-compat` reports changes since the latest tag; v0 minor releases may break it, but every break gets a `CHANGELOG.md` entry.

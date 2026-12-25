@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   API compatibility, CHANGELOG check and the nested modules), for use when
   GitHub Actions is backed up. `make -k ci` reports every failing check.
 
+### Changed
+
+- The root package's `modulex.go` is split into files by concern
+  (`lifecycle.go`, `tasks.go`, `registry.go`, `health.go`, `dag.go`,
+  `eventbus.go`, `interfaces.go`, `options.go`, `tracing.go`). No API or
+  behaviour change.
+- SonarCloud no longer analyses generated `*.pb.go` files.
+- `make lint` now enforces three import groups (standard library,
+  third-party, then `github.com/mediusfy/modulex/...`) with the `gci`
+  formatter; `golangci-lint fmt ./...` fixes violations. Existing files were
+  reformatted to match, and `CODING_STANDARDS.md` now shows the module's
+  real import path.
+
 ## [0.17.2] - 2026-12-25
 
 ### Changed

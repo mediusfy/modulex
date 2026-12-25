@@ -43,7 +43,8 @@ package and are released together.
 ## Lifecycle and Typed-Wiring API Guarantees
 
 This section makes the policy above concrete for the two APIs at the heart of
-every Modulex consumer: the `Manager` lifecycle state machine (`modulex.go`)
+every Modulex consumer: the `Manager` lifecycle state machine (`modulex.go`,
+`lifecycle.go`)
 and the typed-wiring helpers (`wire.go`: `Key[T]`, `Provide`, `Resolve`). It
 is the reference for deciding whether a proposed change to these APIs is a
 patch, minor, or major change once Modulex reaches v1.
