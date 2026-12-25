@@ -35,22 +35,26 @@ type Span interface {
 
 type noopSpanContext struct{}
 
-func (noopSpanContext) IsValid() bool { return false }
-
+func (noopSpanContext) IsValid() bool   { return false }
 func (noopSpanContext) TraceID() string { return "" }
-
-func (noopSpanContext) SpanID() string { return "" }
+func (noopSpanContext) SpanID() string  { return "" }
 
 type noopSpan struct{}
 
 // End is intentionally empty; a no-op span has nothing to finalize.
-func (noopSpan) End() {}
+func (noopSpan) End() {
+	// Nothing to finalize.
+}
 
 // RecordError is intentionally empty; a no-op span discards recorded errors.
-func (noopSpan) RecordError(err error) {}
+func (noopSpan) RecordError(err error) {
+	// Recorded errors are discarded.
+}
 
 // SetAttributes is intentionally empty; a no-op span discards attributes.
-func (noopSpan) SetAttributes(attrs map[string]any) {}
+func (noopSpan) SetAttributes(attrs map[string]any) {
+	// Attributes are discarded.
+}
 
 type noopTracer struct{}
 

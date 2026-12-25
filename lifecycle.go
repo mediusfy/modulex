@@ -75,9 +75,7 @@ func sortedModuleTimings(in map[string]time.Duration) []ModuleTiming {
 // next module.
 func (m *Manager) runPhase(
 	ctx context.Context,
-	phase string,
-	moduleSpanPrefix string,
-	action string,
+	phase, moduleSpanPrefix, action string,
 	ordered []Module,
 	runFn func(context.Context, Module) error,
 ) (count int, timings map[string]time.Duration, attempted bool, err error) {
@@ -310,7 +308,8 @@ func (m *Manager) StopModules(ctx context.Context) error {
 	m.state = StateStopping
 	// Cancel the task context while we still hold stateMu so that new Go calls
 	// are rejected and existing tasks receive cancellation before we release the
-	// shutdown gate.
+	// shutdown gate. Lock order is stateMu then taskMu, matching Go in
+	// tasks.go.
 	m.taskMu.Lock()
 	m.taskCancel()
 	m.taskMu.Unlock()
