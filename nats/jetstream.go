@@ -17,6 +17,7 @@ import (
 	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/internal/busshutdown"
 	"github.com/mediusfy/modulex/internal/subscope"
+	"github.com/mediusfy/modulex/workerpool"
 )
 
 // ErrJetStreamSubscribeUnsupported is returned by
@@ -311,6 +312,15 @@ func (j *JetStreamEventBus) Subscribe(context.Context, string, modulex.EventHand
 //
 // Dead-letter: see Acknowledgement above.
 func (j *JetStreamEventBus) SubscribeDurable(ctx context.Context, topic string, handler modulex.DurableHandler, opts ...modulex.DurableSubscribeOption) error {
+	return j.subscribeDurable(ctx, topic, handler, nil, opts)
+}
+
+// subscribeDurable is SubscribeDurable's implementation. A nil processor
+// runs the ordered, one-message-at-a-time pull loop; a non-nil one runs the
+// concurrent loop (see SubscribeDurableWithOptions), which owns processor
+// from then on and closes it when the loop exits. On an error return the
+// caller still owns processor.
+func (j *JetStreamEventBus) subscribeDurable(ctx context.Context, topic string, handler modulex.DurableHandler, processor *workerpool.Processor, opts []modulex.DurableSubscribeOption) error {
 	if handler == nil {
 		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, modulex.ErrHandlerNil)
 	}
@@ -391,7 +401,11 @@ func (j *JetStreamEventBus) SubscribeDurable(ctx context.Context, topic string, 
 
 	subscope.WarnIfBounded(ctx, j.logger, slog.String(logKeyTopic, topic), slog.String(logKeyConsumer, o.ConsumerName))
 	go func() {
-		j.durableConsumeLoop(subCtx, stream, topic, o.ConsumerName, sub, handler)
+		if processor != nil {
+			j.concurrentDurableConsumeLoop(subCtx, stream, topic, o.ConsumerName, sub, handler, processor)
+		} else {
+			j.durableConsumeLoop(subCtx, stream, topic, o.ConsumerName, sub, handler)
+		}
 		subscope.NoteStopped(ctx, j.logger, slog.String(logKeyTopic, topic), slog.String(logKeyConsumer, o.ConsumerName))
 	}()
 	return nil

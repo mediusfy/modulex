@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   API compatibility, CHANGELOG check and the nested modules), for use when
   GitHub Actions is backed up. `make -k ci` reports every failing check.
 
+- `nats.JetStreamEventBus.SubscribeDurableWithOptions` runs up to
+  `workerpool.Options.Workers` durable handlers at once for one
+  subscription (ADR-0034 item 4). Ordering within the subscription is
+  relaxed; acks still happen only after a handler returns, queued messages
+  are kept alive with in-progress acks, and unstarted messages are handed
+  back when the subscription ends. `SubscribeDurable` is unchanged.
+
 - `discovery.DiscoverContext(ctx, root)` bounds the `git status` call that
   `Discover` makes and returns ctx's error if the scan is cancelled. The MCP
   server passes each request's context through.
