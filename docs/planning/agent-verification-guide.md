@@ -129,14 +129,17 @@ this needs, so assume the most, not the least."
 The rule table is a reasonable mapping for this repository's actual layout,
 not an exhaustive or fully general solution:
 
-- A changed file inside a nested Go module other than the root module
-  (`examples/external-consumer/*.go`, `tools/modboundary/*.go`) is mapped
-  the same way as a root-module package directory (`go test
-  ./<dir>/...`), which is not necessarily a valid build target from the
-  root module's perspective, since those directories are separate Go
-  modules with their own `go.mod`. A future revision could consult
-  `discovery.Repository.Modules` to find the nearest enclosing module and
-  rewrite the command accordingly.
+- `PlanFor` recognizes nested Go modules by a fixed convention: every
+  direct child of `tools/` or `services/`, plus
+  `examples/external-consumer`. A changed file in one of them gets that
+  module's own `go -C <dir> test ./...` and `go -C <dir> vet ./...`. A new
+  nested module outside that convention is mapped as root-module code.
+  `PlanForModules(changedFiles, repo.Modules)` closes this gap: it takes the
+  modules `discovery.Discover` found from `go.mod` files on disk and maps
+  each file to its innermost enclosing module, wherever it lives.
+  `modulex agent verify` uses `PlanForModules`; the MCP
+  `recommend_verification` tool, which has no repository root, still uses
+  `PlanFor`.
 - The `examples/` rule identifies "the specific example's own tests" by
   taking the first path segment after `examples/`; it does not cross-check
   that segment against `discovery.Repository.CompositionRoots`.

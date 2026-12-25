@@ -231,9 +231,10 @@ func CheckGeneratedFiles(root string, c contract.Contract) ([]string, error) {
 }
 
 // Verify plans and runs verification checks for the baseRef...headRef diff:
-// changed files feed verify.PlanFor, whose focused checks run (plus the
-// repository's full gates when full is true, deduplicated by name — an
-// unmapped path's focused fallback IS the full gate set). Commands are
+// changed files feed verify.PlanForModules, with the modules discovery found,
+// whose focused checks run (plus the repository's full gates when full is
+// true, deduplicated by name — an unmapped path's focused fallback IS the
+// full gate set). Commands are
 // classified through discovery.ClassifyCommand with exactly
 // tools/mcpserver run_verification's posture: a mutating, destructive, or
 // approval-required command is never executed and reports
@@ -256,7 +257,7 @@ func Verify(ctx context.Context, root, baseRef, headRef string, allowNetwork, fu
 		return nil, fmt.Errorf("listing changed files %s...%s: %w", baseRef, headRef, err)
 	}
 
-	plan := verify.PlanFor(changed)
+	plan := verify.PlanForModules(changed, repo.Modules)
 	specs := plan.FocusedChecks
 	if full {
 		seen := make(map[string]bool, len(specs))

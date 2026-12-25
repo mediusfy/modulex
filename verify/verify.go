@@ -70,17 +70,13 @@
 // for this repository's actual layout, not an exhaustive or fully general
 // solution:
 //
-//   - A changed file inside a nested Go module other than the root module
-//     (examples/external-consumer/*, tools/*/*, services/*/*) is mapped to
-//     that module's own checks, run from the module's root via `go -C
-//     <dir>` (see nestedModuleDir). The nested-module set is a hardcoded
-//     convention — every direct child of tools/ or services/ plus
-//     examples/external-consumer — not discovered from go.mod files on
-//     disk, so a new nested module outside that convention would silently
-//     fall back to root-module mapping. A
-//     future revision could consult discovery.Repository.Modules instead;
-//     PlanFor's signature deliberately leaves room for that (see "Why
-//     PlanFor, not Plan" above) without requiring it today.
+//   - PlanFor recognizes nested Go modules by a hardcoded convention
+//     (every direct child of tools/ or services/ plus
+//     examples/external-consumer), mapped to that module's own checks run
+//     from its root via `go -C <dir>` (see nestedModuleDir). A new nested
+//     module outside that convention falls back to root-module mapping.
+//     PlanForModules takes the modules discovery.Discover found on disk
+//     instead and has no such gap; `modulex agent verify` uses it.
 //   - The examples/ rule identifies "the specific example's own tests" by
 //     taking the first path segment after examples/; it does not verify
 //     that segment is actually one of discovery.Repository.CompositionRoots.
@@ -93,6 +89,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mediusfy/modulex/discovery"
 	"github.com/mediusfy/modulex/provenance"
 )
 
@@ -249,9 +246,54 @@ func FullGates() []CheckSpec {
 // See the package doc comment for the reasoning behind this name (not
 // Plan), the focused/full distinction, and known gaps in the mapping rules.
 func PlanFor(changedFiles []string) Plan {
+	return conventionPlanner.plan(changedFiles)
+}
+
+// PlanForModules is PlanFor with the repository's Go modules supplied by the
+// caller, typically discovery.Repository.Modules: a changed file belongs to
+// the nested module whose directory is its longest enclosing Path, and that
+// module's checks run from its own root via `go -C`. Unlike PlanFor, it does
+// not assume which directories hold nested modules, so a module anywhere in
+// the tree is recognized and a directory without a go.mod is treated as part
+// of the root module. A module whose Path is "." (the root module) or is not
+// safe to put in a command is ignored. FullGates is unchanged.
+func PlanForModules(changedFiles []string, modules []discovery.GoModule) Plan {
+	dirs := make([]string, 0, len(modules))
+	for _, m := range modules {
+		dir := strings.TrimSuffix(strings.ReplaceAll(m.Path, "\\", "/"), "/")
+		if dir == "" || dir == "." || !isPathSafeForCommand(dir) {
+			continue
+		}
+		dirs = append(dirs, dir)
+	}
+	// Longest first, so a module nested inside another nested module wins.
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
+	return planner{nestedModuleDir: func(path string) string {
+		for _, dir := range dirs {
+			if strings.HasPrefix(path, dir+"/") {
+				return dir
+			}
+		}
+		return ""
+	}}.plan(changedFiles)
+}
+
+// planner maps changed files to checks. nestedModuleDir names the nested Go
+// module a path belongs to ("" for the root module); conventional marks the
+// hardcoded tools/, services/ convention PlanFor uses, under which a file
+// directly in tools/ or services/ belongs to no module at all.
+type planner struct {
+	nestedModuleDir func(path string) string
+	conventional    bool
+}
+
+// conventionPlanner is PlanFor's planner.
+var conventionPlanner = planner{nestedModuleDir: nestedModuleDir, conventional: true}
+
+func (p planner) plan(changedFiles []string) Plan {
 	var focused []CheckSpec
 	for _, f := range changedFiles {
-		focused = append(focused, focusedChecksForFile(f)...)
+		focused = append(focused, p.focusedChecksForFile(f)...)
 	}
 
 	return Plan{
@@ -269,7 +311,7 @@ func PlanFor(changedFiles []string) Plan {
 // Rules are evaluated in order, first match wins; see the package doc's
 // "Known gaps" section for what this deliberately does not attempt to
 // handle precisely.
-func focusedChecksForFile(path string) []CheckSpec {
+func (p planner) focusedChecksForFile(path string) []CheckSpec {
 	path = strings.ReplaceAll(path, "\\", "/")
 
 	// A path containing shell-significant characters (or a "..' traversal
@@ -305,7 +347,7 @@ func focusedChecksForFile(path string) []CheckSpec {
 		}
 
 	case strings.HasPrefix(path, "examples/"):
-		return focusedChecksForExample(path)
+		return p.focusedChecksForExample(path)
 
 	case path == "go.mod" || path == "go.sum":
 		return []CheckSpec{
@@ -337,14 +379,14 @@ func focusedChecksForFile(path string) []CheckSpec {
 		}
 
 	case strings.HasSuffix(path, ".go"):
-		return focusedChecksForGoFile(path)
+		return p.focusedChecksForGoFile(path)
 
 	default:
 		// A non-.go file inside a nested Go module (its go.mod/go.sum, a
 		// script, testdata) still identifies that module as the changed
 		// unit: recommend the module's own checks rather than the full
 		// gates, which are root-module-only and would never exercise it.
-		if dir := nestedModuleDir(path); dir != "" {
+		if dir := p.nestedModuleDir(path); dir != "" {
 			return nestedModuleChecks(path, dir)
 		}
 		return fallbackToFullGates(path)
@@ -402,7 +444,7 @@ func nestedModuleChecks(path, dir string) []CheckSpec {
 // the path identifies one specific example directory, that example's own
 // tests. examples/external-consumer is its own Go module, so it gets
 // nestedModuleChecks instead of a root-module per-example test pattern.
-func focusedChecksForExample(path string) []CheckSpec {
+func (p planner) focusedChecksForExample(path string) []CheckSpec {
 	checks := []CheckSpec{
 		{
 			Name:         "build-examples",
@@ -413,7 +455,7 @@ func focusedChecksForExample(path string) []CheckSpec {
 		},
 	}
 
-	if nested := nestedModuleDir(path); nested != "" {
+	if nested := p.nestedModuleDir(path); nested != "" {
 		return append(checks, nestedModuleChecks(path, nested)...)
 	}
 	rest := strings.TrimPrefix(path, "examples/")
@@ -435,11 +477,11 @@ func focusedChecksForExample(path string) []CheckSpec {
 // scoped to that package; a file directly at the repository root (e.g.
 // "modulex.go", no "/" in path) gets go test/go vet scoped to the root
 // package.
-func focusedChecksForGoFile(path string) []CheckSpec {
-	if dir := nestedModuleDir(path); dir != "" {
+func (p planner) focusedChecksForGoFile(path string) []CheckSpec {
+	if dir := p.nestedModuleDir(path); dir != "" {
 		return nestedModuleChecks(path, dir)
 	}
-	if strings.HasPrefix(path, "tools/") || strings.HasPrefix(path, "services/") {
+	if p.conventional && (strings.HasPrefix(path, "tools/") || strings.HasPrefix(path, "services/")) {
 		// A .go file directly under tools/ or services/ (no subdirectory)
 		// belongs to no root-module package — every child of those
 		// directories is its own module — so a root-module `./tools/...`

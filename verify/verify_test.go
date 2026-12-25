@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mediusfy/modulex/discovery"
 	"github.com/mediusfy/modulex/provenance"
 )
 
@@ -357,5 +358,51 @@ func TestPlanFor_ToolsFileOutsideNestedModuleFallsBackToFullGates(t *testing.T) 
 				}
 			}
 		})
+	}
+}
+
+func TestPlanForModules_UsesDiscoveredModules(t *testing.T) {
+	modules := []discovery.GoModule{
+		{Path: ".", ModulePath: "example.com/root"},
+		{Path: "plugins/alpha", ModulePath: "example.com/alpha"},
+		{Path: "plugins/alpha/inner", ModulePath: "example.com/inner"},
+		{Path: "tools/agentcli", ModulePath: "example.com/agentcli"},
+		{Path: "bad;dir", ModulePath: "example.com/bad"},
+	}
+	tests := []struct {
+		name        string
+		changed     string
+		wantCommand string
+		notCommand  string
+	}{
+		{name: "module outside the tools/services convention", changed: "plugins/alpha/alpha.go", wantCommand: "go -C plugins/alpha test ./..."},
+		{name: "innermost module wins", changed: "plugins/alpha/inner/x.go", wantCommand: "go -C plugins/alpha/inner test ./...", notCommand: "go -C plugins/alpha test ./..."},
+		{name: "non-go file in a discovered module", changed: "plugins/alpha/go.sum", wantCommand: "go -C plugins/alpha vet ./..."},
+		{name: "conventional module still found when discovered", changed: "tools/agentcli/agentcli.go", wantCommand: "go -C tools/agentcli test ./..."},
+		{name: "tools file outside any module is root-module code", changed: "tools/helper.go", wantCommand: "go test ./tools/...", notCommand: "make build"},
+		{name: "directory without go.mod under services is root-module code", changed: "services/foo/foo.go", wantCommand: "go test ./services/...", notCommand: "go -C services/foo test ./..."},
+		{name: "unsafe module path is ignored", changed: "bad;dir/x.go", wantCommand: "make build"},
+		{name: "prefix match needs a path separator", changed: "plugins/alphabet/x.go", wantCommand: "go test ./plugins/...", notCommand: "go -C plugins/alpha test ./..."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plan := PlanForModules([]string{tt.changed}, modules)
+			if !containsCommand(plan.FocusedChecks, tt.wantCommand) {
+				t.Errorf("PlanForModules(%q) focused checks lack %q: %+v", tt.changed, tt.wantCommand, plan.FocusedChecks)
+			}
+			if tt.notCommand != "" && containsCommand(plan.FocusedChecks, tt.notCommand) {
+				t.Errorf("PlanForModules(%q) focused checks unexpectedly contain %q: %+v", tt.changed, tt.notCommand, plan.FocusedChecks)
+			}
+			if len(plan.FullGates) != len(FullGates()) {
+				t.Errorf("PlanForModules must always carry the full gates")
+			}
+		})
+	}
+}
+
+func TestPlanForModules_NoModulesTreatsEverythingAsRoot(t *testing.T) {
+	plan := PlanForModules([]string{"tools/agentcli/agentcli.go"}, nil)
+	if !containsCommand(plan.FocusedChecks, "go test ./tools/...") {
+		t.Errorf("with no discovered nested modules, tools/ code is root-module code: %+v", plan.FocusedChecks)
 	}
 }

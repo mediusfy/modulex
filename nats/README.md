@@ -29,7 +29,13 @@ if err != nil {
 - `Publish` maps directly to `conn.Publish(topic, payload)`.
 - `Subscribe` creates a NATS subscription and adapts incoming messages to the
   generic `modulex.EventHandler` signature.
-- `Close` unsubscribes all registered subscriptions.
+- `SubscribeWithOptions` is `Subscribe` with a bounded `workerpool`: up to
+  `Workers` handlers run at once and `QueueCapacity` messages wait; order is
+  not guaranteed with more than one worker. When the pool is full the
+  subscription's pending buffer fills, and past its limits the NATS client
+  drops messages and reports a slow consumer.
+- `Close` unsubscribes all registered subscriptions and waits for running
+  handlers, including those accepted by a worker pool.
 
 ## Testing
 
