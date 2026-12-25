@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex/watermill"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.uber.org/goleak"
+
+	"github.com/mediusfy/modulex/watermill"
 )
 
 func TestMain(m *testing.M) {

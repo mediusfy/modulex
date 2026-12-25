@@ -4,9 +4,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/mediusfy/modulex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/mediusfy/modulex"
 )
 
 type typedConfigTestConfig struct {

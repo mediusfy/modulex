@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	gochi "github.com/go-chi/chi/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/mediusfy/modulex"
 	modulexchi "github.com/mediusfy/modulex/chi"
@@ -19,8 +21,6 @@ import (
 	"github.com/mediusfy/modulex/examples/deployment/notification/adapters"
 	"github.com/mediusfy/modulex/examples/deployment/notification/ports"
 	"github.com/mediusfy/modulex/examples/deployment/notification/service"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // TestComposition wires the notification and consumer modules the way each

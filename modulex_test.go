@@ -14,13 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex"
-	"github.com/mediusfy/modulex/mocks"
-	watermilladapter "github.com/mediusfy/modulex/watermill"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
+
+	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/mocks"
+	watermilladapter "github.com/mediusfy/modulex/watermill"
 )
 
 func TestMain(m *testing.M) {

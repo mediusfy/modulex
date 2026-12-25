@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `eventbus.go`, `interfaces.go`, `options.go`, `tracing.go`). No API or
   behaviour change.
 - SonarCloud no longer analyses generated `*.pb.go` files.
+- `make lint` now enforces three import groups (standard library,
+  third-party, then `github.com/mediusfy/modulex/...`) with the `gci`
+  formatter; `golangci-lint fmt ./...` fixes violations. Existing files were
+  reformatted to match, and `CODING_STANDARDS.md` now shows the module's
+  real import path.
 
 ## [0.17.2] - 2026-12-25
 

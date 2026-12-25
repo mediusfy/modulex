@@ -1,8 +1,9 @@
 package main
 
 import (
-	"github.com/mediusfy/modulex/tools/modboundary"
 	"golang.org/x/tools/go/analysis/singlechecker"
+
+	"github.com/mediusfy/modulex/tools/modboundary"
 )
 
 func main() {

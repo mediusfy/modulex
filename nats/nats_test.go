@@ -10,15 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex"
-	"github.com/mediusfy/modulex/internal/eventbustest"
-	natsadapter "github.com/mediusfy/modulex/nats"
 	"github.com/nats-io/nats-server/v2/server"
 	natsserver "github.com/nats-io/nats-server/v2/test"
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
+
+	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/internal/eventbustest"
+	natsadapter "github.com/mediusfy/modulex/nats"
 )
 
 func TestMain(m *testing.M) {

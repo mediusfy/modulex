@@ -13,12 +13,11 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/mediusfy/modulex"
-	modulexgrpc "github.com/mediusfy/modulex/grpc"
-
 	"github.com/mediusfy/modulex/examples/deployment/notification/adapters"
 	"github.com/mediusfy/modulex/examples/deployment/notification/notificationpb"
 	"github.com/mediusfy/modulex/examples/deployment/notification/ports"
 	"github.com/mediusfy/modulex/examples/deployment/notification/service"
+	modulexgrpc "github.com/mediusfy/modulex/grpc"
 )
 
 // grpcErrorMapping maps the notification service's domain errors to gRPC

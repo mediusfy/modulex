@@ -10,9 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/mediusfy/modulex"
 )
 
 type lockedBuffer struct {

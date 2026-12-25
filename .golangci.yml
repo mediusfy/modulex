@@ -53,5 +53,14 @@ linters:
 
 formatters:
   enable:
+    - gci
     - gofmt
     - goimports
+  settings:
+    # Three import groups, per CODING_STANDARDS.md: standard library,
+    # third-party, then this module (nested modules included).
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/mediusfy/modulex)

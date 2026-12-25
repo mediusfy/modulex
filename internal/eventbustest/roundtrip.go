@@ -6,9 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/mediusfy/modulex"
 )
 
 func RunPublishSubscribeTests(t *testing.T, newBus func() modulex.EventBus, topic string, timeout time.Duration) {
