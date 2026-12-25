@@ -8,7 +8,7 @@ Modulex is a runtime lifecycle orchestrator and service registry for modular Go 
 
 ## Core (`github.com/mediusfy/modulex`, root package)
 
-- `modulex.go`: `Module`, `Manager`, registration, dependency graph and cycle detection, lifecycle, supervised tasks, health and readiness, sentinel errors.
+- `modulex.go`: sentinel errors, `LifecycleState`, `PanicPolicy`, the `Manager` struct, `NewManager` and its accessors. `options.go`: `ManagerOption` and the `With*` options. `interfaces.go`: `Module` and the optional module/registry interfaces. `eventbus.go`: `EventBus`, publisher/subscriber and durable-consumer contracts. `tracing.go`: the `Tracer` abstraction and its no-op. `registry.go`: module and service registration. `health.go`: health and readiness checks. `tasks.go`: supervised tasks (`Go`, `TaskHandle`, task error handling). `lifecycle.go`: `InitModules`, `StartModules`, `StopModules`, rollback and timings. `dag.go`: dependency sort, cycle detection and `ExportDAG`.
 - `wire.go`: typed service wiring. `typedconfig.go`: typed configuration. `diagnostics.go`: module graph and diagnostics output.
 - The core imports no adapter package (`make check-consumer-boundary`).
 

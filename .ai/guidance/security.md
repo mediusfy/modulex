@@ -18,7 +18,7 @@ Modulex is a public library plus agent tooling that reads repositories, applies 
 
 ## Library behaviour
 
-- A panicking handler or task must become an error, not a crash: EventBus adapters use `internal/handlerpanic.Recover`, and supervised tasks (`modulex.go`) and `workerpool` recover their own goroutines. New goroutine entry points need the same.
+- A panicking handler or task must become an error, not a crash: EventBus adapters use `internal/handlerpanic.Recover`, and supervised tasks (`tasks.go`) and `workerpool` recover their own goroutines. New goroutine entry points need the same.
 - Blocking operations take a context and respect cancellation; unbounded queues or goroutines are a denial-of-service bug (`workerpool` exists to bound them).
 
 ## Workflows
