@@ -164,43 +164,54 @@ func TestJetStreamEventBus_SubscribeDurableWithOptions_AckDecisions(t *testing.T
 // and the last queued message waits several AckWait periods.
 func TestJetStreamEventBus_SubscribeDurableWithOptions_NoRedeliveryWhileQueued(t *testing.T) {
 	const ackWait = 500 * time.Millisecond
-	js := newJetStream(t)
-	topic := durableTestSubject(t, js)
-	eb := newDurableBus(t, js, natsadapter.WithDurableAckWait(ackWait), natsadapter.WithDurableBatchSize(3))
-	payloads := []string{"a", "b", "c"}
-	for _, p := range payloads {
-		require.NoError(t, eb.Publish(context.Background(), topic, []byte(p)))
+	tests := []struct {
+		name     string
+		workers  int
+		payloads []string
+	}{
+		{name: "one worker, two messages queued behind it", workers: 1, payloads: []string{"a", "b", "c"}},
+		{name: "two workers, two messages queued behind them", workers: 2, payloads: []string{"a", "b", "c", "d"}},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			js := newJetStream(t)
+			topic := durableTestSubject(t, js)
+			eb := newDurableBus(t, js, natsadapter.WithDurableAckWait(ackWait), natsadapter.WithDurableBatchSize(len(tt.payloads)))
+			for _, p := range tt.payloads {
+				require.NoError(t, eb.Publish(context.Background(), topic, []byte(p)))
+			}
 
-	var (
-		mu   sync.Mutex
-		seen []string
-	)
-	handler := func(_ context.Context, dm modulex.DurableMessage) modulex.AckDecision {
-		mu.Lock()
-		seen = append(seen, fmt.Sprintf("%s#%d", dm.Payload, dm.DeliveryCount))
-		mu.Unlock()
-		time.Sleep(3 * ackWait / 2)
-		return modulex.Ack
+			var (
+				mu   sync.Mutex
+				seen []string
+			)
+			handler := func(_ context.Context, dm modulex.DurableMessage) modulex.AckDecision {
+				mu.Lock()
+				seen = append(seen, fmt.Sprintf("%s#%d", dm.Payload, dm.DeliveryCount))
+				mu.Unlock()
+				time.Sleep(3 * ackWait / 2)
+				return modulex.Ack
+			}
+			subscribeConcurrent(t, eb, topic, "queued", workerpool.Options{Workers: tt.workers}, handler)
+			// A competing loop gives an expired message somewhere to go.
+			subscribeDurable(t, eb, topic, "queued", handler)
+
+			waitAckFloor(t, js, topic, "queued", len(tt.payloads))
+			time.Sleep(2 * ackWait)
+
+			stream, err := js.StreamNameBySubject(topic)
+			require.NoError(t, err)
+			info, err := js.ConsumerInfo(stream, "queued")
+			require.NoError(t, err)
+			assert.Zero(t, info.NumRedelivered, "messages were redelivered while still owned")
+			mu.Lock()
+			defer mu.Unlock()
+			for _, s := range seen {
+				assert.True(t, strings.HasSuffix(s, "#1"), "redelivered: %v", seen)
+			}
+			assert.Len(t, seen, len(tt.payloads))
+		})
 	}
-	subscribeConcurrent(t, eb, topic, "queued", workerpool.Options{Workers: 1}, handler)
-	// A competing loop gives an expired message somewhere to go.
-	subscribeDurable(t, eb, topic, "queued", handler)
-
-	waitAckFloor(t, js, topic, "queued", len(payloads))
-	time.Sleep(2 * ackWait)
-
-	stream, err := js.StreamNameBySubject(topic)
-	require.NoError(t, err)
-	info, err := js.ConsumerInfo(stream, "queued")
-	require.NoError(t, err)
-	assert.Zero(t, info.NumRedelivered, "messages were redelivered while still owned")
-	mu.Lock()
-	defer mu.Unlock()
-	for _, s := range seen {
-		assert.True(t, strings.HasSuffix(s, "#1"), "redelivered: %v", seen)
-	}
-	assert.Len(t, seen, len(payloads))
 }
 
 // When the subscription ends, messages whose handlers never started go back
@@ -262,6 +273,7 @@ func TestJetStreamEventBus_SubscribeDurableWithOptions_WarnsOnSmallBatch(t *test
 	}{
 		{name: "batch below workers", batchSize: 2, workers: 4, wantWarn: true},
 		{name: "batch equal to workers", batchSize: 4, workers: 4},
+		{name: "batch above workers", batchSize: 8, workers: 4},
 	}
 	js := newJetStream(t)
 	for _, tt := range tests {

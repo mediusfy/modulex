@@ -119,8 +119,9 @@ func (j *JetStreamEventBus) concurrentDurableConsumeLoop(ctx context.Context, st
 }
 
 // trySubmitDurableMessage hands msg to processor and reports whether the
-// pool accepted it. It reports false when the pool did not accept it (ctx ended while waiting for capacity, or the pool
-// is closed); the caller then hands msg and the rest of its batch back.
+// pool accepted it. It reports false when ctx ended while waiting for
+// capacity or the pool is closed; the caller then hands msg and the rest of
+// its batch back.
 func (j *JetStreamEventBus) trySubmitDurableMessage(ctx context.Context, topic, consumerName string, msg *nats.Msg,
 	handler modulex.DurableHandler, processor *workerpool.Processor, ka *inflightKeepAlive) bool {
 	_, err := processor.Submit(ctx, func(context.Context) error {
