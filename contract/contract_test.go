@@ -303,22 +303,28 @@ func TestContract_Validate_ProtectedPathLimits(t *testing.T) {
 			c := validContract()
 			c.ProtectedPaths = tt.paths
 
-			err := c.Validate()
-			if !tt.wantErr {
-				if err != nil {
-					t.Fatalf("Validate() = %v, want nil for %d pattern(s) within the limits", err, len(tt.paths))
-				}
-				return
-			}
-			if err == nil {
-				t.Fatalf("Validate() = nil, want an error for %d pattern(s) exceeding a protected_paths limit", len(tt.paths))
-			}
-			for _, want := range tt.wantInMsg {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("error %q does not contain %q", err.Error(), want)
-				}
-			}
+			assertProtectedPathLimitErr(t, c.Validate(), len(tt.paths), tt.wantErr, tt.wantInMsg)
 		})
+	}
+}
+
+// assertProtectedPathLimitErr checks Validate's result for one
+// TestContract_Validate_ProtectedPathLimits row.
+func assertProtectedPathLimitErr(t *testing.T, err error, n int, wantErr bool, wantInMsg []string) {
+	t.Helper()
+	if !wantErr {
+		if err != nil {
+			t.Fatalf("Validate() = %v, want nil for %d pattern(s) within the limits", err, n)
+		}
+		return
+	}
+	if err == nil {
+		t.Fatalf("Validate() = nil, want an error for %d pattern(s) exceeding a protected_paths limit", n)
+	}
+	for _, want := range wantInMsg {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err.Error(), want)
+		}
 	}
 }
 
