@@ -352,6 +352,7 @@ jobs:
     name: Publish Provenance Artifact
     runs-on: ubuntu-latest
     needs:
+      - changes
       - build-and-test
       - integration-test
       - integration-smoke
@@ -388,6 +389,7 @@ jobs:
       env:
         COMMIT: ${{ github.sha }}
         BRANCH: ${{ github.ref_name }}
+        RESULT_CHANGES: ${{ needs.changes.result }}
         RESULT_BUILD_AND_TEST: ${{ needs.build-and-test.result }}
         RESULT_INTEGRATION_TEST: ${{ needs.integration-test.result }}
         RESULT_INTEGRATION_SMOKE: ${{ needs.integration-smoke.result }}
@@ -404,6 +406,7 @@ jobs:
           -commit "$COMMIT" \
           -branch "$BRANCH" \
           -out provenance.json \
+          -job "changes=$RESULT_CHANGES" \
           -job "build-and-test=$RESULT_BUILD_AND_TEST" \
           -job "integration-test=$RESULT_INTEGRATION_TEST" \
           -job "integration-smoke=$RESULT_INTEGRATION_SMOKE" \
