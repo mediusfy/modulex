@@ -68,6 +68,10 @@ jobs:
       # `make check-nested-modules` can never drift apart.
       run: |
         mods=$(make -s --no-print-directory --eval='ci-print-nested: ; @echo $(NESTED_MODULES)' ci-print-nested)
+        if [ -z "$mods" ]; then
+          echo "::error::NESTED_MODULES in the Makefile is empty or could not be read"
+          exit 1
+        fi
         json=$(printf '%s\n' $mods | jq -Rnc '[inputs | select(length > 0)]')
         echo "modules=$json" >> "$GITHUB_OUTPUT"
 
