@@ -82,7 +82,7 @@ if err != nil {
 }
 ```
 
-#### NATS JetStream Driver (publish-only)
+#### NATS JetStream Driver
 ```go
 import "github.com/mediusfy/modulex/nats"
 
@@ -94,13 +94,24 @@ if err != nil {
 }
 ```
 
-`JetStreamEventBus` is deliberately publish-only: `Subscribe` always returns
+`JetStreamEventBus.Subscribe` always returns
 `nats.ErrJetStreamSubscribeUnsupported`, since JetStream consumption needs
 substantially more configuration (durable vs ephemeral consumers, ack
 policies, delivery subjects, replay policy) than the `EventBus` interface's
-fire-and-forget `Subscribe` can express. Use it when a module only needs to
-publish (fire-and-confirm) to a JetStream stream; use the core NATS
-`EventBus` above, or a direct JetStream consumer, to consume messages.
+fire-and-forget `Subscribe` can express. Consume durably with
+`SubscribeDurable` (`modulex.DurableConsumer`: explicit ack, nack with
+backoff, dead-letter, replay policy), which resolves a subscription's
+messages in order. When messages are independent, `SubscribeDurableWithOptions`
+runs up to `workerpool.Options.Workers` handlers at once for one
+subscription, at the cost of that ordering:
+
+```go
+err := eb.SubscribeDurableWithOptions(ctx, "orders.created", handle,
+    workerpool.Options{Workers: 8, QueueCapacity: 8},
+    modulex.WithConsumerName("billing"))
+```
+
+See the [durable consumer operations guide](docs/planning/durable-consumer-operations-guide.md).
 
 #### RabbitMQ Driver
 ```go

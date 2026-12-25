@@ -43,6 +43,36 @@ moderate-volume stream. They are not tuned for every workload:
   deploys) should lower `WithDurableFetchWait`, accepting more idle-poll
   round-trips in exchange for faster shutdown.
 
+### Concurrent processing (`SubscribeDurableWithOptions`)
+
+`SubscribeDurable` runs one handler at a time per subscription and resolves
+a fetched batch in order. When messages are independent of each other,
+`SubscribeDurableWithOptions(ctx, topic, handler, workerpool.Options{...},
+opts...)` runs up to `Workers` handlers at once for one subscription, with
+up to `QueueCapacity` fetched messages waiting for a free worker. The
+[ADR-0034](../adr/adr-0034-bounded-message-processing-and-worker-pools.md)
+rules hold:
+
+- **Ordering is relaxed.** With `Workers > 1` a later message can be acked
+  before an earlier one, and a nacked message is redelivered behind
+  messages fetched after it. Keep `SubscribeDurable` for streams that rely
+  on order.
+- **No early acks.** A message is acked, nacked or dead-lettered only after
+  its handler returns, with the same decision handling, nack backoff,
+  max-deliver dead-lettering and panic recovery as `SubscribeDurable`.
+- **No redelivery while waiting.** Every fetched message that is queued or
+  running gets an in-progress ack every `AckWait/2`, so a full pool does not
+  push messages to a competing consumer. `AckWait` therefore only sets how
+  fast messages come back after the process dies.
+- **Backpressure.** The pull loop fetches its next batch only once the
+  current one has been handed to the pool. Set `WithDurableBatchSize` to at
+  least `Workers` (ideally `Workers + QueueCapacity`) so workers are not
+  left idle between fetches.
+- **Shutdown.** When the subscription's ctx ends or `Close` is called,
+  fetched messages whose handlers have not started are nacked at once for
+  another consumer; running handlers finish, and `Close` waits for them
+  (bounded by its ctx).
+
 ## Operational failure modes
 
 ### Broker unreachable / connection lost
@@ -131,5 +161,5 @@ At minimum, alert on:
 
 - [ADR-0033: Durable Consumer Integration via NATS JetStream](../adr/adr-0033-durable-consumer-jetstream.md) — the technology choice and semantic contract this guide operationalizes
 - [EventBus Capabilities Guide](./eventbus-capabilities-guide.md) — the `Publisher`/`Subscriber`/`DurableConsumer` interface design
-- `nats/jetstream.go`, `nats/jetstream_test.go` — implementation and integration tests (success, nack/redelivery, panic recovery, dead-letter, consumer-identity resumption, replay policy, cancellation, and shutdown are all covered)
+- `nats/jetstream.go`, `nats/jetstream_concurrent.go` and their tests — implementation and integration tests (success, nack/redelivery, panic recovery, dead-letter, consumer-identity resumption, replay policy, cancellation, and shutdown are all covered)
 - Jira MOD-57: Add a production-grade durable consumer integration
