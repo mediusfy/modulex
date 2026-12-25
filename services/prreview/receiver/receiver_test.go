@@ -2,6 +2,7 @@ package receiver
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"github.com/mediusfy/modulex/services/prreview/queue"
 	"github.com/mediusfy/modulex/services/prreview/ratelimit"
 	"github.com/mediusfy/modulex/services/prreview/store"
+	"github.com/mediusfy/modulex/services/prreview/webhook"
 )
 
 var secret = []byte("hooksecret")
@@ -207,5 +209,62 @@ func TestHandlerEnqueuesScopedIdentity(t *testing.T) {
 				t.Fatalf("unexpected task %+v", got)
 			}
 		})
+	}
+}
+
+// ctxDedup is a DedupStore whose Forget fails on an ended ctx, as a
+// networked store would.
+type ctxDedup struct{ *store.Memory }
+
+func (d ctxDedup) Forget(ctx context.Context, key string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return d.Memory.Forget(ctx, key)
+}
+
+// cancelingQueue cancels the request ctx and fails the first Enqueue, as
+// when GitHub hangs up mid-request, then accepts every later one.
+type cancelingQueue struct {
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (q *cancelingQueue) Enqueue(ctx context.Context, _ webhook.ReviewRequest) error {
+	q.calls++
+	if q.calls == 1 {
+		q.cancel()
+		return ctx.Err()
+	}
+	return nil
+}
+
+// TestHandlerForgetsDedupAfterCanceledEnqueue checks that an enqueue that
+// fails because the request ctx ended still clears the dedup record, so
+// GitHub's redelivery is reviewed instead of swallowed as a duplicate.
+func TestHandlerForgetsDedupAfterCanceledEnqueue(t *testing.T) {
+	h, _ := newHandler(100)
+	h.Dedup = ctxDedup{store.NewMemory()}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	q := &cancelingQueue{cancel: cancel}
+	h.Queue = q
+
+	body := []byte(prPayload)
+	send := func(ctx context.Context) int {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/webhook", bytes.NewReader(body))
+		req.Header.Set("X-Hub-Signature-256", sign(body))
+		req.Header.Set("X-GitHub-Event", "pull_request")
+		req.Header.Set("X-GitHub-Delivery", "d1")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	if code := send(ctx); code != http.StatusInternalServerError {
+		t.Fatalf("first delivery: code = %d, want %d", code, http.StatusInternalServerError)
+	}
+	if code := send(context.Background()); code != http.StatusAccepted {
+		t.Fatalf("redelivery: code = %d, want %d (dedup record should have been forgotten)", code, http.StatusAccepted)
 	}
 }

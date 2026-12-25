@@ -1,7 +1,9 @@
 package discovery
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -280,6 +282,31 @@ func TestDiscover_GitDirtyDetection(t *testing.T) {
 				t.Errorf("Dirty = %v, want %v after modifying a tracked file", repo.Dirty, tt.wantDirtyAt1)
 			}
 		})
+	}
+}
+
+// TestDiscoverContext_CanceledReturnsError checks that a cancelled scan
+// returns ctx's error instead of reporting the worktree as clean.
+func TestDiscoverContext_CanceledReturnsError(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available on PATH")
+	}
+	root := t.TempDir()
+	runGit(t, root, "init")
+	writeFile(t, root, "untracked.txt", "dirty\n")
+
+	repo, err := DiscoverContext(context.Background(), root)
+	if err != nil {
+		t.Fatalf("DiscoverContext: %v", err)
+	}
+	if !repo.Dirty {
+		t.Fatal("Dirty = false with a live ctx, want true for an untracked file")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := DiscoverContext(ctx, root); !errors.Is(err, context.Canceled) {
+		t.Errorf("DiscoverContext error = %v, want context.Canceled", err)
 	}
 }
 

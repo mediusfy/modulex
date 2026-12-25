@@ -461,11 +461,18 @@ func (w *Worker) complete(ctx context.Context, p *publication, req webhook.Revie
 	return nil
 }
 
+// releaseTimeout bounds the lease release that follows a failed review.
+const releaseTimeout = 5 * time.Second
+
 // releaseLease is a best-effort idle reset after a failure, so the task
 // queue's immediate retry is not blocked until the lease TTL expires.
 // Fenced by owner: a stale worker whose lease was taken over must not
 // wipe the takeover worker's active lease.
+// The review usually failed because ctx ended (the task deadline), so the
+// release runs on a ctx that outlives it.
 func (w *Worker) releaseLease(ctx context.Context, key store.JobKey, owner string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
 	if _, err := w.Jobs.Mutate(ctx, key, func(j store.Job) store.Job {
 		return store.ReleaseDecision(j, owner)
 	}); err != nil {

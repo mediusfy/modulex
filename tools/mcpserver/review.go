@@ -55,7 +55,7 @@ type ReviewDiffOut struct {
 // handling here.
 func reviewDiff(ctx context.Context, root, baseRef, headRef string, allowNetwork bool) (ReviewDiffOut, error) {
 	resolvedRoot := resolveRoot(root)
-	repo, err := discovery.Discover(resolvedRoot)
+	repo, err := discovery.DiscoverContext(ctx, resolvedRoot)
 	if err != nil {
 		return ReviewDiffOut{}, fmt.Errorf("mcpserver: discover %q: %w", resolvedRoot, err)
 	}

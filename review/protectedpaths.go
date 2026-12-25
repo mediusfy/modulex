@@ -299,22 +299,12 @@ func partitionGlobs(patterns []string) (valid, invalid []string) {
 // "docs/**/*.md"); every other segment gets "*" single-segment glob
 // semantics. Returns path.ErrBadPattern if the pattern is malformed.
 //
-// Matching is delegated to doublestar, whose matcher is linear in the input
-// rather than exponential. The hand-rolled segment recursion this replaced
-// re-explored the same (pattern, name) suffix pairs once per "**" split
-// point, so a pattern with k "**" segments cost O(n^k) — roughly 8x per
-// added "**". Measured against a 40-segment path: 11.6ms at k=4, 107ms at
-// k=5, 890ms at k=6 and 5.96s at k=7, putting k=8 near a minute and k=10
-// near an hour. Because prreview tenants control both protected_paths and
-// — through the PR diff — the paths being matched, that was a remotely
-// triggerable DoS against the review worker (#181); the same inputs now
-// resolve in microseconds (see
+// Matching is delegated to doublestar, whose matcher is linear in the
+// input. The hand-rolled matcher it replaced cost O(n^k) for k "**"
+// segments (about 6s at k=7 on a 40-segment path, an hour near k=10).
+// Tenants control both the patterns and, through the PR diff, the paths,
+// so that was a remotely triggerable DoS (#181; see
 // TestMatchProtectedPath_PathologicalGlobTerminates).
-//
-// doublestar.Match is a strict drop-in here: every "**" edge case
-// TestMatchProtectedPath pins (bare, leading, trailing, and zero-width
-// mid-pattern "**", plus the empty pattern and path.ErrBadPattern
-// reporting) behaves identically.
 func matchProtectedPath(pattern, name string) (bool, error) {
 	return doublestar.Match(pattern, name)
 }

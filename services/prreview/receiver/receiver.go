@@ -156,7 +156,12 @@ func (h *Handler) handle(r *http.Request) (status int, deliveryID string, err er
 	}
 
 	if err := h.Queue.Enqueue(ctx, req); err != nil {
-		if ferr := h.Dedup.Forget(ctx, dedupKey); ferr != nil {
+		// Enqueue often fails because the request ctx ended (GitHub hung
+		// up), so forget on a ctx that outlives it.
+		forgetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forgetTimeout)
+		ferr := h.Dedup.Forget(forgetCtx, dedupKey)
+		cancel()
+		if ferr != nil {
 			// Worst case the review waits out the dedup TTL; log loudly.
 			h.Log.ErrorContext(ctx, "dedup forget failed; redelivery will be swallowed until TTL",
 				logKeyError, ferr, logKeyDelivery, deliveryID)
@@ -168,6 +173,9 @@ func (h *Handler) handle(r *http.Request) (status int, deliveryID string, err er
 		logKeyPR, req.PRNumber, logKeySHA, req.HeadSHA, logKeyDelivery, deliveryID)
 	return http.StatusAccepted, deliveryID, nil
 }
+
+// forgetTimeout bounds the dedup Forget that follows a failed enqueue.
+const forgetTimeout = 5 * time.Second
 
 // bodyDedupKey derives the dedup store's key from the raw webhook body —
 // already verified against the HMAC signature by the time this is called —

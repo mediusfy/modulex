@@ -21,19 +21,19 @@ type DiscoverRepositoryOut struct {
 	Repository discovery.Repository `json:"repository"`
 }
 
-// discoverRepository wraps discovery.Discover. A discovery.Discover error
+// discoverRepository wraps discovery.DiscoverContext. A discovery error
 // (an invalid or inaccessible root path — a genuine caller mistake, not a
 // normal "nothing found" outcome) is returned as a real error so the MCP
 // client sees a tool-error result rather than an empty-looking Repository.
-func discoverRepository(root string) (DiscoverRepositoryOut, error) {
-	repo, err := discovery.Discover(resolveRoot(root))
+func discoverRepository(ctx context.Context, root string) (DiscoverRepositoryOut, error) {
+	repo, err := discovery.DiscoverContext(ctx, resolveRoot(root))
 	if err != nil {
 		return DiscoverRepositoryOut{}, fmt.Errorf("discover_repository: %w", err)
 	}
 	return DiscoverRepositoryOut{Repository: repo}, nil
 }
 
-func discoverRepositoryHandler(_ context.Context, _ *mcp.CallToolRequest, in DiscoverRepositoryIn) (*mcp.CallToolResult, DiscoverRepositoryOut, error) {
-	out, err := discoverRepository(in.Root)
+func discoverRepositoryHandler(ctx context.Context, _ *mcp.CallToolRequest, in DiscoverRepositoryIn) (*mcp.CallToolResult, DiscoverRepositoryOut, error) {
+	out, err := discoverRepository(ctx, in.Root)
 	return nil, out, err
 }

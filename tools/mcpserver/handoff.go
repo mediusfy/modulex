@@ -46,7 +46,7 @@ type CreateHandoffOut struct {
 func buildHandoffEnvelope(ctx context.Context, root, agentName string, verification []provenance.VerificationResult) (provenance.Envelope, error) {
 	resolvedRoot := resolveRoot(root)
 
-	repo, err := discovery.Discover(resolvedRoot)
+	repo, err := discovery.DiscoverContext(ctx, resolvedRoot)
 	if err != nil {
 		return provenance.Envelope{}, fmt.Errorf("create_handoff: discover %q: %w", resolvedRoot, err)
 	}

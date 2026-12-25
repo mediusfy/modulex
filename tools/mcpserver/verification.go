@@ -119,7 +119,7 @@ type RunVerificationOut struct {
 // documented gate list, not arbitrary caller-authored shell — the
 // classifier is defense in depth, not a substitute for that expectation.
 func runVerification(ctx context.Context, root string, checksIn []CheckSpecIn, allowNetwork bool) (RunVerificationOut, error) {
-	tools, err := resolveTools(root)
+	tools, err := resolveTools(ctx, root)
 	if err != nil {
 		return RunVerificationOut{}, err
 	}
