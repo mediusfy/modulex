@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The quickstart, external-consumer and deployment example programs
-  (`monolith` and the four `remote` processes) now log to stdout instead of
+  (`monolith` and the four `remote` processes) now log to stderr instead of
   discarding their logs, so running them shows what the framework is doing.
 
 ## [0.17.1] - 2026-12-23

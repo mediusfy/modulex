@@ -21,7 +21,7 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	router := gochi.NewRouter()
 
 	mgr, err := modulex.NewManager(modulex.WithLogger(logger))

@@ -30,7 +30,7 @@ func (m *greeterModule) Init(_ context.Context, reg modulex.Registry) error {
 }
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	manager, err := modulex.NewManager(modulex.WithLogger(logger))
 	if err != nil {
 		panic(err)

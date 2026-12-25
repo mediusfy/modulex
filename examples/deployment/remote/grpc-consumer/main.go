@@ -17,7 +17,7 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	var target string
 	flag.StringVar(&target, "notification-target", os.Getenv("NOTIFICATION_GRPC_TARGET"), "gRPC target of the remote notification service (e.g. localhost:50051)")

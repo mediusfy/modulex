@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	var notificationURL string
 	flag.StringVar(&notificationURL, "notification-url", os.Getenv("NOTIFICATION_URL"), "URL of the remote notification service")
