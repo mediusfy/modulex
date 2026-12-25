@@ -50,8 +50,10 @@ const (
 // Store is the union of store capabilities the commands need from
 // whichever backend STORE_BACKEND selects: it carries the methods of
 // receiver.DedupStore, worker.JobStore and worker.Ledger, spelled out here
-// so bootstrap depends on neither command's package. store.Firestore and
-// store.Postgres both satisfy it.
+// so bootstrap depends on neither command's package. It is named Store,
+// not JobStore, because it is the whole backend (dedup, jobs and ledger),
+// handed to both commands. store.Firestore and store.Postgres both satisfy
+// it; deps_test.go pins that.
 type Store interface {
 	// Seen and Forget are the receiver's delivery dedup (MOD-83).
 	Seen(ctx context.Context, deliveryID string, ttl time.Duration) (bool, error)
