@@ -349,6 +349,7 @@ func (e *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 //     way. The record is fetched again with its attempt count, if this
 //     member still owns the partition. A slow or unavailable dead-letter
 //     topic therefore holds back only the partition of the record.
+//
 //   - Stopping: unfinished partitions are committed at their first
 //     unresolved record, so a restart resumes there (also for a new
 //     modulex.ReplayNew group).
