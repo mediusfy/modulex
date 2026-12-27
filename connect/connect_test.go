@@ -390,6 +390,16 @@ func TestTranslateErrorIsIdempotent(t *testing.T) {
 	assert.Same(t, once, modulexconnect.TranslateError(once))
 }
 
+func TestTranslateErrorMapsOuterCodeOverTranslatedCause(t *testing.T) {
+	inner := modulexconnect.TranslateError(connectrpc.NewError(connectrpc.CodeNotFound, errors.New("gone")))
+	outer := connectrpc.NewError(connectrpc.CodeUnavailable, inner)
+
+	got := modulexconnect.TranslateError(outer)
+
+	require.ErrorIs(t, got, modulexconnect.ErrUnavailable)
+	assert.Equal(t, connectrpc.CodeUnavailable, connectrpc.CodeOf(got))
+}
+
 func TestTranslateErrorKeepsMetadata(t *testing.T) {
 	in := connectrpc.NewError(connectrpc.CodeNotFound, errors.New("gone"))
 	in.Meta().Set("x-request-id", "abc")

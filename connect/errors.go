@@ -247,7 +247,10 @@ func TranslateError(err error) error {
 	if !ok {
 		return err
 	}
-	if _, done := errors.AsType[*translatedError](err); done {
+	// Already translated: the *connect.Error found above is this
+	// translatedError's own. A translatedError deeper in the chain, under a
+	// newer *connect.Error, does not count; the outer code is mapped.
+	if te, done := errors.AsType[*translatedError](err); done && te.connectErr == connectErr {
 		return err
 	}
 	sentinel, known := codeSentinels[connectErr.Code()]

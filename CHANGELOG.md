@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New Connect adapter, `github.com/mediusfy/modulex/connect`, in its own Go
   module so the root module gains no dependency. It is the Connect
   counterpart of `grpc/`: `ServerErrorInterceptor` maps handler errors
-  through an `ErrorMapping` and hides internal error text from callers,
+  through an `ErrorMapping` and hides the text of errors that map to
+  internal codes (an error that already is a `*connect.Error` passes through
+  as is, and `WithExposeInternalErrors` turns hiding off),
   `TranslateError`/`ClientErrorInterceptor` give clients sentinel errors that
   still unwrap to `*connect.Error`, `TraceInterceptor` propagates trace
   context in request headers, and `NewHealthHandler` serves grpc.health.v1
