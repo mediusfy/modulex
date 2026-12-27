@@ -109,41 +109,6 @@ func TestSubscribeDurable_RejectsInvalidCalls(t *testing.T) {
 			want:    rabbitadapter.ErrConsumerNameRequired,
 		},
 		{
-			name:    "dot in consumer name",
-			opts:    []rabbitadapter.Option{rabbitadapter.WithExchange("x")},
-			handler: ok,
-			subOpts: []modulex.DurableSubscribeOption{modulex.WithConsumerName("created.billing")},
-			want:    rabbitadapter.ErrInvalidConsumerName,
-		},
-		{
-			name:    "whitespace in consumer name",
-			opts:    []rabbitadapter.Option{rabbitadapter.WithExchange("x")},
-			handler: ok,
-			subOpts: []modulex.DurableSubscribeOption{modulex.WithConsumerName(" svc ")},
-			want:    rabbitadapter.ErrInvalidConsumerName,
-		},
-		{
-			name:    "tab in consumer name",
-			opts:    []rabbitadapter.Option{rabbitadapter.WithExchange("x")},
-			handler: ok,
-			subOpts: []modulex.DurableSubscribeOption{modulex.WithConsumerName("bill\ting")},
-			want:    rabbitadapter.ErrInvalidConsumerName,
-		},
-		{
-			name:    "unicode space in consumer name",
-			opts:    []rabbitadapter.Option{rabbitadapter.WithExchange("x")},
-			handler: ok,
-			subOpts: []modulex.DurableSubscribeOption{modulex.WithConsumerName("bill\u00a0ing")},
-			want:    rabbitadapter.ErrInvalidConsumerName,
-		},
-		{
-			name:    "queue name ends with dead-letter suffix",
-			opts:    []rabbitadapter.Option{rabbitadapter.WithExchange("x"), rabbitadapter.WithDurableDeadLetterSuffix("-dead")},
-			handler: ok,
-			subOpts: []modulex.DurableSubscribeOption{modulex.WithConsumerName("billing-dead")},
-			want:    rabbitadapter.ErrInvalidConsumerName,
-		},
-		{
 			name:    "no exchange",
 			handler: ok,
 			subOpts: []modulex.DurableSubscribeOption{modulex.WithConsumerName("c")},
@@ -156,6 +121,27 @@ func TestSubscribeDurable_RejectsInvalidCalls(t *testing.T) {
 			eb := rabbitadapter.NewEventBus(nil, tt.opts...)
 			err := eb.SubscribeDurable(context.Background(), "topic", tt.handler, tt.subOpts...)
 			require.ErrorIs(t, err, tt.want)
+		})
+	}
+}
+
+func TestSubscribeDurable_RejectsInvalidConsumerNames(t *testing.T) {
+	ok := func(context.Context, modulex.DurableMessage) modulex.AckDecision { return modulex.Ack }
+	// Each name would let two subscriptions share a queue or hide in a queue
+	// list; with the "-dead" suffix, "billing-dead" would make the queue
+	// name end with the dead-letter suffix.
+	names := map[string]string{
+		"dot":                   "created.billing",
+		"surrounding spaces":    " svc ",
+		"tab":                   "bill\ting",
+		"unicode space":         "bill\u00a0ing",
+		"ends with dead suffix": "billing-dead",
+	}
+	for name, consumer := range names {
+		t.Run(name, func(t *testing.T) {
+			eb := rabbitadapter.NewEventBus(nil, rabbitadapter.WithExchange("x"), rabbitadapter.WithDurableDeadLetterSuffix("-dead"))
+			err := eb.SubscribeDurable(context.Background(), "topic", ok, modulex.WithConsumerName(consumer))
+			require.ErrorIs(t, err, rabbitadapter.ErrInvalidConsumerName)
 		})
 	}
 }
