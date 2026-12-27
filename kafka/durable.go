@@ -50,22 +50,41 @@ type partitionKey struct {
 	partition int32
 }
 
+// durableSub is what a durable subscription's loop works with besides its
+// contexts.
+type durableSub struct {
+	cl      *kgo.Client
+	group   string
+	handler modulex.DurableHandler
+	states  map[partitionKey]*retryState
+}
+
 // pass is the result of handling one poll.
 type pass struct {
 	rewind   map[string]map[int32]kgo.EpochOffset
 	wakeAt   time.Time // earliest notBefore among waiting records
 	progress bool      // a handler ran or a dead-letter write was tried
 	stopped  bool
+	// resume holds, once stopped, the first unresolved record of each
+	// unfinished partition.
+	resume map[string]map[int32]kgo.EpochOffset
 }
 
-func (p *pass) rewindTo(rec *kgo.Record) {
-	if p.rewind == nil {
-		p.rewind = make(map[string]map[int32]kgo.EpochOffset)
+func (p *pass) waitUntil(t time.Time) {
+	if p.wakeAt.IsZero() || t.Before(p.wakeAt) {
+		p.wakeAt = t
 	}
-	if p.rewind[rec.Topic] == nil {
-		p.rewind[rec.Topic] = make(map[int32]kgo.EpochOffset)
+}
+
+// setOffset records rec's position in m, creating the maps as needed.
+func setOffset(m *map[string]map[int32]kgo.EpochOffset, rec *kgo.Record) {
+	if *m == nil {
+		*m = make(map[string]map[int32]kgo.EpochOffset)
 	}
-	p.rewind[rec.Topic][rec.Partition] = kgo.EpochOffset{Epoch: rec.LeaderEpoch, Offset: rec.Offset}
+	if (*m)[rec.Topic] == nil {
+		(*m)[rec.Topic] = make(map[int32]kgo.EpochOffset)
+	}
+	(*m)[rec.Topic][rec.Partition] = kgo.EpochOffset{Epoch: rec.LeaderEpoch, Offset: rec.Offset}
 }
 
 // durableLoop handles a durable subscription's records.
@@ -89,14 +108,14 @@ func (e *EventBus) durableLoop(ctx, handlerCtx context.Context, cl *kgo.Client, 
 	if budget <= 0 {
 		budget = defaultBatchBudget(cl)
 	}
-	states := make(map[partitionKey]*retryState)
+	sub := &durableSub{cl: cl, group: group, handler: handler, states: make(map[partitionKey]*retryState)}
 	for {
 		fetches, ok := e.poll(ctx, cl, slog.String(logKeyGroup, group))
 		if !ok {
 			return
 		}
 		budgetCtx, cancel := context.WithTimeout(ctx, budget)
-		res := e.handleFetches(ctx, budgetCtx, handlerCtx, cl, group, handler, fetches, states)
+		res := e.handleFetches(ctx, budgetCtx, handlerCtx, sub, fetches)
 		if !res.stopped && !res.progress && !res.wakeAt.IsZero() {
 			sleep(budgetCtx, time.Until(res.wakeAt))
 		}
@@ -117,57 +136,59 @@ func (e *EventBus) durableLoop(ctx, handlerCtx context.Context, cl *kgo.Client, 
 // first unresolved record. That commit is what lets a restart resume there:
 // without it, a group with no committed offsets would start again from its
 // reset offset, and with modulex.ReplayNew skip the record.
-func (e *EventBus) handleFetches(ctx, budgetCtx, handlerCtx context.Context, cl *kgo.Client, group string,
-	handler modulex.DurableHandler, fetches kgo.Fetches, states map[partitionKey]*retryState) pass {
+func (e *EventBus) handleFetches(ctx, budgetCtx, handlerCtx context.Context, sub *durableSub, fetches kgo.Fetches) pass {
 	var res pass
-	var resume map[string]map[int32]kgo.EpochOffset
 	fetches.EachPartition(func(p kgo.FetchTopicPartition) {
-		if len(p.Records) == 0 {
-			return
-		}
-		key := partitionKey{p.Topic, p.Partition}
-		for _, rec := range p.Records {
-			out := stopped
-			if !res.stopped && ctx.Err() == nil {
-				out = yielded
-				if budgetCtx.Err() == nil {
-					st := e.stateFor(states, key, rec.Offset)
-					tries := st.tries
-					out = e.resolve(ctx, budgetCtx, handlerCtx, cl, group, rec, handler, st)
-					res.progress = res.progress || st.tries != tries
-					if out == waiting && (res.wakeAt.IsZero() || st.notBefore.Before(res.wakeAt)) {
-						res.wakeAt = st.notBefore
-					}
-				}
-			}
-			switch out {
-			case resolved:
-				delete(states, key)
-				continue
-			case stopped:
-				res.stopped = true
-				if resume == nil {
-					resume = make(map[string]map[int32]kgo.EpochOffset)
-				}
-				if resume[rec.Topic] == nil {
-					resume[rec.Topic] = make(map[int32]kgo.EpochOffset)
-				}
-				resume[rec.Topic][rec.Partition] = kgo.EpochOffset{Epoch: rec.LeaderEpoch, Offset: rec.Offset}
-			default:
-				res.rewindTo(rec)
-			}
-			return
-		}
+		e.handlePartition(ctx, budgetCtx, handlerCtx, sub, p, &res)
 	})
 	if res.stopped {
-		cl.MarkCommitOffsets(resume)
+		sub.cl.MarkCommitOffsets(res.resume)
 		return res
 	}
 	if budgetCtx.Err() != nil && ctx.Err() == nil {
 		e.logger.WarnContext(ctx, "durable poll ran out of time; rewinding unresolved partitions so rebalances can proceed",
-			slog.String(logKeyGroup, group), slog.Int("partitions", countPartitions(res.rewind)))
+			slog.String(logKeyGroup, sub.group), slog.Int("partitions", countPartitions(res.rewind)))
 	}
 	return res
+}
+
+// handlePartition resolves p's records in order until one is left
+// unresolved, which it records in res: to rewind to, or, once stopped, to
+// resume at.
+func (e *EventBus) handlePartition(ctx, budgetCtx, handlerCtx context.Context, sub *durableSub, p kgo.FetchTopicPartition, res *pass) {
+	key := partitionKey{p.Topic, p.Partition}
+	for _, rec := range p.Records {
+		switch e.step(ctx, budgetCtx, handlerCtx, sub, key, rec, res) {
+		case resolved:
+			delete(sub.states, key)
+		case stopped:
+			res.stopped = true
+			setOffset(&res.resume, rec)
+			return
+		default:
+			setOffset(&res.rewind, rec)
+			return
+		}
+	}
+}
+
+// step resolves rec if the subscription is still running and the poll's
+// budget allows, noting progress and wake-up times in res.
+func (e *EventBus) step(ctx, budgetCtx, handlerCtx context.Context, sub *durableSub, key partitionKey, rec *kgo.Record, res *pass) outcome {
+	if res.stopped || ctx.Err() != nil {
+		return stopped
+	}
+	if budgetCtx.Err() != nil {
+		return yielded
+	}
+	st := e.stateFor(sub.states, key, rec.Offset)
+	tries := st.tries
+	out := e.resolve(ctx, handlerCtx, sub, rec, st)
+	res.progress = res.progress || st.tries != tries
+	if out == waiting {
+		res.waitUntil(st.notBefore)
+	}
+	return out
 }
 
 func countPartitions(m map[string]map[int32]kgo.EpochOffset) int {
@@ -196,11 +217,10 @@ func (e *EventBus) stateFor(states map[partitionKey]*retryState, key partitionKe
 // DeadLetter or when attempts run out, writes the dead-letter record. It
 // marks rec for commit once rec is acked or dead-lettered. When rec must be
 // retried later, it records when in st and returns waiting.
-func (e *EventBus) resolve(ctx, budgetCtx, handlerCtx context.Context, cl *kgo.Client, group string,
-	rec *kgo.Record, handler modulex.DurableHandler, st *retryState) outcome {
+func (e *EventBus) resolve(ctx, handlerCtx context.Context, sub *durableSub, rec *kgo.Record, st *retryState) outcome {
 	attrs := []any{
 		slog.String(logKeyTopic, rec.Topic),
-		slog.String(logKeyGroup, group),
+		slog.String(logKeyGroup, sub.group),
 		slog.Int(logKeyPartition, int(rec.Partition)),
 		slog.Int64(logKeyOffset, rec.Offset),
 	}
@@ -211,14 +231,14 @@ func (e *EventBus) resolve(ctx, budgetCtx, handlerCtx context.Context, cl *kgo.C
 	if !st.deadLetter {
 		st.attempt++
 		st.tries++
-		decision := e.runDurable(msgCtx, handler, modulex.DurableMessage{
+		decision := e.runDurable(msgCtx, sub.handler, modulex.DurableMessage{
 			Payload:       rec.Value,
 			Redelivered:   st.attempt > 1,
 			DeliveryCount: st.attempt,
 		})
 		switch {
 		case decision == modulex.Ack:
-			cl.MarkCommitRecords(rec)
+			sub.cl.MarkCommitRecords(rec)
 			return resolved
 		case decision == modulex.DeadLetter || st.attempt >= e.maxDeliver:
 			st.deadLetter = true
@@ -233,7 +253,7 @@ func (e *EventBus) resolve(ctx, budgetCtx, handlerCtx context.Context, cl *kgo.C
 			return stopped
 		}
 	}
-	return e.resolveDeadLetter(ctx, msgCtx, cl, rec, st, attrs)
+	return e.resolveDeadLetter(ctx, msgCtx, sub.cl, rec, st, attrs)
 }
 
 // resolveDeadLetter starts rec's dead-letter write if none is in flight,
