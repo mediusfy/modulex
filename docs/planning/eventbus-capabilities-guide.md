@@ -195,7 +195,8 @@ err := eb.SubscribeDurable(ctx, "orders.created", handle,
 
 - **Consumer identity**: each consumer name gets a durable quorum queue
   `<topic>.<consumer>`. It keeps unacknowledged messages across restarts,
-  and subscriptions sharing the name compete for them.
+  and subscriptions sharing the name compete for them. A consumer name must
+  not contain a dot, so queue names stay unambiguous.
 - **Replay**: a queue only holds messages published after it was bound, so
   `ReplayAll` and `ReplayNew` behave the same for a new consumer name.
 - **Retry**: a `Nack`ed message is held for the retry backoff

@@ -25,6 +25,10 @@ const (
 	// ErrConsumerNameRequired is returned by SubscribeDurable when no
 	// consumer name was given with modulex.WithConsumerName.
 	ErrConsumerNameRequired apperrors.Error = "rabbitmq: SubscribeDurable requires modulex.WithConsumerName"
+	// ErrInvalidConsumerName is returned by SubscribeDurable for a consumer
+	// name that could make two subscriptions share a queue: one containing
+	// a dot, or one whose queue name would end with the dead-letter suffix.
+	ErrInvalidConsumerName apperrors.Error = "rabbitmq: consumer name must not contain '.' or make the queue name end with the dead-letter suffix"
 )
 
 const (
@@ -119,7 +123,10 @@ func WithDurableDeadLetterSuffix(suffix string) Option {
 // built with WithExchange (see ErrExchangeRequired).
 //
 // Each consumer name gets a durable quorum queue named topic + "." +
-// consumer name, bound to the exchange with topic as its routing key:
+// consumer name, bound to the exchange with topic as its routing key. So
+// that two subscriptions never share a queue by accident, a consumer name
+// must not contain a dot, and the queue name must not end with the
+// dead-letter suffix (ErrInvalidConsumerName).
 //
 //   - Acknowledgement: Ack acks the message. Nack returns it to the queue
 //     after the retry backoff (see WithDurableRetryBackoff). DeadLetter
@@ -162,6 +169,14 @@ func (r *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 	if strings.TrimSpace(o.ConsumerName) == "" {
 		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, ErrConsumerNameRequired)
 	}
+	queue := topic + "." + o.ConsumerName
+	// A dot in the consumer name would make the queue name ambiguous:
+	// topic "a.b" with consumer "c" and topic "a" with consumer "b.c" would
+	// share queue "a.b.c". A queue name ending in the dead-letter suffix
+	// could be another consumer's dead-letter queue.
+	if strings.Contains(o.ConsumerName, ".") || (r.deadLetterSuffix != "" && strings.HasSuffix(queue, r.deadLetterSuffix)) {
+		return fmt.Errorf("failed to subscribe durably to %q as %q: %w", topic, o.ConsumerName, ErrInvalidConsumerName)
+	}
 	if r.exchange == "" {
 		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, ErrExchangeRequired)
 	}
@@ -172,7 +187,6 @@ func (r *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 		return err
 	}
 
-	queue := topic + "." + o.ConsumerName
 	if err := r.declareDurableQueue(queue); err != nil {
 		return err
 	}
@@ -298,7 +312,7 @@ func (r *EventBus) handleDurableDelivery(ctx context.Context, queue string, hand
 	case modulex.Ack:
 		err = d.Ack(false)
 	case modulex.DeadLetter:
-		err = d.Nack(false, false)
+		err = d.Reject(false)
 	default:
 		if decision != modulex.Nack {
 			r.logger.ErrorContext(msgCtx, "durable handler returned an unknown decision, treating it as nack",
@@ -307,11 +321,14 @@ func (r *EventBus) handleDurableDelivery(ctx context.Context, queue string, hand
 		if count >= r.maxDeliver {
 			r.logger.ErrorContext(msgCtx, "message reached its delivery limit, dead-lettering",
 				slog.String(logKeyQueue, queue), slog.Int(logKeyDeliveryCount, count))
-			err = d.Nack(false, false)
+			err = d.Reject(false)
 			break
 		}
 		r.waitBackoff(ctx, count)
-		err = d.Nack(false, true)
+		// Reject, not Nack: from RabbitMQ 4.3 a requeue by basic.nack no
+		// longer raises x-delivery-count, so the message would never reach
+		// the delivery limit. basic.reject counts as a failed delivery.
+		err = d.Reject(true)
 	}
 	if err != nil {
 		r.logger.ErrorContext(msgCtx, "failed to resolve durable message",

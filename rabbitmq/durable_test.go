@@ -109,6 +109,20 @@ func TestSubscribeDurable_RejectsInvalidCalls(t *testing.T) {
 			want:    rabbitadapter.ErrConsumerNameRequired,
 		},
 		{
+			name:    "dot in consumer name",
+			opts:    []rabbitadapter.Option{rabbitadapter.WithExchange("x")},
+			handler: ok,
+			subOpts: []modulex.DurableSubscribeOption{modulex.WithConsumerName("created.billing")},
+			want:    rabbitadapter.ErrInvalidConsumerName,
+		},
+		{
+			name:    "queue name ends with dead-letter suffix",
+			opts:    []rabbitadapter.Option{rabbitadapter.WithExchange("x"), rabbitadapter.WithDurableDeadLetterSuffix("-dead")},
+			handler: ok,
+			subOpts: []modulex.DurableSubscribeOption{modulex.WithConsumerName("billing-dead")},
+			want:    rabbitadapter.ErrInvalidConsumerName,
+		},
+		{
 			name:    "no exchange",
 			handler: ok,
 			subOpts: []modulex.DurableSubscribeOption{modulex.WithConsumerName("c")},
