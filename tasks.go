@@ -23,11 +23,8 @@ type TaskHandle struct {
 
 func (h *TaskHandle) Name() string { return h.name }
 
-// ErrTaskHandleNotStarted is returned by TaskHandle.Wait when called on a
-// zero-value TaskHandle (e.g. a caller-constructed &TaskHandle{}) rather
-// than one returned by Manager.Go. The zero value has no underlying done
-// channel, so without this check Wait would block forever instead of
-// reporting that there is no backing task to wait for.
+// ErrTaskHandleNotStarted is returned by TaskHandle.Wait on a zero-value
+// TaskHandle, one not returned by Manager.Go, which has no task to wait for.
 const ErrTaskHandleNotStarted apperrors.Error = "modulex: task handle has no backing task to wait for"
 
 // Wait blocks until the task finishes and returns its final error. Calling
@@ -90,15 +87,11 @@ func (m *Manager) Go(ctx context.Context, taskName string, fn func(ctx context.C
 		return nil, ErrTaskFuncNil
 	}
 
-	// stateMu is held for the state check AND the taskCtx/registration check
-	// below, in the same stateMu-then-taskMu order StopModules uses. Checking
-	// them in two separate critical sections (as a prior version of this
-	// function did) left a window where StopModules could run to completion
-	// — including resetTaskCtx installing a fresh, uncancelled taskCtx —
-	// between the two checks, letting a task be registered and spawned after
-	// shutdown had already finished. Holding stateMu throughout blocks
-	// StopModules's own stateMu.Lock() (where it transitions to
-	// StateStopping and cancels taskCtx) until this function returns.
+	// stateMu is held across both the state check and the registration
+	// below (lock order stateMu then taskMu, as in StopModules), so
+	// StopModules cannot finish, and reset taskCtx, between the two and
+	// let a task start after shutdown. Do not split this into two
+	// critical sections.
 	m.stateMu.Lock()
 	defer m.stateMu.Unlock()
 	state := m.state
@@ -119,11 +112,8 @@ func (m *Manager) Go(ctx context.Context, taskName string, fn func(ctx context.C
 	handle := &TaskHandle{name: taskName, done: make(chan struct{})}
 	m.tasks[taskName] = handle
 
-	// taskCancel is deliberately NOT deferred here: its lifetime is the spawned
-	// task goroutine below, not this function. Go returns immediately after
-	// spawning the goroutine, so a defer at this scope would cancel taskCtx
-	// (and thus the task) before or as it starts running. taskCancel is called
-	// from the goroutine's own completion defer once fn has returned.
+	// taskCancel belongs to the task goroutine, which calls it once fn
+	// returns; deferring it here would cancel the task as it starts.
 	taskCtx, taskCancel := context.WithCancel(m.taskCtx)
 	m.taskMu.Unlock()
 
@@ -208,19 +198,11 @@ func (m *Manager) superviseTask(bgCtx context.Context, taskName string, handle *
 		m.taskMu.Lock()
 		m.storeTaskErrLocked(taskName, taskErr)
 		delete(m.tasks, taskName)
-		// handle.finish must happen before taskMu is released, while
-		// this task's removal from m.tasks is still part of the same
-		// critical section. Calling it after Unlock (as a prior version
-		// of this code did) left a window where a concurrent
-		// waitForTasks snapshot could observe the task already gone
-		// from m.tasks — and so correctly take its zero-tasks fast path
-		// and let StopModules return — before this goroutine reached
-		// handle.finish, so the handle could still report Done() ==
-		// false for a brief window after StopModules had already
-		// returned. Finishing the handle here, before the map write's
-		// visibility is released, closes that window: any observer
-		// that sees the task gone from m.tasks (via taskMu) is
-		// guaranteed to also see handle.Done() == true.
+		// Finish the handle in the same critical section that removes
+		// the task from m.tasks: anyone who sees the task gone (for
+		// example waitForTasks, letting StopModules return) also sees
+		// handle.Done() == true. Moving finish after Unlock would let
+		// Done() report false after StopModules has returned.
 		handle.finish(taskErr)
 		m.taskMu.Unlock()
 		if failed && m.taskErrorHandler != nil {
@@ -249,7 +231,6 @@ func (m *Manager) superviseTask(bgCtx context.Context, taskName string, handle *
 	}()
 
 	taskErr = fn(execCtx)
-
 }
 
 // callTaskErrorHandler runs the WithTaskErrorHandler hook, containing a
@@ -323,25 +304,12 @@ func (m *Manager) waitForTasks(ctx context.Context) error {
 	}
 	wg.Wait()
 
-	// Every supervised task records its own error into m.taskErrs (under
-	// m.taskMu, in Go's completion goroutine) before signalling t.done, whether
-	// it finished before this call started, while we were waiting above, or
-	// (if still running) not yet at all. m.taskErrs is therefore the single
-	// source of truth for task errors here: collecting them a second time via
-	// each TaskHandle would double-report errors for tasks that finish mid-wait,
-	// while skipping this drain on a timed-out wait would silently lose errors
-	// from tasks that had already finished (and been removed from m.tasks)
-	// before waitForTasks even took its snapshot above.
-	// Deliberately do NOT replace m.tasks with a fresh map here: a task that
-	// is still running when the caller's deadline expires (the ctx.Done()
-	// branch above) remains in m.tasks on purpose, so Diagnostics keeps
-	// reporting it instead of showing zero tasks during exactly the
-	// incident where an operator most needs to see what is still running.
-	// That handle is removed from m.tasks by the task's own completion
-	// goroutine (under taskMu) once it actually finishes; a task that
-	// already finished before this point was already removed by the same
-	// path, so m.tasks at this moment only ever contains genuinely
-	// still-running tasks.
+	// m.taskErrs is the single source of truth for task errors: each task
+	// stores its error there (under taskMu) before closing t.done, so it
+	// is drained even on a timed-out wait and never read from handles.
+	// m.tasks is left as is: a task still running past the deadline stays
+	// listed, so Diagnostics shows it, and its own goroutine removes it
+	// when it finishes.
 	m.taskMu.Lock()
 	errs := m.drainTaskErrsLocked()
 	var pending []string

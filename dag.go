@@ -7,14 +7,11 @@ import (
 	"strings"
 )
 
-// mermaidSafeIDPattern matches a module name that is already safe to use
-// verbatim as both a Mermaid node ID and an unquoted label — this is every
-// name RegisterModule accepts in practice (module names are conventionally
-// kebab-case or similar). Any name outside this pattern is rendered via a
-// synthetic ID plus a quoted, escaped label instead (see mermaidNodeID and
-// mermaidEscapeLabel), so ExportDAG's output for every already-well-formed
-// module name this repository (or any known consumer) has ever used is
-// byte-identical to before this safety check was added.
+// mermaidSafeIDPattern matches a module name that is safe to use verbatim
+// as both a Mermaid node ID and an unquoted label, which covers the usual
+// kebab-case names; their output is unchanged by the escaping. Any other
+// name gets a synthetic ID and a quoted, escaped label (see mermaidNodeIDs
+// and mermaidEscapeLabel).
 var mermaidSafeIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // isMermaidSafeBareID reports whether name can be used verbatim as an
@@ -26,30 +23,17 @@ func isMermaidSafeBareID(name string) bool {
 	return mermaidSafeIDPattern.MatchString(name) && !strings.EqualFold(name, "end")
 }
 
-// mermaidNodeIDs assigns every distinct name in names a Mermaid node
-// identifier, in a single pass so it can safely be called once with the
-// union of every registered module's own name and every name any module's
-// DependsOn references — including a dangling dependency name that does
-// not correspond to a registered module. A name matching
-// mermaidSafeIDPattern keeps itself as its ID; any other name gets a
-// synthetic "n<counter>" identifier from a single shared, monotonically
-// increasing counter, so two different unsafe names (whether both are
-// registered modules, both are dangling dependency references, or one of
-// each) can never collide on the same synthetic ID — unlike assigning
-// synthetic IDs from each name's own, independently-scoped position (e.g.
-// a sorted-module-list index for registered names and a constant sentinel
-// for dangling ones), which would let two unsafe dangling names collide on
-// one shared ID. The synthetic counter also skips any "n<counter>" value
-// that coincides with another name's own literal safe ID (e.g. a module
-// actually named "n0"): without that check, a safe literal ID and a
-// synthetic ID could land on the same string and silently merge two
-// distinct nodes in the rendered diagram. A module name is arbitrary,
-// caller-supplied text — RegisterModule only requires it to be non-empty —
-// so a name containing Mermaid syntax (e.g. "]", "-->", a newline, or an
-// HTML-like sequence) must never be used as a raw node ID: doing so can
-// produce malformed or misleading diagrams, or, if the resulting Mermaid
-// source is ever rendered in a context that permits inline HTML/script in
-// labels, worse.
+// mermaidNodeIDs assigns a Mermaid node ID to every distinct name in names,
+// which should hold every registered module name and every name in any
+// DependsOn, dangling ones included. A safe name (see isMermaidSafeBareID)
+// is its own ID. Any other name gets a synthetic "n<counter>" ID from one
+// shared counter, so no two unsafe names collide, and the counter skips
+// values taken by a safe name (a module named "n0"), so no two nodes
+// merge. Do not derive synthetic IDs per name (a sort index, a fixed
+// sentinel for dangling names): two unsafe dangling names would collide.
+// Module names are arbitrary text, so an unsafe name is never used as a
+// raw ID: Mermaid syntax in it ("]", "-->", a newline, HTML) would corrupt
+// the diagram.
 func mermaidNodeIDs(names []string) map[string]string {
 	reservedSafeIDs := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -79,14 +63,10 @@ func mermaidNodeIDs(names []string) map[string]string {
 	return ids
 }
 
-// mermaidEscapeLabel escapes name for safe use inside a double-quoted
-// Mermaid label. Mermaid decodes "#quot;"/"#lt;"/"#gt;"-style numeric/named
-// character references inside quoted label text, so using them here embeds
-// the literal characters as visible text rather than as Mermaid or
-// (in a permissive rendering configuration) HTML/script syntax. A literal
-// newline is replaced with a space, since Mermaid's grammar is line-based
-// and an embedded newline would otherwise split the label across two lines
-// of source, corrupting the diagram.
+// mermaidEscapeLabel escapes name for use inside a double-quoted Mermaid
+// label. Mermaid decodes entity codes such as "#quot;" and "#lt;" in quoted
+// labels, so the characters show as text rather than as Mermaid syntax,
+// or as HTML/script where a renderer allows HTML in labels. Newlines become spaces because Mermaid's grammar is line-based.
 func mermaidEscapeLabel(name string) string {
 	replacer := strings.NewReplacer(
 		`"`, "#quot;",
@@ -99,10 +79,8 @@ func mermaidEscapeLabel(name string) string {
 }
 
 // mermaidNode renders one module name as a Mermaid flowchart node
-// declaration: "id[label]" for an already-safe name (byte-identical to
-// ExportDAG's behavior before Mermaid-safety escaping was added), or
-// "id[\"escaped label\"]" for a name containing Mermaid-significant
-// characters.
+// declaration: "id[label]" for a safe name, or "id[\"escaped label\"]" for
+// a name containing Mermaid-significant characters.
 func mermaidNode(id, name string) string {
 	if isMermaidSafeBareID(name) {
 		return fmt.Sprintf("%s[%s]", id, name)
@@ -121,11 +99,8 @@ func (m *Manager) ExportDAG() string {
 	}
 	sort.Strings(names)
 
-	// allDeps collects every dependency name (registered or dangling) each
-	// module declares, per module, in the same sorted order rendered below
-	// — computed once here so mermaidNodeIDs can assign IDs for the full
-	// set of names this call will ever reference (registered modules AND
-	// any dangling dependency names) before any node/edge line is written.
+	// Collect each module's sorted dependency names (dangling ones too)
+	// first, so mermaidNodeIDs sees every name before any line is written.
 	allDeps := make(map[string][]string, len(names))
 	idInputs := append([]string(nil), names...)
 	for _, name := range names {

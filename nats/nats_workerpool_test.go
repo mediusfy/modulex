@@ -157,6 +157,12 @@ func TestEventBus_SubscribeWithOptions_CloseDrainsAcceptedWork(t *testing.T) {
 	require.NoError(t, eb.Publish(context.Background(), "pool.drain", []byte("running")))
 	require.NoError(t, eb.Publish(context.Background(), "pool.drain", []byte("queued")))
 	recvMsg(t, started, "first handler to start")
+	// Core NATS delivers asynchronously: wait until the pool has accepted
+	// the queued message too, or Close may unsubscribe before it arrives.
+	require.Eventually(t, func() bool {
+		stats := eb.ProcessorStats()
+		return len(stats) == 1 && stats[0].Accepted == 2
+	}, 5*time.Second, 5*time.Millisecond, "pool to accept both messages")
 
 	closed := make(chan error, 1)
 	go func() { closed <- eb.Close(context.Background()) }()
