@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Trimmed comments in `lifecycle.go`, `tasks.go` and `dag.go` that retold
+  earlier versions of the code; no behaviour change.
+
 - The root package's `modulex.go` is split into files by concern
   (`lifecycle.go`, `tasks.go`, `registry.go`, `health.go`, `dag.go`,
   `eventbus.go`, `interfaces.go`, `options.go`, `tracing.go`). No API or
