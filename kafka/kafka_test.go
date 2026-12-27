@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kfake"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"go.uber.org/goleak"
@@ -451,4 +452,94 @@ func TestSubscriptionStopsWhenContextEnds(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(logBuf.String(), "subscription stopped because the context passed to Subscribe ended")
 	}, testTimeout, 10*time.Millisecond)
+}
+
+func TestSubscribeDurableEmptyDeadLetterSuffixDrops(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	eb := newBus(t, seeds, kafka.WithDurableDeadLetterSuffix(""))
+	require.NoError(t, eb.Publish(ctx, topic, []byte("poison")))
+	require.NoError(t, eb.Publish(ctx, topic, []byte("ok")))
+
+	got := subscribeDurable(t, eb, topic, "g", modulex.ReplayAll, func(m modulex.DurableMessage) modulex.AckDecision {
+		if string(m.Payload) == "poison" {
+			return modulex.DeadLetter
+		}
+		return modulex.Ack
+	})
+	assert.Equal(t, "poison", string(receive(t, got).Payload))
+	assert.Equal(t, "ok", string(receive(t, got).Payload), "the dropped record is committed past")
+
+	cl, err := kgo.NewClient(kgo.SeedBrokers(seeds...))
+	require.NoError(t, err)
+	defer cl.Close()
+	topics, err := kadm.NewClient(cl).ListTopics(ctx)
+	require.NoError(t, err)
+	assert.False(t, topics.Has(topic+".dlq"), "no dead-letter topic is written")
+}
+
+func TestSubscribeDurableUnknownDecisionIsNack(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	eb := newBus(t, seeds, kafka.WithDurableMaxDeliver(2))
+	require.NoError(t, eb.Publish(ctx, topic, []byte("x")))
+	got := subscribeDurable(t, eb, topic, "g", modulex.ReplayAll, func(modulex.DurableMessage) modulex.AckDecision {
+		return modulex.AckDecision(99)
+	})
+	assert.Equal(t, 1, receive(t, got).DeliveryCount)
+	assert.Equal(t, 2, receive(t, got).DeliveryCount, "an unknown decision is retried like Nack")
+	dl := readDeadLetters(t, seeds, topic+".dlq", 1)
+	assert.Equal(t, "x", string(dl[0].Value))
+}
+
+func TestSubscribeDurableStopsBetweenRecords(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	first := newBus(t, seeds)
+	for _, p := range []string{"a", "b", "c"} {
+		require.NoError(t, first.Publish(ctx, topic, []byte(p)))
+	}
+
+	subCtx, stopSub := context.WithCancel(context.Background())
+	defer stopSub()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var handled []string
+	var mu sync.Mutex
+	require.NoError(t, first.SubscribeDurable(subCtx, topic, func(_ context.Context, m modulex.DurableMessage) modulex.AckDecision {
+		mu.Lock()
+		handled = append(handled, string(m.Payload))
+		mu.Unlock()
+		if string(m.Payload) == "a" {
+			close(started)
+			<-release
+		}
+		return modulex.Ack
+	}, modulex.WithConsumerName("g")))
+
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for the first record")
+	}
+	stopSub()
+	close(release)
+	require.NoError(t, first.Close(ctx))
+	mu.Lock()
+	assert.Equal(t, []string{"a"}, handled, "no record is started after the subscription stops")
+	mu.Unlock()
+
+	second := newBus(t, seeds)
+	got := subscribeDurable(t, second, topic, "g", modulex.ReplayAll, ackAll)
+	assert.Equal(t, "b", string(receive(t, got).Payload), "unhandled records are redelivered")
+	assert.Equal(t, "c", string(receive(t, got).Payload))
 }

@@ -41,10 +41,15 @@ const (
 
 // Header keys added to a record republished to a dead-letter topic.
 const (
-	HeaderOriginalTopic     = "modulex-original-topic"
+	// HeaderOriginalTopic holds the topic the record was consumed from.
+	HeaderOriginalTopic = "modulex-original-topic"
+	// HeaderOriginalPartition holds the record's partition, in decimal.
 	HeaderOriginalPartition = "modulex-original-partition"
-	HeaderOriginalOffset    = "modulex-original-offset"
-	HeaderDeliveryCount     = "modulex-delivery-count"
+	// HeaderOriginalOffset holds the record's offset, in decimal.
+	HeaderOriginalOffset = "modulex-original-offset"
+	// HeaderDeliveryCount holds how many times the handler was given the
+	// record before it was dead-lettered, in decimal.
+	HeaderDeliveryCount = "modulex-delivery-count"
 )
 
 const (
@@ -91,11 +96,19 @@ type EventBus struct {
 	// subscription loops to exit.
 	closing bool
 	closed  bool
-	cancels []context.CancelFunc
-	// handlerCancels cancel each subscription's handler context (see
-	// start); Close calls them only once its own ctx is done.
-	handlerCancels []context.CancelFunc
-	wg             sync.WaitGroup
+	// subs holds the running subscriptions, keyed by an ID from nextSub.
+	// Each removes itself when its loop exits.
+	subs    map[uint64]subscription
+	nextSub uint64
+	wg      sync.WaitGroup
+}
+
+// subscription holds the cancel functions of one running subscription:
+// cancel stops its loop; handlerCancel cancels its handler context, which
+// Close does only once its own ctx is done (see start).
+type subscription struct {
+	cancel        context.CancelFunc
+	handlerCancel context.CancelFunc
 }
 
 // Option configures an EventBus during construction.
@@ -175,6 +188,7 @@ func NewEventBus(seeds []string, opts ...Option) (*EventBus, error) {
 		maxDeliver:       defaultMaxDeliver,
 		retryBackoff:     defaultRetryBackoff,
 		deadLetterSuffix: defaultDeadLetterSuffix,
+		subs:             make(map[uint64]subscription),
 	}
 	for _, opt := range opts {
 		opt(e)
@@ -357,14 +371,20 @@ func (e *EventBus) start(ctx context.Context, cl *kgo.Client, attrs []slog.Attr,
 	}
 	loopCtx, cancel := context.WithCancel(ctx)
 	handlerCtx, handlerCancel := context.WithCancel(context.WithoutCancel(ctx))
-	e.cancels = append(e.cancels, cancel)
-	e.handlerCancels = append(e.handlerCancels, handlerCancel)
+	id := e.nextSub
+	e.nextSub++
+	e.subs[id] = subscription{cancel: cancel, handlerCancel: handlerCancel}
 	e.wg.Add(1)
 	e.mu.Unlock()
 
 	subscope.WarnIfBounded(ctx, e.logger, attrs...)
 	go func() {
 		defer e.wg.Done()
+		defer func() {
+			e.mu.Lock()
+			delete(e.subs, id)
+			e.mu.Unlock()
+		}()
 		defer cancel()
 		defer handlerCancel()
 		loop(loopCtx, handlerCtx)
@@ -417,6 +437,12 @@ func (e *EventBus) broadcastLoop(ctx, handlerCtx context.Context, cl *kgo.Client
 			return
 		}
 		for rec := range fetches.RecordsAll() {
+			// handlerCtx outlives ctx, so check ctx before each record:
+			// once the subscription stops, only the in-flight handler
+			// finishes.
+			if ctx.Err() != nil {
+				return
+			}
 			msgCtx := recordContext(handlerCtx, rec)
 			err := handlerpanic.Recover(func() error { return handler(msgCtx, rec.Value) })
 			if err != nil {
@@ -438,6 +464,11 @@ func (e *EventBus) durableLoop(ctx, handlerCtx context.Context, cl *kgo.Client, 
 			return
 		}
 		for rec := range fetches.RecordsAll() {
+			// As in broadcastLoop; an unhandled record stays unmarked and
+			// is redelivered.
+			if ctx.Err() != nil {
+				return
+			}
 			if !e.resolve(ctx, handlerCtx, cl, group, rec, handler) {
 				return
 			}
@@ -585,17 +616,18 @@ func (e *EventBus) Close(ctx context.Context) error {
 		return nil
 	}
 	e.closing = true
-	cancels := e.cancels
-	handlerCancels := e.handlerCancels
-	e.cancels = nil
+	subs := make([]subscription, 0, len(e.subs))
+	for _, sub := range e.subs {
+		subs = append(subs, sub)
+	}
 	e.mu.Unlock()
 
-	for _, cancel := range cancels {
-		cancel()
+	for _, sub := range subs {
+		sub.cancel()
 	}
 	stop := context.AfterFunc(ctx, func() {
-		for _, cancel := range handlerCancels {
-			cancel()
+		for _, sub := range subs {
+			sub.handlerCancel()
 		}
 	})
 	defer stop()

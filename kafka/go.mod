@@ -6,6 +6,7 @@ require (
 	github.com/mediusfy/modulex v0.17.2
 	github.com/stretchr/testify v1.12.1
 	github.com/twmb/franz-go v1.22.5
+	github.com/twmb/franz-go/pkg/kadm v1.20.1
 	github.com/twmb/franz-go/pkg/kfake v0.0.0-20261223045904-d440928ec96b
 	go.opentelemetry.io/otel v1.48.0
 	go.uber.org/goleak v1.3.0
