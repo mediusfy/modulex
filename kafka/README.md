@@ -70,9 +70,12 @@ subscription's group (`NewEventBus` returns `ErrConsumerGroupOption`).
     (`WithDurableDeadLetterSuffix`) with `modulex-original-topic`,
     `modulex-original-partition`, `modulex-original-offset` and
     `modulex-delivery-count` headers, then commits past it.
-  - A poll never blocks a rebalance for more than half the group's
-    rebalance timeout: unresolved partitions are rewound to their first
-    unresolved record so nothing is skipped.
+  - Nothing waits while rebalances are blocked: a record waiting for a
+    retry or a dead-letter write rewinds its partition and the other
+    partitions carry on, so a down dead-letter topic holds back only that
+    partition. A poll is also cut off at half the rebalance timeout.
+  - On stop, unfinished partitions are committed at their first unresolved
+    record, so a restart resumes there.
   - `ReplayAll` starts a new group at the oldest retained record;
     `ReplayNew` at records published from the time of the call.
 

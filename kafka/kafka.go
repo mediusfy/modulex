@@ -342,13 +342,16 @@ func (e *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 //     republish fails, it is retried with backoff until it succeeds or the
 //     subscription stops, so a dead-lettered record is never lost.
 //
-//   - Rebalances: the client blocks rebalances while it handles a poll's
-//     records, for at most half the group's rebalance timeout. If records
-//     are still unresolved then (long Nack backoffs, a dead-letter topic
-//     that cannot be written), their partitions are rewound to the first
-//     unresolved record and the rebalance may proceed; the record is
-//     fetched again, keeping its attempt count if this member still owns
-//     the partition.
+//   - Rebalances: nothing waits while the client blocks rebalances. A
+//     record waiting for a retry or a dead-letter write has its partition
+//     rewound to it and the other partitions carry on; a poll whose
+//     handlers run long is cut off at half the rebalance timeout the same
+//     way. The record is fetched again with its attempt count, if this
+//     member still owns the partition. A slow or unavailable dead-letter
+//     topic therefore holds back only the partition of the record.
+//   - Stopping: unfinished partitions are committed at their first
+//     unresolved record, so a restart resumes there (also for a new
+//     modulex.ReplayNew group).
 //
 // A handler panic counts as Nack.
 func (e *EventBus) SubscribeDurable(ctx context.Context, topic string, handler modulex.DurableHandler, opts ...modulex.DurableSubscribeOption) error {
