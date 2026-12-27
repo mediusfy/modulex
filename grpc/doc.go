@@ -13,9 +13,9 @@
 // contrast, are already indirect dependencies of this module (pulled in
 // transitively by the OTLP gRPC trace exporter), so depending on them
 // directly from this package does not add a new dependency to the module's
-// dependency graph — it only promotes an existing one. A future package
-// (e.g. modulex/connect) can add Connect support without changing anything
-// here.
+// dependency graph — it only promotes an existing one. Connect support
+// lives in the separate github.com/mediusfy/modulex/connect module, which
+// follows the same error, trace and health contract.
 //
 // # Core module boundary
 //

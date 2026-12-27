@@ -21,9 +21,10 @@ dependency graph — `go mod tidy` only moves a `// indirect` comment.
 
 `connectrpc.com/connect`, by contrast, is not a dependency of this module at
 all today. Adding Connect support would be a genuinely new dependency, which
-is a bigger commitment than this ticket's scope. Connect support, if wanted,
-belongs in its own future package (e.g. `modulex/connect`) that can make that
-tradeoff explicitly and independently.
+is a bigger commitment than this ticket's scope. Connect support now lives in
+its own nested module, `github.com/mediusfy/modulex/connect` (see
+[`connect/README.md`](../../connect/README.md)), so only applications that
+import it pull in connect-go.
 
 ## Core module boundary
 

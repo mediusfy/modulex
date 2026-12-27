@@ -6,8 +6,9 @@ interceptors, a consistent domain-error-to-status mapping layer, and a
 health integration backed by a `modulex.Manager`'s real registered
 health/readiness checks.
 
-This is gRPC only — Connect (`connectrpc.com/connect`) support is out of
-scope for this package. See the package doc comment (`doc.go`) and
+This is gRPC only. Connect (`connectrpc.com/connect`) support lives in the
+separate [`connect`](../connect) module, which follows the same contract. See
+the package doc comment (`doc.go`) and
 [`docs/planning/grpc-adapter-guide.md`](../docs/planning/grpc-adapter-guide.md)
 for the full scoping rationale and a worked example.
 
