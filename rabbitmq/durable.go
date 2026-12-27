@@ -26,9 +26,10 @@ const (
 	// consumer name was given with modulex.WithConsumerName.
 	ErrConsumerNameRequired apperrors.Error = "rabbitmq: SubscribeDurable requires modulex.WithConsumerName"
 	// ErrInvalidConsumerName is returned by SubscribeDurable for a consumer
-	// name that could make two subscriptions share a queue: one containing
-	// a dot, or one whose queue name would end with the dead-letter suffix.
-	ErrInvalidConsumerName apperrors.Error = "rabbitmq: consumer name must not contain '.' or make the queue name end with the dead-letter suffix"
+	// name that could make two subscriptions share a queue or hide in a
+	// queue list: one containing a dot or whitespace, or one whose queue
+	// name would end with the dead-letter suffix.
+	ErrInvalidConsumerName apperrors.Error = "rabbitmq: consumer name must not contain '.' or whitespace, or make the queue name end with the dead-letter suffix"
 )
 
 const (
@@ -125,7 +126,7 @@ func WithDurableDeadLetterSuffix(suffix string) Option {
 // Each consumer name gets a durable quorum queue named topic + "." +
 // consumer name, bound to the exchange with topic as its routing key. So
 // that two subscriptions never share a queue by accident, a consumer name
-// must not contain a dot, and the queue name must not end with the
+// must not contain a dot or whitespace, and the queue name must not end with the
 // dead-letter suffix (ErrInvalidConsumerName).
 //
 //   - Acknowledgement: Ack acks the message. Nack returns it to the queue
@@ -172,9 +173,10 @@ func (r *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 	queue := topic + "." + o.ConsumerName
 	// A dot in the consumer name would make the queue name ambiguous:
 	// topic "a.b" with consumer "c" and topic "a" with consumer "b.c" would
-	// share queue "a.b.c". A queue name ending in the dead-letter suffix
+	// share queue "a.b.c". Whitespace would make queue names hard to spot
+	// and type. A queue name ending in the dead-letter suffix
 	// could be another consumer's dead-letter queue.
-	if strings.Contains(o.ConsumerName, ".") || (r.deadLetterSuffix != "" && strings.HasSuffix(queue, r.deadLetterSuffix)) {
+	if strings.ContainsAny(o.ConsumerName, ". \t\r\n") || (r.deadLetterSuffix != "" && strings.HasSuffix(queue, r.deadLetterSuffix)) {
 		return fmt.Errorf("failed to subscribe durably to %q as %q: %w", topic, o.ConsumerName, ErrInvalidConsumerName)
 	}
 	if r.exchange == "" {
