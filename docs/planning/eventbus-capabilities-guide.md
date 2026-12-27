@@ -132,6 +132,7 @@ processes what it fetches, not something a caller invokes).
 | `nats.JetStreamEventBus` | yes (via `EventBus`) | yes (via `EventBus`; `Subscribe` still returns `ErrJetStreamSubscribeUnsupported` — unchanged from before MOD-54) | **yes (new, MOD-54)** |
 | `rabbitmq.EventBus` | yes (via `EventBus`) | yes (via `EventBus`) | no |
 | `watermill.EventBus` | yes (via `EventBus`) | yes (via `EventBus`) | no |
+| `kafka.EventBus` (nested module `github.com/mediusfy/modulex/kafka`) | yes (via `EventBus`) | yes (via `EventBus`; broadcast to every subscriber) | yes (consumer group; Nack retried in place, then `<topic>.dlq`) |
 
 `nats.JetStreamEventBus` is MOD-54's proof-of-concept `DurableConsumer`
 implementation. It adds `SubscribeDurable` alongside its existing
