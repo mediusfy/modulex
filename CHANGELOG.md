@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- New Connect adapter, `github.com/mediusfy/modulex/connect`, in its own Go
+  module so the root module gains no dependency. It is the Connect
+  counterpart of `grpc/`: `ServerErrorInterceptor` maps handler errors
+  through an `ErrorMapping` and hides internal error text from callers,
+  `TranslateError`/`ClientErrorInterceptor` give clients sentinel errors that
+  still unwrap to `*connect.Error`, `TraceInterceptor` propagates trace
+  context in request headers, and `NewHealthHandler` serves grpc.health.v1
+  Check and Watch from the Manager's health and readiness checks. Serve it
+  with `httpx.Serve`; `H2CProtocols` enables plaintext HTTP/2 for gRPC
+  clients. Releases are tagged `connect/vX.Y.Z`.
+
 - New Kafka adapter, `github.com/mediusfy/modulex/kafka`, in its own Go
   module so the root module gains no dependency. Built on franz-go, it
   implements `modulex.EventBus` (broadcast `Subscribe`, acknowledged
