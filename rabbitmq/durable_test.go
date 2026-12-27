@@ -301,3 +301,75 @@ func TestSubscribeDurable_PlainSubscribeStillWorksWithExchange(t *testing.T) {
 		}
 	}
 }
+
+func TestSubscribeDurable_EmptyDeadLetterSuffixDropsMessage(t *testing.T) {
+	f := newDurableFixture(t)
+	eb := f.bus(t, rabbitadapter.WithDurableDeadLetterSuffix(""))
+	queue := f.queue(t, f.topic+".svc")
+	ctx, cancel := context.WithTimeout(context.Background(), durableWait)
+	defer cancel()
+
+	calls := make(chan struct{}, 4)
+	require.NoError(t, eb.SubscribeDurable(ctx, f.topic, func(context.Context, modulex.DurableMessage) modulex.AckDecision {
+		calls <- struct{}{}
+		return modulex.DeadLetter
+	}, modulex.WithConsumerName("svc")))
+	require.NoError(t, eb.Publish(ctx, f.topic, []byte("drop me")))
+	<-calls
+	require.NoError(t, eb.Close(ctx))
+
+	ch, err := f.conn.Channel()
+	require.NoError(t, err)
+	defer func() { _ = ch.Close() }()
+	_, err = ch.QueueDeclarePassive(f.topic+".svc.dlq", true, false, false, false, nil)
+	require.Error(t, err, "no dead-letter queue is declared with an empty suffix")
+
+	ch2, err := f.conn.Channel()
+	require.NoError(t, err)
+	defer func() { _ = ch2.Close() }()
+	q, err := ch2.QueueDeclarePassive(queue, true, false, false, false, nil)
+	require.NoError(t, err)
+	assert.Zero(t, q.Messages, "dropped message must not stay in the queue")
+	assert.Len(t, calls, 0, "dropped message must not be redelivered")
+}
+
+func TestSubscribeDurable_CloseCutsBackoffShortAndRequeues(t *testing.T) {
+	f := newDurableFixture(t)
+	eb := f.bus(t, rabbitadapter.WithDurableRetryBackoff(30*time.Second))
+	queue := f.queue(t, f.topic+".svc")
+	f.queue(t, f.topic+".svc.dlq")
+	ctx, cancel := context.WithTimeout(context.Background(), durableWait)
+	defer cancel()
+
+	delivered := make(chan struct{}, 1)
+	require.NoError(t, eb.SubscribeDurable(ctx, f.topic, func(context.Context, modulex.DurableMessage) modulex.AckDecision {
+		delivered <- struct{}{}
+		return modulex.Nack
+	}, modulex.WithConsumerName("svc")))
+	require.NoError(t, eb.Publish(ctx, f.topic, []byte("retry later")))
+	<-delivered
+
+	start := time.Now()
+	closeCtx, closeCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer closeCancel()
+	require.NoError(t, eb.Close(closeCtx))
+	assert.Less(t, time.Since(start), 5*time.Second, "Close waited out the retry backoff")
+
+	assert.Equal(t, []byte("retry later"), f.getOne(t, queue), "message held in backoff must be requeued, not lost")
+}
+
+func TestSubscribeDurable_ChangedQueueArgumentsGiveActionableError(t *testing.T) {
+	f := newDurableFixture(t)
+	f.queue(t, f.topic+".svc")
+	f.queue(t, f.topic+".svc.dlq")
+	ctx, cancel := context.WithTimeout(context.Background(), durableWait)
+	defer cancel()
+	ack := func(context.Context, modulex.DurableMessage) modulex.AckDecision { return modulex.Ack }
+
+	first := f.bus(t, rabbitadapter.WithDurableMaxDeliver(3))
+	require.NoError(t, first.SubscribeDurable(ctx, f.topic, ack, modulex.WithConsumerName("svc")))
+
+	err := f.bus(t, rabbitadapter.WithDurableMaxDeliver(4)).SubscribeDurable(ctx, f.topic, ack, modulex.WithConsumerName("svc"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "already exists with other arguments")
+}

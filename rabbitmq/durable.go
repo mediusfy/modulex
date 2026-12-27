@@ -2,6 +2,7 @@ package rabbitmq
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -42,9 +43,9 @@ const (
 	headerDeliveryCount = "x-delivery-count"
 
 	// Quorum queue arguments amqp091-go has no constants for.
-	argDeliveryLimit        = "x-delivery-limit"
-	argDeadLetterExchange   = "x-dead-letter-exchange"
-	argDeadLetterRoutingKey = "x-dead-letter-routing-key"
+	argDeliveryLimit      = "x-delivery-limit"
+	argDeadLetterExchange = "x-dead-letter-exchange"
+	argDeadLetterRoute    = "x-dead-letter-routing-key"
 
 	logKeyConsumer      = "consumer"
 	logKeyDeliveryCount = "delivery_count"
@@ -255,6 +256,12 @@ func (r *EventBus) bindQueue(queue, topic string) error {
 // declareDurableQueue declares a durable consumer's quorum queue and, when
 // a dead-letter suffix is set, its dead-letter queue.
 func (r *EventBus) declareDurableQueue(queue string) error {
+	// The broker dead-letters a message returned more than x-delivery-limit
+	// times, so a limit of maxDeliver-1 allows maxDeliver deliveries. It is
+	// a backstop for a consumer that dies holding a message:
+	// handleDurableDelivery dead-letters a Nack itself once deliveryCount
+	// (x-delivery-count + 1) reaches maxDeliver, so the broker limit is not
+	// reached on the normal path.
 	args := amqp.Table{
 		amqp.QueueTypeArg: amqp.QueueTypeQuorum,
 		argDeliveryLimit:  int64(r.maxDeliver - 1),
@@ -265,9 +272,14 @@ func (r *EventBus) declareDurableQueue(queue string) error {
 			return fmt.Errorf("failed to declare dead-letter queue %q: %w", dlq, err)
 		}
 		args[argDeadLetterExchange] = ""
-		args[argDeadLetterRoutingKey] = dlq
+		args[argDeadLetterRoute] = dlq
 	}
 	if _, err := r.ch.QueueDeclare(queue, true, false, false, false, args); err != nil {
+		var amqpErr *amqp.Error
+		if errors.As(err, &amqpErr) && amqpErr.Code == amqp.PreconditionFailed {
+			return fmt.Errorf("failed to declare queue %q: it already exists with other arguments, so RabbitMQ closed the channel; "+
+				"delivery limit and dead-letter suffix are fixed when a consumer name's queue is created: delete the queue or use a new consumer name: %w", queue, err)
+		}
 		return fmt.Errorf("failed to declare queue %q: %w", queue, err)
 	}
 	return nil
