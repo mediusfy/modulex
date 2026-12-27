@@ -125,6 +125,16 @@ if err != nil {
 }
 ```
 
+For durable consumption (`modulex.DurableConsumer`), route through an
+exchange: each consumer name then gets its own quorum queue, with retries
+and a dead-letter queue.
+
+```go
+eb := rabbitmq.NewEventBus(amqpChannel, rabbitmq.WithExchange("events"))
+err := eb.SubscribeDurable(ctx, "orders.created", handle,
+    modulex.WithConsumerName("billing"))
+```
+
 #### Kafka Driver
 The Kafka adapter is its own Go module, so applications that don't use it
 never pull in its client library ([franz-go](https://github.com/twmb/franz-go)):

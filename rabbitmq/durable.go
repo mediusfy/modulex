@@ -1,0 +1,351 @@
+package rabbitmq
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	amqp "github.com/rabbitmq/amqp091-go"
+
+	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/apperrors"
+	"github.com/mediusfy/modulex/internal/subscope"
+)
+
+// Durable subscription errors.
+const (
+	// ErrExchangeRequired is returned by SubscribeDurable on an EventBus
+	// built without WithExchange. The default exchange delivers a message
+	// to exactly one queue, the one named after the topic, so it cannot
+	// give each consumer name its own copy of a topic's messages.
+	ErrExchangeRequired apperrors.Error = "rabbitmq: SubscribeDurable requires an EventBus built with WithExchange"
+	// ErrConsumerNameRequired is returned by SubscribeDurable when no
+	// consumer name was given with modulex.WithConsumerName.
+	ErrConsumerNameRequired apperrors.Error = "rabbitmq: SubscribeDurable requires modulex.WithConsumerName"
+)
+
+const (
+	defaultMaxDeliver       = 5
+	defaultRetryBackoff     = 500 * time.Millisecond
+	maxRetryBackoff         = 30 * time.Second
+	defaultDeadLetterSuffix = ".dlq"
+
+	// durablePrefetch keeps one unacknowledged message per durable
+	// consumer, so a Nacked message is redelivered before any later one
+	// and the subscription keeps its order.
+	durablePrefetch = 1
+
+	// headerDeliveryCount is the header a quorum queue sets on a message
+	// it delivers again: the number of earlier delivery attempts.
+	headerDeliveryCount = "x-delivery-count"
+
+	// Quorum queue arguments amqp091-go has no constants for.
+	argDeliveryLimit        = "x-delivery-limit"
+	argDeadLetterExchange   = "x-dead-letter-exchange"
+	argDeadLetterRoutingKey = "x-dead-letter-routing-key"
+
+	logKeyConsumer      = "consumer"
+	logKeyDeliveryCount = "delivery_count"
+	logKeyPanic         = "panic"
+)
+
+// WithExchange makes the EventBus route every message through the durable
+// direct exchange name instead of RabbitMQ's default exchange. Publish and
+// PublishBatch send to name with the topic as routing key, Subscribe and
+// SubscribeWithOptions bind their queue (still named after the topic) to it,
+// and SubscribeDurable becomes available: it binds one queue per consumer
+// name, so each consumer name receives its own copy of every message.
+//
+// The exchange is declared on first use. Declaring an exchange that already
+// exists with another type or durability is a channel error that closes
+// the channel, so name must not be an existing non-direct exchange. An
+// empty name keeps the default exchange.
+func WithExchange(name string) Option {
+	return func(r *EventBus) {
+		r.exchange = name
+	}
+}
+
+// WithDurableMaxDeliver sets the maximum number of delivery attempts
+// (including the first) a SubscribeDurable subscription makes for a message
+// its handler Nacks, before the message is dead-lettered. n must be
+// positive; non-positive values are ignored and the default (5) is used.
+//
+// The limit is also set on the consumer's queue as its x-delivery-limit, so
+// it holds when a consumer dies holding a message. Queue arguments are
+// fixed when a queue is first declared: changing this value for an
+// existing consumer name makes RabbitMQ reject the declaration and close
+// the channel. Delete the queue, or use a new consumer name, to change it.
+func WithDurableMaxDeliver(n int) Option {
+	return func(r *EventBus) {
+		if n > 0 {
+			r.maxDeliver = n
+		}
+	}
+}
+
+// WithDurableRetryBackoff sets the delay before the first redelivery of a
+// Nacked message. The delay doubles on each further attempt; every delay,
+// the first included, is capped at 30s. The subscription holds the message
+// for the delay before returning it, so the delay also holds back the
+// messages behind it. d must be positive; non-positive values are ignored
+// and the default (500ms) is used.
+func WithDurableRetryBackoff(d time.Duration) Option {
+	return func(r *EventBus) {
+		if d > 0 {
+			r.retryBackoff = min(d, maxRetryBackoff)
+		}
+	}
+}
+
+// WithDurableDeadLetterSuffix sets the suffix appended to a consumer's
+// queue name to form its dead-letter queue. A durable subscription for
+// topic "orders" and consumer "billing" consumes queue "orders.billing" and,
+// with the default suffix ".dlq", dead-letters into "orders.billing.dlq".
+//
+// Pass an empty suffix to discard dead-lettered messages instead. Like
+// WithDurableMaxDeliver, the suffix becomes a queue argument, so changing
+// it for an existing consumer name is rejected by RabbitMQ.
+func WithDurableDeadLetterSuffix(suffix string) Option {
+	return func(r *EventBus) {
+		r.deadLetterSuffix = suffix
+	}
+}
+
+// SubscribeDurable implements modulex.DurableConsumer. It needs an EventBus
+// built with WithExchange (see ErrExchangeRequired).
+//
+// Each consumer name gets a durable quorum queue named topic + "." +
+// consumer name, bound to the exchange with topic as its routing key:
+//
+//   - Acknowledgement: Ack acks the message. Nack returns it to the queue
+//     after the retry backoff (see WithDurableRetryBackoff). DeadLetter
+//     rejects it, and the broker moves it to the dead-letter queue.
+//   - Consumer identity: the queue keeps unacknowledged messages across
+//     restarts, and subscriptions sharing a consumer name compete for its
+//     messages.
+//   - Replay: a queue only holds messages published after it was bound, so
+//     ReplayAll and ReplayNew both start a new consumer name at the
+//     messages published from then on.
+//   - Retry: a message is delivered at most WithDurableMaxDeliver times
+//     (default 5). A Nack on the last attempt dead-letters it, and the
+//     queue's x-delivery-limit does the same if a consumer dies holding it.
+//     DurableMessage.DeliveryCount comes from the quorum queue's
+//     x-delivery-count header.
+//   - Ordering: each subscription holds one unacknowledged message at a
+//     time and resolves it before the next is delivered.
+//   - Dead-letter: rejected messages go through the default exchange to the
+//     queue named by WithDurableDeadLetterSuffix (default ".dlq"), which
+//     SubscribeDurable declares; with an empty suffix they are dropped.
+//
+// A handler that panics is recovered and treated as a Nack. Handlers run on
+// the same context as Subscribe's handlers: it is not cancelled by ctx, only
+// when Close runs out of time.
+//
+// SubscribeDurable sets the channel's per-consumer prefetch to 1, so, as
+// after SubscribeWithOptions, a later plain Subscribe on this EventBus is
+// rejected with ErrPrefetchChanged.
+func (r *EventBus) SubscribeDurable(ctx context.Context, topic string, handler modulex.DurableHandler, opts ...modulex.DurableSubscribeOption) error {
+	if handler == nil {
+		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, modulex.ErrHandlerNil)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var o modulex.DurableSubscribeOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if strings.TrimSpace(o.ConsumerName) == "" {
+		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, ErrConsumerNameRequired)
+	}
+	if r.exchange == "" {
+		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, ErrExchangeRequired)
+	}
+	if err := r.checkClosed(); err != nil {
+		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, err)
+	}
+	if err := r.ensureExchange(); err != nil {
+		return err
+	}
+
+	queue := topic + "." + o.ConsumerName
+	if err := r.declareDurableQueue(queue); err != nil {
+		return err
+	}
+	if err := r.bindQueue(queue, topic); err != nil {
+		return err
+	}
+
+	tag, msgs, err := r.startConsumer(ctx, queue, durablePrefetch)
+	if err != nil {
+		return err
+	}
+	subCtx, cancel := context.WithCancel(ctx)
+	stopped, err := r.registerConsumer(tag, cancel)
+	if err != nil {
+		cancel()
+		_ = r.ch.Cancel(tag, false)
+		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, err)
+	}
+
+	attrs := []slog.Attr{slog.String(logKeyQueue, queue), slog.String(logKeyConsumer, o.ConsumerName)}
+	subscope.WarnIfBounded(ctx, r.logger, attrs...)
+	go func() {
+		r.durableConsumeLoop(subCtx, tag, queue, handler, msgs, cancel, stopped)
+		subscope.NoteStopped(ctx, r.logger, attrs...)
+	}()
+	return nil
+}
+
+// durableConsumeLoop handles msgs one at a time until ctx ends or msgs
+// closes.
+func (r *EventBus) durableConsumeLoop(ctx context.Context, tag, queue string, handler modulex.DurableHandler, msgs <-chan amqp.Delivery,
+	cancel context.CancelFunc, stopped chan struct{}) {
+	defer r.finishConsumer(ctx, tag, cancel, stopped, nil)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case d, ok := <-msgs:
+			if !ok {
+				return
+			}
+			r.handleDurableDelivery(ctx, queue, handler, &d)
+		}
+	}
+}
+
+// ensureExchange declares the WithExchange exchange once. It does nothing
+// without WithExchange.
+func (r *EventBus) ensureExchange() error {
+	if r.exchange == "" {
+		return nil
+	}
+	r.exchangeMu.Lock()
+	defer r.exchangeMu.Unlock()
+	if r.exchangeReady {
+		return nil
+	}
+	if err := r.ch.ExchangeDeclare(r.exchange, amqp.ExchangeDirect, true, false, false, false, nil); err != nil {
+		return fmt.Errorf("failed to declare exchange %q: %w", r.exchange, err)
+	}
+	r.exchangeReady = true
+	return nil
+}
+
+// bindQueue binds queue to the WithExchange exchange under routing key
+// topic. It does nothing without WithExchange, where the default exchange
+// already routes topic to the queue of that name.
+func (r *EventBus) bindQueue(queue, topic string) error {
+	if r.exchange == "" {
+		return nil
+	}
+	if err := r.ensureExchange(); err != nil {
+		return err
+	}
+	if err := r.ch.QueueBind(queue, topic, r.exchange, false, nil); err != nil {
+		return fmt.Errorf("failed to bind queue %q to exchange %q: %w", queue, r.exchange, err)
+	}
+	return nil
+}
+
+// declareDurableQueue declares a durable consumer's quorum queue and, when
+// a dead-letter suffix is set, its dead-letter queue.
+func (r *EventBus) declareDurableQueue(queue string) error {
+	args := amqp.Table{
+		amqp.QueueTypeArg: amqp.QueueTypeQuorum,
+		argDeliveryLimit:  int64(r.maxDeliver - 1),
+	}
+	if r.deadLetterSuffix != "" {
+		dlq := queue + r.deadLetterSuffix
+		if _, err := r.ch.QueueDeclare(dlq, true, false, false, false, nil); err != nil {
+			return fmt.Errorf("failed to declare dead-letter queue %q: %w", dlq, err)
+		}
+		args[argDeadLetterExchange] = ""
+		args[argDeadLetterRoutingKey] = dlq
+	}
+	if _, err := r.ch.QueueDeclare(queue, true, false, false, false, args); err != nil {
+		return fmt.Errorf("failed to declare queue %q: %w", queue, err)
+	}
+	return nil
+}
+
+// handleDurableDelivery runs handler for d and resolves d by its decision.
+// ctx is the subscription's context: it only cuts a retry backoff short.
+func (r *EventBus) handleDurableDelivery(ctx context.Context, queue string, handler modulex.DurableHandler, d *amqp.Delivery) {
+	msgCtx := r.deliveryContext(d)
+	count := deliveryCount(d)
+	msg := modulex.DurableMessage{Payload: d.Body, Redelivered: d.Redelivered || count > 1, DeliveryCount: count}
+	decision := r.invokeDurableHandler(msgCtx, queue, handler, msg)
+
+	var err error
+	switch decision {
+	case modulex.Ack:
+		err = d.Ack(false)
+	case modulex.DeadLetter:
+		err = d.Nack(false, false)
+	default:
+		if decision != modulex.Nack {
+			r.logger.ErrorContext(msgCtx, "durable handler returned an unknown decision, treating it as nack",
+				slog.String(logKeyQueue, queue), slog.Int("decision", int(decision)))
+		}
+		if count >= r.maxDeliver {
+			r.logger.ErrorContext(msgCtx, "message reached its delivery limit, dead-lettering",
+				slog.String(logKeyQueue, queue), slog.Int(logKeyDeliveryCount, count))
+			err = d.Nack(false, false)
+			break
+		}
+		r.waitBackoff(ctx, count)
+		err = d.Nack(false, true)
+	}
+	if err != nil {
+		r.logger.ErrorContext(msgCtx, "failed to resolve durable message",
+			slog.String(logKeyQueue, queue), slog.String("decision", decision.String()), slog.Any(logKeyError, err))
+	}
+}
+
+// invokeDurableHandler calls handler, treating a panic as a Nack.
+func (r *EventBus) invokeDurableHandler(ctx context.Context, queue string, handler modulex.DurableHandler, msg modulex.DurableMessage) (decision modulex.AckDecision) {
+	defer func() {
+		if p := recover(); p != nil {
+			r.logger.ErrorContext(ctx, "durable handler panicked, nacking for retry",
+				slog.String(logKeyQueue, queue), slog.Any(logKeyPanic, p))
+			decision = modulex.Nack
+		}
+	}()
+	return handler(ctx, msg)
+}
+
+// waitBackoff waits before the redelivery that follows attempt number
+// count, or until ctx ends.
+func (r *EventBus) waitBackoff(ctx context.Context, count int) {
+	delay := r.retryBackoff
+	for i := 1; i < count && delay < maxRetryBackoff; i++ {
+		delay *= 2
+	}
+	timer := time.NewTimer(min(delay, maxRetryBackoff))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+}
+
+// deliveryCount is the attempt number of d, starting at 1: one more than
+// the quorum queue's x-delivery-count header, which counts earlier
+// attempts and is absent on the first.
+func deliveryCount(d *amqp.Delivery) int {
+	switch v := d.Headers[headerDeliveryCount].(type) {
+	case int64:
+		return int(v) + 1
+	case int32:
+		return int(v) + 1
+	case int:
+		return v + 1
+	default:
+		return 1
+	}
+}

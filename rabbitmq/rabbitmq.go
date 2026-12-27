@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/otel"
@@ -26,8 +27,9 @@ const (
 	// message.
 	ErrPublishNacked apperrors.Error = "broker nacked publish"
 	// ErrPrefetchChanged is returned by Subscribe after a
-	// SubscribeWithOptions call has changed the channel's default prefetch.
-	ErrPrefetchChanged apperrors.Error = "a SubscribeWithOptions call has already changed this channel's default prefetch"
+	// SubscribeWithOptions or SubscribeDurable call has changed the
+	// channel's default prefetch.
+	ErrPrefetchChanged apperrors.Error = "a SubscribeWithOptions or SubscribeDurable call has already changed this channel's default prefetch"
 )
 
 const (
@@ -125,6 +127,19 @@ type EventBus struct {
 	// accessed while holding consumeMu, alongside the Qos/Consume pair it
 	// guards.
 	qosOwnedByPool bool
+
+	// exchange is the durable direct exchange set by WithExchange; "" keeps
+	// the default exchange. exchangeReady records that it has been
+	// declared; it is guarded by exchangeMu, not mu, so a slow declare
+	// never holds up Close, and a failed declare is retried next time.
+	exchange      string
+	exchangeMu    sync.Mutex
+	exchangeReady bool
+
+	// Durable subscription settings; see the WithDurable* options.
+	maxDeliver       int
+	retryBackoff     time.Duration
+	deadLetterSuffix string
 }
 
 // Option configures an EventBus during construction.
@@ -186,6 +201,10 @@ func NewEventBus(ch *amqp.Channel, opts ...Option) *EventBus {
 		consumeMu:     make(chan struct{}, 1),
 		handlerCtx:    handlerCtx,
 		handlerCancel: handlerCancel,
+
+		maxDeliver:       defaultMaxDeliver,
+		retryBackoff:     defaultRetryBackoff,
+		deadLetterSuffix: defaultDeadLetterSuffix,
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -200,8 +219,9 @@ func NewEventBus(ch *amqp.Channel, opts ...Option) *EventBus {
 //
 // Publishing uses the RabbitMQ default exchange (""), where the routing key is
 // interpreted as the target queue name. Therefore the topic parameter is the
-// queue to which the message is delivered. For routed exchanges, use a
-// broker-specific publisher instead of this adapter.
+// queue to which the message is delivered. With WithExchange, Publish sends
+// to that exchange with topic as the routing key instead, which reaches the
+// queue named topic and every SubscribeDurable consumer's queue for topic.
 //
 // Published messages set DeliveryMode to amqp.Persistent so they survive a
 // broker restart, matching the durable queues Subscribe/SubscribeWithOptions
@@ -219,22 +239,25 @@ func (r *EventBus) Publish(ctx context.Context, topic string, payload []byte) er
 	if err := r.enableConfirms(topic); err != nil {
 		return err
 	}
+	if err := r.ensureExchange(); err != nil {
+		return err
+	}
 
 	if !r.publisherConfirms {
 		return r.ch.PublishWithContext(ctx,
-			"",    // default exchange
-			topic, // routing key == queue name on the default exchange
-			false, // mandatory
-			false, // immediate
+			r.exchange, // "" (default exchange) unless WithExchange is set
+			topic,      // routing key: the queue name on the default exchange
+			false,      // mandatory
+			false,      // immediate
 			r.publishing(ctx, payload),
 		)
 	}
 
 	confirmation, err := r.ch.PublishWithDeferredConfirmWithContext(ctx,
-		"",    // default exchange
-		topic, // routing key == queue name on the default exchange
-		false, // mandatory
-		false, // immediate
+		r.exchange, // "" (default exchange) unless WithExchange is set
+		topic,      // routing key: the queue name on the default exchange
+		false,      // mandatory
+		false,      // immediate
 		r.publishing(ctx, payload),
 	)
 	if err != nil {
@@ -270,10 +293,13 @@ func (r *EventBus) PublishBatch(ctx context.Context, topic string, payloads [][]
 	if err := r.enableConfirms(topic); err != nil {
 		return err
 	}
+	if err := r.ensureExchange(); err != nil {
+		return err
+	}
 
 	if !r.publisherConfirms {
 		for i, payload := range payloads {
-			if err := r.ch.PublishWithContext(ctx, "", topic, false, false, r.publishing(ctx, payload)); err != nil {
+			if err := r.ch.PublishWithContext(ctx, r.exchange, topic, false, false, r.publishing(ctx, payload)); err != nil {
 				return fmt.Errorf("failed to publish message %d of %d to queue %q: %w", i, len(payloads), topic, err)
 			}
 		}
@@ -283,7 +309,7 @@ func (r *EventBus) PublishBatch(ctx context.Context, topic string, payloads [][]
 	confirmations := make([]*amqp.DeferredConfirmation, 0, len(payloads))
 	var errs []error
 	for i, payload := range payloads {
-		c, err := r.ch.PublishWithDeferredConfirmWithContext(ctx, "", topic, false, false, r.publishing(ctx, payload))
+		c, err := r.ch.PublishWithDeferredConfirmWithContext(ctx, r.exchange, topic, false, false, r.publishing(ctx, payload))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("failed to publish message %d of %d to queue %q (later messages not sent): %w", i, len(payloads), topic, err))
 			break
@@ -430,6 +456,9 @@ func (r *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 	); err != nil {
 		return fmt.Errorf("failed to declare queue %q: %w", topic, err)
 	}
+	if err := r.bindQueue(topic, topic); err != nil {
+		return err
+	}
 
 	tag, msgs, err := r.startConsumer(ctx, topic, prefetch)
 	if err != nil {
@@ -540,36 +569,7 @@ func (r *EventBus) registerConsumer(tag string, cancel context.CancelFunc) (chan
 
 func (r *EventBus) consumeLoop(ctx context.Context, tag, topic string, handler modulex.EventHandler, msgs <-chan amqp.Delivery,
 	cancel context.CancelFunc, stopped chan struct{}, processor *workerpool.Processor) {
-	defer func() {
-		cancel()
-		// Cancel this consumer at the broker whenever this loop exits, for
-		// any reason: ctx cancellation (including Close's own cancel, or an
-		// unrelated subscription-scoped context such as the caller's
-		// SIGTERM ctx being cancelled before Close ever runs), or msgs
-		// being closed because the channel/connection died. Without this,
-		// the broker keeps the consumer (and its prefetched, unacked
-		// messages) registered and pinned indefinitely after this goroutine
-		// has already stopped reading from msgs. This is the only place
-		// that cancels tag -- Close no longer does it directly -- so a tag
-		// is never cancelled twice (RabbitMQ returns a channel-level error
-		// for cancelling an already-cancelled/unknown consumer tag, which
-		// -- like the duplicate-tag problem this adapter's unique tags
-		// already guard against -- would take down the whole shared
-		// channel).
-		_ = r.ch.Cancel(tag, false)
-		if processor != nil {
-			// ctx is usually already cancelled here (that is why the loop
-			// exited), so drain in-flight deliveries on a context that keeps
-			// its values but not its cancellation.
-			_ = processor.Close(context.WithoutCancel(ctx))
-		}
-		r.mu.Lock()
-		r.active--
-		if r.active == 0 {
-			close(stopped)
-		}
-		r.mu.Unlock()
-	}()
+	defer r.finishConsumer(ctx, tag, cancel, stopped, processor)
 	for {
 		select {
 		case <-ctx.Done():
@@ -585,6 +585,40 @@ func (r *EventBus) consumeLoop(ctx context.Context, tag, topic string, handler m
 			}
 		}
 	}
+}
+
+// finishConsumer tears down one consumer when its loop exits: it cancels the
+// consumer at the broker, drains processor (if any), and marks the consumer
+// stopped.
+func (r *EventBus) finishConsumer(ctx context.Context, tag string, cancel context.CancelFunc, stopped chan struct{}, processor *workerpool.Processor) {
+	cancel()
+	// Cancel this consumer at the broker whenever this loop exits, for
+	// any reason: ctx cancellation (including Close's own cancel, or an
+	// unrelated subscription-scoped context such as the caller's
+	// SIGTERM ctx being cancelled before Close ever runs), or msgs
+	// being closed because the channel/connection died. Without this,
+	// the broker keeps the consumer (and its prefetched, unacked
+	// messages) registered and pinned indefinitely after this goroutine
+	// has already stopped reading from msgs. This is the only place
+	// that cancels tag -- Close no longer does it directly -- so a tag
+	// is never cancelled twice (RabbitMQ returns a channel-level error
+	// for cancelling an already-cancelled/unknown consumer tag, which
+	// -- like the duplicate-tag problem this adapter's unique tags
+	// already guard against -- would take down the whole shared
+	// channel).
+	_ = r.ch.Cancel(tag, false)
+	if processor != nil {
+		// ctx is usually already cancelled here (that is why the loop
+		// exited), so drain in-flight deliveries on a context that keeps
+		// its values but not its cancellation.
+		_ = processor.Close(context.WithoutCancel(ctx))
+	}
+	r.mu.Lock()
+	r.active--
+	if r.active == 0 {
+		close(stopped)
+	}
+	r.mu.Unlock()
 }
 
 // isContextDoneErr reports whether err is (or wraps) context.Canceled or
@@ -759,7 +793,8 @@ func (r *EventBus) Close(ctx context.Context) error {
 }
 
 var (
-	_ modulex.EventBus   = (*EventBus)(nil)
-	_ modulex.Publisher  = (*EventBus)(nil)
-	_ modulex.Subscriber = (*EventBus)(nil)
+	_ modulex.EventBus        = (*EventBus)(nil)
+	_ modulex.Publisher       = (*EventBus)(nil)
+	_ modulex.Subscriber      = (*EventBus)(nil)
+	_ modulex.DurableConsumer = (*EventBus)(nil)
 )

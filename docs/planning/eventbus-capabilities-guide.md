@@ -130,7 +130,7 @@ processes what it fetches, not something a caller invokes).
 |---|---|---|---|
 | `nats.EventBus` | yes (via `EventBus`) | yes (via `EventBus`) | no |
 | `nats.JetStreamEventBus` | yes (via `EventBus`) | yes (via `EventBus`; `Subscribe` still returns `ErrJetStreamSubscribeUnsupported` — unchanged from before MOD-54) | **yes (new, MOD-54)** |
-| `rabbitmq.EventBus` | yes (via `EventBus`) | yes (via `EventBus`) | no |
+| `rabbitmq.EventBus` | yes (via `EventBus`) | yes (via `EventBus`) | yes, with `WithExchange` (quorum queue per consumer name; Nack retried in place, then `<topic>.<consumer>.dlq`) |
 | `watermill.EventBus` | yes (via `EventBus`) | yes (via `EventBus`) | no |
 | `kafka.EventBus` (nested module `github.com/mediusfy/modulex/kafka`) | yes (via `EventBus`) | yes (via `EventBus`; broadcast to every subscriber) | yes (consumer group; Nack retried in place, then `<topic>.dlq`) |
 
@@ -176,6 +176,45 @@ termination/republish (and disabling it), consumer-identity resumption across
 a simulated restart, both replay policies, context-cancellation shutdown of
 the pull loop, and `Close` waiting for an in-flight handler.
 
+### RabbitMQ
+
+`rabbitmq.EventBus` implements `SubscribeDurable` when it is built with
+`rabbitmq.WithExchange(name)`. The default exchange delivers each message
+to the single queue named after the topic, so it cannot give each consumer
+name its own copy; with `WithExchange`, `Publish` sends to a durable direct
+exchange instead and every queue bound for the topic gets a copy. Plain
+`Subscribe` keeps working: its queue (still named after the topic) is bound
+too. Without `WithExchange`, `SubscribeDurable` returns
+`rabbitmq.ErrExchangeRequired`.
+
+```go
+eb := rabbitmq.NewEventBus(ch, rabbitmq.WithExchange("events"))
+err := eb.SubscribeDurable(ctx, "orders.created", handle,
+    modulex.WithConsumerName("billing"))
+```
+
+- **Consumer identity**: each consumer name gets a durable quorum queue
+  `<topic>.<consumer>`. It keeps unacknowledged messages across restarts,
+  and subscriptions sharing the name compete for them.
+- **Replay**: a queue only holds messages published after it was bound, so
+  `ReplayAll` and `ReplayNew` behave the same for a new consumer name.
+- **Retry**: a `Nack`ed message is held for the retry backoff
+  (`WithDurableRetryBackoff`, default 500ms, doubling, capped at 30s), then
+  returned to the queue, up to `WithDurableMaxDeliver` attempts (default 5).
+  The limit is also the queue's `x-delivery-limit`, so it holds when a
+  consumer dies holding a message. `DeliveryCount` comes from the quorum
+  queue's `x-delivery-count` header.
+- **Ordering**: prefetch 1 per subscription, so each message is resolved
+  before the next is delivered.
+- **Dead-letter**: `DeadLetter`, or a `Nack` on the last attempt, rejects
+  the message and the broker moves it to `<topic>.<consumer>` plus
+  `WithDurableDeadLetterSuffix` (default `.dlq`). An empty suffix drops it.
+- **Panic safety**: a panicking handler is recovered and treated as `Nack`.
+
+The delivery limit and dead-letter suffix are queue arguments, fixed when a
+consumer name's queue is first declared; RabbitMQ rejects a later
+declaration with different values and closes the channel.
+
 MOD-57 ("production-grade durable consumer with full operational
 documentation") and MOD-55 (gRPC/Connect adapters) are separate, later
 tickets; this guide covers MOD-54's scope only.
@@ -194,7 +233,8 @@ of `modulex.EventBus` with no other code changes, since every existing
 `EventBus` value already satisfies both.
 
 If you want durable, acknowledged consumption today, use
-`nats.NewJetStreamEventBus` and type-assert (or, since you constructed it
+`nats.NewJetStreamEventBus`, `kafka.NewEventBus`, or `rabbitmq.NewEventBus`
+with `rabbitmq.WithExchange`, and type-assert (or, since you constructed it
 directly, call `SubscribeDurable` on it directly) — see the code example in
 `nats/jetstream_test.go`.
 
