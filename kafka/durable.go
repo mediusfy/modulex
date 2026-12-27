@@ -120,6 +120,12 @@ func (e *EventBus) durableLoop(ctx, handlerCtx context.Context, cl *kgo.Client, 
 			sleep(budgetCtx, time.Until(res.wakeAt))
 		}
 		cancel()
+		if !res.stopped && ctx.Err() != nil && len(res.rewind) > 0 {
+			// Stopped while records waited (in a retry sleep, or after a
+			// Nack as ctx ended): keep their place for a restart, as
+			// handleFetches does when it sees the stop itself.
+			cl.MarkCommitOffsets(res.rewind)
+		}
 		if res.stopped || ctx.Err() != nil {
 			return
 		}
@@ -326,8 +332,10 @@ func (e *EventBus) runDurable(ctx context.Context, handler modulex.DurableHandle
 func (e *EventBus) deadLetter(ctx context.Context, rec *kgo.Record, attempts int) chan error {
 	done := make(chan error, 1)
 	// A fresh record each attempt: producing sets fields such as the
-	// partition and timestamp on the record it is given.
-	e.producer.Produce(ctx, e.deadLetterRecord(rec, attempts), func(_ *kgo.Record, err error) {
+	// partition and timestamp on the record it is given. TryProduce fails
+	// at once (kgo.ErrMaxBuffered) rather than block when the producer's
+	// buffer is full; the write is then retried after a backoff.
+	e.producer.TryProduce(ctx, e.deadLetterRecord(rec, attempts), func(_ *kgo.Record, err error) {
 		done <- err
 	})
 	return done

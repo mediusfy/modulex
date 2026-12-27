@@ -762,3 +762,71 @@ func TestDeadLetterHeadersCannotBeSpoofed(t *testing.T) {
 	assert.Equal(t, []string{topic}, origins)
 	assert.Equal(t, "kept", header(dl[0], "trace"))
 }
+
+// TestSubscribeDurableStopDuringRetrySleepKeepsRecordForReplayNew checks
+// that a new ReplayNew group stopped while its only record waits out a Nack
+// backoff resumes at that record.
+func TestSubscribeDurableStopDuringRetrySleepKeepsRecordForReplayNew(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	createTopic(t, seeds, topic)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	first, err := kafka.NewEventBus(seeds, kafka.WithDurableRetryBackoff(time.Minute))
+	require.NoError(t, err)
+	got := subscribeDurable(t, first, topic, "fresh", modulex.ReplayNew, func(modulex.DurableMessage) modulex.AckDecision {
+		return modulex.Nack
+	})
+	require.NoError(t, first.Publish(ctx, topic, []byte("retry-me")))
+	assert.Equal(t, "retry-me", string(receive(t, got).Payload))
+	// The record is refetched and found waiting with nothing else to do,
+	// so the loop sleeps until its backoff ends.
+	time.Sleep(300 * time.Millisecond)
+	require.NoError(t, first.Close(ctx))
+
+	second := newBus(t, seeds)
+	got = subscribeDurable(t, second, topic, "fresh", modulex.ReplayNew, ackAll)
+	assert.Equal(t, "retry-me", string(receive(t, got).Payload), "the restart resumes at the waiting record")
+}
+
+// TestSubscribeDurableFullProducerBufferDoesNotBlockRebalance checks that
+// dead-letter writes never block the poll on a full producer buffer: with
+// room for one buffered record and the dead-letter topic missing, a second
+// member joining the group still gets partitions well within the rebalance
+// timeout.
+func TestSubscribeDurableFullProducerBufferDoesNotBlockRebalance(t *testing.T) {
+	topic := "orders"
+	c, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(4, topic))
+	require.NoError(t, err)
+	t.Cleanup(c.Close)
+	seeds := c.ListenAddrs()
+	opts := kafka.WithClientOptions(
+		kgo.MaxBufferedRecords(1),
+		kgo.UnknownTopicRetries(-1), // the first dead-letter write stays buffered
+		kgo.RebalanceTimeout(30*time.Second),
+	)
+	deadLetter := func(modulex.DurableMessage) modulex.AckDecision { return modulex.DeadLetter }
+
+	for p := range int32(4) {
+		produceTo(t, seeds, topic, p, fmt.Sprint("poison", p))
+	}
+	first, err := kafka.NewEventBus(seeds, opts, kafka.WithDurableRetryBackoff(50*time.Millisecond))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = first.Close(context.Background()) })
+	got := subscribeDurable(t, first, topic, "g", modulex.ReplayAll, deadLetter)
+	seen := map[string]bool{}
+	for len(seen) < 4 {
+		seen[string(receive(t, got).Payload)] = true
+	}
+
+	second, err := kafka.NewEventBus(seeds, opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = second.Close(context.Background()) })
+	got2 := subscribeDurable(t, second, topic, "g", modulex.ReplayAll, deadLetter)
+	select {
+	case <-got2:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first member held the rebalance")
+	}
+}
