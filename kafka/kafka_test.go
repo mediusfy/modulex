@@ -188,6 +188,14 @@ func TestRejectsEmptyTopic(t *testing.T) {
 	require.ErrorIs(t, eb.SubscribeDurable(ctx, "", nil, modulex.WithConsumerName("g")), kafka.ErrEmptyTopic)
 }
 
+func TestRejectsNilHandler(t *testing.T) {
+	seeds := newCluster(t)
+	eb := newBus(t, seeds)
+	ctx := context.Background()
+	require.ErrorIs(t, eb.Subscribe(ctx, "t", nil), kafka.ErrNilHandler)
+	require.ErrorIs(t, eb.SubscribeDurable(ctx, "t", nil, modulex.WithConsumerName("g")), kafka.ErrNilHandler)
+}
+
 func TestClosedBusRejectsWork(t *testing.T) {
 	seeds := newCluster(t)
 	eb := newBus(t, seeds)

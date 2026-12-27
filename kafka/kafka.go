@@ -34,6 +34,9 @@ const (
 	ErrNoSeeds apperrors.Error = "kafka: at least one seed broker is required"
 	// ErrEmptyTopic is returned when a topic name is empty.
 	ErrEmptyTopic apperrors.Error = "kafka: topic must not be empty"
+	// ErrNilHandler is returned by Subscribe and SubscribeDurable when the
+	// handler is nil.
+	ErrNilHandler apperrors.Error = "kafka: handler must not be nil"
 	// ErrConsumerNameRequired is returned by SubscribeDurable when opts do
 	// not include modulex.WithConsumerName.
 	ErrConsumerNameRequired apperrors.Error = "kafka: SubscribeDurable requires modulex.WithConsumerName"
@@ -256,8 +259,8 @@ func (e *EventBus) PublishWithKey(ctx context.Context, topic string, key, payloa
 // Handler errors and panics are logged; the message is not redelivered.
 // Messages are handled one at a time, in partition order.
 func (e *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.EventHandler) error {
-	if topic == "" {
-		return ErrEmptyTopic
+	if err := e.checkSubscribe(topic, handler == nil); err != nil {
+		return err
 	}
 	cl, err := e.newClient(
 		kgo.ConsumeTopics(topic),
@@ -303,8 +306,8 @@ func (e *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 //
 // A handler panic counts as Nack.
 func (e *EventBus) SubscribeDurable(ctx context.Context, topic string, handler modulex.DurableHandler, opts ...modulex.DurableSubscribeOption) error {
-	if topic == "" {
-		return ErrEmptyTopic
+	if err := e.checkSubscribe(topic, handler == nil); err != nil {
+		return err
 	}
 	var o modulex.DurableSubscribeOptions
 	for _, opt := range opts {
@@ -398,6 +401,18 @@ func (e *EventBus) start(ctx context.Context, cl *kgo.Client, attrs []slog.Attr,
 		subscope.NoteStopped(ctx, e.logger, attrs...)
 	}()
 	return nil
+}
+
+// checkSubscribe validates a subscription's arguments, and rejects it if the
+// bus is closing, before any client is created.
+func (e *EventBus) checkSubscribe(topic string, nilHandler bool) error {
+	switch {
+	case topic == "":
+		return ErrEmptyTopic
+	case nilHandler:
+		return ErrNilHandler
+	}
+	return e.checkClosed()
 }
 
 func (e *EventBus) checkClosed() error {
