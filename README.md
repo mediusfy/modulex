@@ -125,6 +125,24 @@ if err != nil {
 }
 ```
 
+#### Kafka Driver
+The Kafka adapter is its own Go module, so applications that don't use it
+never pull in its client library ([franz-go](https://github.com/twmb/franz-go)):
+
+```go
+import "github.com/mediusfy/modulex/kafka" // go get github.com/mediusfy/modulex/kafka
+
+eb, err := kafka.NewEventBus([]string{"localhost:9092"}, kafka.WithLogger(logger))
+if err != nil {
+    // handle error
+}
+mgr, err := modulex.NewManager(modulex.WithEventBus(eb), modulex.WithLogger(logger), modulex.WithConfigLoader(configLoader))
+```
+
+`Subscribe` broadcasts every new message to every subscriber; `SubscribeDurable`
+(`modulex.DurableConsumer`) uses a consumer group with in-place retry and a
+`<topic>.dlq` dead-letter topic. See [kafka/README.md](kafka/README.md).
+
 #### Watermill Driver
 ```go
 import watermilladapter "github.com/mediusfy/modulex/watermill"
