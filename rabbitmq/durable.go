@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
@@ -176,7 +177,7 @@ func (r *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 	// share queue "a.b.c". Whitespace would make queue names hard to spot
 	// and type. A queue name ending in the dead-letter suffix
 	// could be another consumer's dead-letter queue.
-	if strings.ContainsAny(o.ConsumerName, ". \t\r\n") || (r.deadLetterSuffix != "" && strings.HasSuffix(queue, r.deadLetterSuffix)) {
+	if strings.Contains(o.ConsumerName, ".") || strings.ContainsFunc(o.ConsumerName, unicode.IsSpace) || (r.deadLetterSuffix != "" && strings.HasSuffix(queue, r.deadLetterSuffix)) {
 		return fmt.Errorf("failed to subscribe durably to %q as %q: %w", topic, o.ConsumerName, ErrInvalidConsumerName)
 	}
 	if r.exchange == "" {
