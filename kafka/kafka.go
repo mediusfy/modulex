@@ -85,14 +85,6 @@ type EventBus struct {
 	retryBackoff     time.Duration
 	deadLetterSuffix string
 
-	// handlerCtx is the base context of every handler invocation, so that
-	// the end of a subscription's own context (often the application's
-	// signal context, which ends before Close runs) does not cancel a
-	// handler that is already running. Close cancels it only once its own
-	// ctx is done. See the rabbitmq adapter for the full rationale.
-	handlerCtx    context.Context
-	handlerCancel context.CancelFunc
-
 	mu sync.Mutex
 	// closing is set as soon as Close starts and rejects new publishes and
 	// subscriptions; closed is set once Close has finished waiting for the
@@ -100,7 +92,10 @@ type EventBus struct {
 	closing bool
 	closed  bool
 	cancels []context.CancelFunc
-	wg      sync.WaitGroup
+	// handlerCancels cancel each subscription's handler context (see
+	// start); Close calls them only once its own ctx is done.
+	handlerCancels []context.CancelFunc
+	wg             sync.WaitGroup
 }
 
 // Option configures an EventBus during construction.
@@ -192,7 +187,6 @@ func NewEventBus(seeds []string, opts ...Option) (*EventBus, error) {
 		return nil, fmt.Errorf("kafka: create producer client: %w", err)
 	}
 	e.producer = producer
-	e.handlerCtx, e.handlerCancel = context.WithCancel(context.Background())
 	return e, nil
 }
 
@@ -259,8 +253,8 @@ func (e *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 		return fmt.Errorf("kafka: create consumer client for %q: %w", topic, err)
 	}
 	attrs := []slog.Attr{slog.String(logKeyTopic, topic)}
-	return e.start(ctx, cl, attrs, func(loopCtx context.Context) {
-		e.broadcastLoop(loopCtx, cl, handler)
+	return e.start(ctx, cl, attrs, func(loopCtx, handlerCtx context.Context) {
+		e.broadcastLoop(loopCtx, handlerCtx, cl, handler)
 	}, nil)
 }
 
@@ -329,8 +323,8 @@ func (e *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 		return fmt.Errorf("kafka: create consumer client for %q: %w", topic, err)
 	}
 	attrs := []slog.Attr{slog.String(logKeyTopic, topic), slog.String(logKeyGroup, o.ConsumerName)}
-	return e.start(ctx, cl, attrs, func(loopCtx context.Context) {
-		e.durableLoop(loopCtx, cl, o.ConsumerName, handler)
+	return e.start(ctx, cl, attrs, func(loopCtx, handlerCtx context.Context) {
+		e.durableLoop(loopCtx, handlerCtx, cl, o.ConsumerName, handler)
 	}, func() {
 		commitCtx, cancel := context.WithTimeout(context.Background(), finalCommitTimeout)
 		defer cancel()
@@ -346,7 +340,15 @@ func (e *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 
 // start registers a subscription and runs loop in its own goroutine. When
 // loop returns, beforeClose (if any) runs and then cl is closed.
-func (e *EventBus) start(ctx context.Context, cl *kgo.Client, attrs []slog.Attr, loop func(context.Context), beforeClose func()) error {
+//
+// loop gets two contexts. loopCtx ends with ctx or Close and stops the
+// subscription. handlerCtx, the base of every handler invocation, keeps
+// ctx's values but not its cancellation: the end of ctx (often the
+// application's signal context, which ends before Close runs) must not
+// cancel a handler that is already running. Close cancels handlerCtx only
+// once its own ctx is done. See the rabbitmq adapter for the full
+// rationale.
+func (e *EventBus) start(ctx context.Context, cl *kgo.Client, attrs []slog.Attr, loop func(loopCtx, handlerCtx context.Context), beforeClose func()) error {
 	e.mu.Lock()
 	if e.closing {
 		e.mu.Unlock()
@@ -354,7 +356,9 @@ func (e *EventBus) start(ctx context.Context, cl *kgo.Client, attrs []slog.Attr,
 		return ErrClosed
 	}
 	loopCtx, cancel := context.WithCancel(ctx)
+	handlerCtx, handlerCancel := context.WithCancel(context.WithoutCancel(ctx))
 	e.cancels = append(e.cancels, cancel)
+	e.handlerCancels = append(e.handlerCancels, handlerCancel)
 	e.wg.Add(1)
 	e.mu.Unlock()
 
@@ -362,7 +366,8 @@ func (e *EventBus) start(ctx context.Context, cl *kgo.Client, attrs []slog.Attr,
 	go func() {
 		defer e.wg.Done()
 		defer cancel()
-		loop(loopCtx)
+		defer handlerCancel()
+		loop(loopCtx, handlerCtx)
 		if beforeClose != nil {
 			beforeClose()
 		}
@@ -405,14 +410,14 @@ func (e *EventBus) poll(ctx context.Context, cl *kgo.Client, attrs ...any) (kgo.
 	return fetches, true
 }
 
-func (e *EventBus) broadcastLoop(ctx context.Context, cl *kgo.Client, handler modulex.EventHandler) {
+func (e *EventBus) broadcastLoop(ctx, handlerCtx context.Context, cl *kgo.Client, handler modulex.EventHandler) {
 	for {
 		fetches, ok := e.poll(ctx, cl)
 		if !ok {
 			return
 		}
 		for rec := range fetches.RecordsAll() {
-			msgCtx := e.recordContext(rec)
+			msgCtx := recordContext(handlerCtx, rec)
 			err := handlerpanic.Recover(func() error { return handler(msgCtx, rec.Value) })
 			if err != nil {
 				e.logger.ErrorContext(msgCtx, "handler error",
@@ -426,14 +431,14 @@ func (e *EventBus) broadcastLoop(ctx context.Context, cl *kgo.Client, handler mo
 	}
 }
 
-func (e *EventBus) durableLoop(ctx context.Context, cl *kgo.Client, group string, handler modulex.DurableHandler) {
+func (e *EventBus) durableLoop(ctx, handlerCtx context.Context, cl *kgo.Client, group string, handler modulex.DurableHandler) {
 	for {
 		fetches, ok := e.poll(ctx, cl, slog.String(logKeyGroup, group))
 		if !ok {
 			return
 		}
 		for rec := range fetches.RecordsAll() {
-			if !e.resolve(ctx, cl, group, rec, handler) {
+			if !e.resolve(ctx, handlerCtx, cl, group, rec, handler) {
 				return
 			}
 		}
@@ -444,10 +449,10 @@ func (e *EventBus) durableLoop(ctx context.Context, cl *kgo.Client, group string
 // resolve runs handler on rec until it is acked or dead-lettered, then marks
 // rec for commit. It returns false, leaving rec unmarked so that it is
 // redelivered later, if ctx ends first.
-func (e *EventBus) resolve(ctx context.Context, cl *kgo.Client, group string, rec *kgo.Record, handler modulex.DurableHandler) bool {
+func (e *EventBus) resolve(ctx, handlerCtx context.Context, cl *kgo.Client, group string, rec *kgo.Record, handler modulex.DurableHandler) bool {
 	backoff := e.retryBackoff
 	for attempt := 1; ; attempt++ {
-		msgCtx := e.recordContext(rec)
+		msgCtx := recordContext(handlerCtx, rec)
 		decision := e.runDurable(msgCtx, handler, modulex.DurableMessage{
 			Payload:       rec.Value,
 			Redelivered:   attempt > 1,
@@ -544,10 +549,10 @@ func (e *EventBus) deadLetter(ctx context.Context, group string, rec *kgo.Record
 	}
 }
 
-// recordContext builds a handler's context: handlerCtx, plus the trace
-// context carried in rec's headers.
-func (e *EventBus) recordContext(rec *kgo.Record) context.Context {
-	return otel.GetTextMapPropagator().Extract(e.handlerCtx, (*headerCarrier)(rec))
+// recordContext builds a handler's context: base, plus the trace context
+// carried in rec's headers.
+func recordContext(base context.Context, rec *kgo.Record) context.Context {
+	return otel.GetTextMapPropagator().Extract(base, (*headerCarrier)(rec))
 }
 
 // sleep waits for d, and reports false if ctx ends first.
@@ -581,13 +586,18 @@ func (e *EventBus) Close(ctx context.Context) error {
 	}
 	e.closing = true
 	cancels := e.cancels
+	handlerCancels := e.handlerCancels
 	e.cancels = nil
 	e.mu.Unlock()
 
 	for _, cancel := range cancels {
 		cancel()
 	}
-	stop := context.AfterFunc(ctx, e.handlerCancel)
+	stop := context.AfterFunc(ctx, func() {
+		for _, cancel := range handlerCancels {
+			cancel()
+		}
+	})
 	defer stop()
 
 	if err := busshutdown.WaitGroup(ctx, &e.wg, "kafka"); err != nil {
