@@ -59,20 +59,12 @@ func sortedModuleTimings(in map[string]time.Duration) []ModuleTiming {
 	return out
 }
 
-// runPhase executes a lifecycle phase (e.g. InitModules or StartModules)
-// over ordered modules. It returns the number of modules successfully
-// processed, a map of per-module wall-clock durations for the modules that
-// were attempted (keyed by module name, populated regardless of whether the
-// phase ultimately succeeded), whether the module at ordered[count] (if any)
-// was actually invoked and returned the error (as opposed to the phase being
-// cancelled via ctx.Err() before that module was ever attempted), and the
-// first error encountered. phase names the parent span and appears in the
-// cancellation message; moduleSpanPrefix names each per-module span; action
-// appears in error messages ("init", "start", etc.).
-//
-// The "attempted" return value reports whether the error came from a
-// module's runFn rather than from the context being cancelled before the
-// next module.
+// runPhase runs runFn over ordered modules, in order, inside trace spans.
+// It returns how many modules succeeded, the duration of each module it
+// attempted (also on failure), whether the error came from runFn rather
+// than from ctx being cancelled before the next module, and the first
+// error. phase names the parent span, moduleSpanPrefix each module's span,
+// and action appears in error messages ("init", "start").
 func (m *Manager) runPhase(
 	ctx context.Context,
 	phase, moduleSpanPrefix, action string,
@@ -215,12 +207,9 @@ func (m *Manager) StartModules(ctx context.Context) error {
 	m.recordStartTiming(time.Since(phaseStart), moduleTimings)
 	if startErr != nil {
 		// Roll back every module, not only the ones that started: all of
-		// them were initialized, and Init may have acquired resources (a
-		// pool, a listener) that only Stop releases. The manager ends in
-		// StateStopped, so a later StopModules is a no-op and could not
-		// release them either. This matches init-failure rollback and
-		// shutdown from StateInitialized; see the Stopper doc comment for
-		// the states Stop must tolerate.
+		// them were initialized, and Init may hold resources that only
+		// Stop releases. The manager ends in StateStopped, so no later
+		// StopModules will. See Stopper for the states Stop must tolerate.
 		return m.finalizeFailure(ctx, startErr,
 			func(ctx context.Context) error { return m.rollback(ctx, mods, "start rollback") },
 			nil,
@@ -278,17 +267,11 @@ func (m *Manager) stopModule(ctx context.Context, mod Module, phase string) erro
 // re-executing shutdown logic. It is context-aware and joins all shutdown
 // errors so that no failure is silently dropped.
 //
-// StopModules returns ErrInvalidLifecycleState if called while InitModules or
-// StartModules is concurrently in progress on another goroutine (i.e. the
-// manager is in StateInitializing or StateStarting). Those phases iterate
-// modules without holding the manager's state lock, so racing a concurrent
-// StopModules against them cannot be done safely: it would let StopModules
-// tear down tasks and the event bus while a module's Init/Start is still
-// running, and could have the in-progress phase overwrite StateStopped with
-// StateInitialized/StateRunning once it completes, silently breaking the
-// idempotency guarantee above. To cancel an in-flight InitModules or
-// StartModules call, cancel the context passed to it instead; call
-// StopModules once it returns.
+// StopModules returns ErrInvalidLifecycleState while InitModules or
+// StartModules is in progress on another goroutine (StateInitializing or
+// StateStarting): those phases run modules without the state lock, so
+// stopping underneath them is unsafe. To abort one, cancel the context
+// passed to it and call StopModules once it returns.
 func (m *Manager) StopModules(ctx context.Context) error {
 	m.stateMu.Lock()
 	state := m.state
@@ -323,17 +306,10 @@ func (m *Manager) StopModules(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 
-	// Stop every module that reached at least StateInitialized, not only
-	// ones that reached StateRunning: m.orderedMods is populated once
-	// InitModules succeeds for all modules (i.e. as soon as origState is
-	// StateInitialized or StateRunning) and stays nil/empty if the manager
-	// never got past StateConfiguring, so this is safe to run unconditionally
-	// -- it is a no-op when there is nothing to stop. Without this, a
-	// shutdown that happens from StateInitialized (StartModules was never
-	// called) would never call Stop on any module, leaking resources
-	// acquired during Init (DB pools, listeners). See the Stopper doc
-	// comment for the matching contract: Stop must tolerate being called on
-	// a module that was initialized but never started.
+	// Stop every initialized module, started or not, so resources taken in
+	// Init are released. m.orderedMods is empty if InitModules never
+	// succeeded. Stop must tolerate a module that was never started; see
+	// Stopper.
 	m.mu.RLock()
 	mods := make([]Module, len(m.orderedMods))
 	copy(mods, m.orderedMods)
@@ -341,17 +317,10 @@ func (m *Manager) StopModules(ctx context.Context) error {
 
 	span.SetAttributes(map[string]any{"modulex.module_count": len(mods)})
 
-	// A module later in the stop order (earlier reverse-iteration index)
-	// being slow, or the caller's deadline already having expired before
-	// this loop starts, must not starve every module before it from ever
-	// getting a Stop call: that would skip buffer flushes and connection
-	// closes for modules that would otherwise shut down quickly. So this
-	// deliberately keeps calling Stop on every remaining module even once
-	// ctx is done, passing the already-expired ctx through so a Stop
-	// implementation can fast-path/no-op on it if it chooses (the same
-	// already-expired-context tolerance documented on EventBus.Close and
-	// used by this repo's own adapters, e.g. nats/jetstream.go), rather than
-	// breaking out of the loop on the first ctx.Err().
+	// Every module gets a Stop call even once ctx is done, so one slow
+	// module or an expired deadline does not skip the flushes and closes
+	// of the rest. Stop receives the expired ctx and may return early on
+	// it, as EventBus.Close does.
 	if err := ctx.Err(); err != nil {
 		errs = append(errs, fmt.Errorf("stop context already done before stopping modules: %w", err))
 	}
