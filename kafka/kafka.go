@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"sync"
 	"time"
 
@@ -28,8 +27,14 @@ import (
 // Errors returned by the EventBus.
 const (
 	// ErrClosed is returned by Publish and the Subscribe methods once Close
-	// has started.
-	ErrClosed apperrors.Error = "kafka event bus is closed"
+	// has started. It is modulex.ErrEventBusClosed, as for the other
+	// adapters.
+	ErrClosed = modulex.ErrEventBusClosed
+	// ErrConsumerGroupOption is returned by NewEventBus when
+	// WithClientOptions includes kgo.ConsumerGroup: the bus sets each
+	// subscription's group itself (none for Subscribe, the consumer name
+	// for SubscribeDurable).
+	ErrConsumerGroupOption apperrors.Error = "kafka: WithClientOptions must not set kgo.ConsumerGroup; use modulex.WithConsumerName with SubscribeDurable"
 	// ErrNoSeeds is returned by NewEventBus when no seed brokers are given.
 	ErrNoSeeds apperrors.Error = "kafka: at least one seed broker is required"
 	// ErrEmptyTopic is returned when a topic name is empty.
@@ -68,6 +73,10 @@ const (
 	maxRetryBackoff         = 30 * time.Second
 	defaultDeadLetterSuffix = ".dlq"
 
+	// defaultRebalanceTimeout is franz-go's default kgo.RebalanceTimeout,
+	// used if the client does not report one.
+	defaultRebalanceTimeout = 60 * time.Second
+
 	// finalCommitTimeout bounds the commit of marked offsets a durable
 	// subscription makes as it stops.
 	finalCommitTimeout = 10 * time.Second
@@ -92,6 +101,10 @@ type EventBus struct {
 	maxDeliver       int
 	retryBackoff     time.Duration
 	deadLetterSuffix string
+	// batchBudget bounds how long a durable subscription handles one poll
+	// while blocking rebalances; 0 means half the rebalance timeout. See
+	// durableLoop.
+	batchBudget time.Duration
 
 	mu sync.Mutex
 	// closing is set as soon as Close starts and rejects new publishes and
@@ -131,9 +144,11 @@ func WithLogger(logger *slog.Logger) Option {
 // WithClientOptions adds franz-go client options to every client the bus
 // creates, for settings such as TLS (kgo.DialTLSConfig), SASL (kgo.SASL),
 // or kgo.AllowAutoTopicCreation. Options that select what a client consumes
-// (kgo.ConsumeTopics, kgo.ConsumerGroup, kgo.ConsumeResetOffset and the
-// commit options) are set by the bus itself and override the same options
-// given here.
+// (kgo.ConsumeTopics, kgo.ConsumeResetOffset and the commit options) are
+// set by the bus itself and override the same options given here.
+// kgo.ConsumerGroup is rejected by NewEventBus (ErrConsumerGroupOption).
+// kgo.RebalanceTimeout is honored: a durable subscription never blocks a
+// rebalance for more than half of it (see SubscribeDurable).
 func WithClientOptions(opts ...kgo.Opt) Option {
 	return func(e *EventBus) {
 		e.clientOpts = append(e.clientOpts, opts...)
@@ -206,6 +221,10 @@ func NewEventBus(seeds []string, opts ...Option) (*EventBus, error) {
 	producer, err := e.newClient()
 	if err != nil {
 		return nil, fmt.Errorf("kafka: create producer client: %w", err)
+	}
+	if group, _ := producer.OptValue(kgo.ConsumerGroup).(string); group != "" {
+		producer.Close()
+		return nil, ErrConsumerGroupOption
 	}
 	e.producer = producer
 	return e, nil
@@ -314,6 +333,14 @@ func (e *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 //     to the topic plus WithDurableDeadLetterSuffix, then marks it. If the
 //     republish fails, it is retried with backoff until it succeeds or the
 //     subscription stops, so a dead-lettered record is never lost.
+//
+//   - Rebalances: the client blocks rebalances while it handles a poll's
+//     records, for at most half the group's rebalance timeout. If records
+//     are still unresolved then (long Nack backoffs, a dead-letter topic
+//     that cannot be written), their partitions are rewound to the first
+//     unresolved record and the rebalance may proceed; the record is
+//     fetched again, keeping its attempt count if this member still owns
+//     the partition.
 //
 // A handler panic counts as Nack.
 func (e *EventBus) SubscribeDurable(ctx context.Context, topic string, handler modulex.DurableHandler, opts ...modulex.DurableSubscribeOption) error {
@@ -483,137 +510,6 @@ func (e *EventBus) broadcastLoop(ctx, handlerCtx context.Context, cl *kgo.Client
 	}
 }
 
-func (e *EventBus) durableLoop(ctx, handlerCtx context.Context, cl *kgo.Client, group string, handler modulex.DurableHandler) {
-	for {
-		fetches, ok := e.poll(ctx, cl, slog.String(logKeyGroup, group))
-		if !ok {
-			return
-		}
-		for rec := range fetches.RecordsAll() {
-			// As in broadcastLoop; an unhandled record stays unmarked and
-			// is redelivered.
-			if ctx.Err() != nil {
-				return
-			}
-			if !e.resolve(ctx, handlerCtx, cl, group, rec, handler) {
-				return
-			}
-		}
-		cl.AllowRebalance()
-	}
-}
-
-// resolve runs handler on rec until it is acked or dead-lettered, then marks
-// rec for commit. It returns false, leaving rec unmarked so that it is
-// redelivered later, if ctx ends first.
-func (e *EventBus) resolve(ctx, handlerCtx context.Context, cl *kgo.Client, group string, rec *kgo.Record, handler modulex.DurableHandler) bool {
-	backoff := e.retryBackoff
-	for attempt := 1; ; attempt++ {
-		msgCtx := recordContext(handlerCtx, rec)
-		decision := e.runDurable(msgCtx, handler, modulex.DurableMessage{
-			Payload:       rec.Value,
-			Redelivered:   attempt > 1,
-			DeliveryCount: attempt,
-		})
-		switch {
-		case decision == modulex.Ack:
-			cl.MarkCommitRecords(rec)
-			return true
-		case decision == modulex.DeadLetter || attempt >= e.maxDeliver:
-			if !e.deadLetter(ctx, group, rec, attempt) {
-				return false
-			}
-			cl.MarkCommitRecords(rec)
-			return true
-		}
-		e.logger.WarnContext(msgCtx, "message nacked, retrying",
-			slog.String(logKeyTopic, rec.Topic),
-			slog.String(logKeyGroup, group),
-			slog.Int(logKeyPartition, int(rec.Partition)),
-			slog.Int64(logKeyOffset, rec.Offset),
-			slog.Int(logKeyAttempt, attempt),
-		)
-		if !sleep(ctx, backoff) {
-			return false
-		}
-		backoff = min(backoff*2, maxRetryBackoff)
-	}
-}
-
-// runDurable calls handler, treating a panic or an out-of-range decision as
-// Nack.
-func (e *EventBus) runDurable(ctx context.Context, handler modulex.DurableHandler, msg modulex.DurableMessage) modulex.AckDecision {
-	decision := modulex.Nack
-	err := handlerpanic.Recover(func() error {
-		decision = handler(ctx, msg)
-		return nil
-	})
-	if err != nil {
-		e.logger.ErrorContext(ctx, "durable handler panicked, treating as nack", slog.Any(logKeyError, err))
-		return modulex.Nack
-	}
-	switch decision {
-	case modulex.Ack, modulex.Nack, modulex.DeadLetter:
-		return decision
-	default:
-		e.logger.ErrorContext(ctx, "durable handler returned an unknown decision, treating as nack",
-			slog.Int("decision", int(decision)))
-		return modulex.Nack
-	}
-}
-
-// deadLetter republishes rec to its dead-letter topic, retrying until it
-// succeeds. It returns false if ctx ends first.
-func (e *EventBus) deadLetter(ctx context.Context, group string, rec *kgo.Record, attempts int) bool {
-	attrs := []any{
-		slog.String(logKeyTopic, rec.Topic),
-		slog.String(logKeyGroup, group),
-		slog.Int(logKeyPartition, int(rec.Partition)),
-		slog.Int64(logKeyOffset, rec.Offset),
-		slog.Int(logKeyAttempt, attempts),
-	}
-	if e.deadLetterSuffix == "" {
-		e.logger.WarnContext(ctx, "message dead-lettered and dropped (no dead-letter topic)", attrs...)
-		return true
-	}
-	backoff := e.retryBackoff
-	for {
-		// A fresh record each attempt: producing sets fields such as the
-		// partition and timestamp on the record it is given.
-		dlq := e.deadLetterRecord(rec, attempts)
-		err := e.producer.ProduceSync(ctx, dlq).FirstErr()
-		if err == nil {
-			e.logger.WarnContext(ctx, "message dead-lettered", append(attrs, slog.String("dead_letter_topic", dlq.Topic))...)
-			return true
-		}
-		if ctx.Err() != nil {
-			return false
-		}
-		e.logger.ErrorContext(ctx, "failed to publish to dead-letter topic, retrying",
-			append(attrs, slog.String("dead_letter_topic", dlq.Topic), slog.Any(logKeyError, err))...)
-		if !sleep(ctx, backoff) {
-			return false
-		}
-		backoff = min(backoff*2, maxRetryBackoff)
-	}
-}
-
-// deadLetterRecord builds the record that dead-letters rec: its key, value
-// and headers, plus headers naming where it came from.
-func (e *EventBus) deadLetterRecord(rec *kgo.Record, attempts int) *kgo.Record {
-	return &kgo.Record{
-		Topic: rec.Topic + e.deadLetterSuffix,
-		Key:   rec.Key,
-		Value: rec.Value,
-		Headers: append(append([]kgo.RecordHeader(nil), rec.Headers...),
-			kgo.RecordHeader{Key: HeaderOriginalTopic, Value: []byte(rec.Topic)},
-			kgo.RecordHeader{Key: HeaderOriginalPartition, Value: []byte(strconv.Itoa(int(rec.Partition)))},
-			kgo.RecordHeader{Key: HeaderOriginalOffset, Value: []byte(strconv.FormatInt(rec.Offset, 10))},
-			kgo.RecordHeader{Key: HeaderDeliveryCount, Value: []byte(strconv.Itoa(attempts))},
-		),
-	}
-}
-
 // recordContext builds a handler's context: base, plus the trace context
 // carried in rec's headers.
 func recordContext(base context.Context, rec *kgo.Record) context.Context {
@@ -660,17 +556,22 @@ func (e *EventBus) Close(ctx context.Context) error {
 	for _, sub := range subs {
 		sub.cancel()
 	}
-	stop := context.AfterFunc(ctx, func() {
+	cancelHandlers := func() {
 		for _, sub := range subs {
 			sub.handlerCancel()
 		}
-	})
+	}
+	stop := context.AfterFunc(ctx, cancelHandlers)
 	defer stop()
 
+	// On a timeout, cancel the handlers here too: stop can win the race
+	// with AfterFunc's callback once ctx is done.
 	if err := busshutdown.WaitGroup(ctx, &e.wg, "kafka"); err != nil {
+		cancelHandlers()
 		return err
 	}
-	if err := busshutdown.WaitGroup(ctx, &e.publishes, "kafka publishes"); err != nil {
+	if err := busshutdown.WaitGroup(ctx, &e.publishes, "kafka"); err != nil {
+		cancelHandlers()
 		return err
 	}
 

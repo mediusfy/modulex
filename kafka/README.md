@@ -49,6 +49,8 @@ err := eb.SubscribeDurable(ctx, "orders.created",
 Unlike the `nats` and `rabbitmq` adapters, which wrap a connection you own,
 the Kafka `EventBus` creates and owns its clients: one producer, and one
 consumer client per subscription. `Close` closes them all.
+`WithClientOptions` must not set `kgo.ConsumerGroup`; the bus picks each
+subscription's group (`NewEventBus` returns `ErrConsumerGroupOption`).
 
 - `Publish` writes the payload with no key and waits for the broker's
   acknowledgement (franz-go's defaults: idempotent, `acks=all`).
@@ -68,6 +70,9 @@ consumer client per subscription. `Close` closes them all.
     (`WithDurableDeadLetterSuffix`) with `modulex-original-topic`,
     `modulex-original-partition`, `modulex-original-offset` and
     `modulex-delivery-count` headers, then commits past it.
+  - A poll never blocks a rebalance for more than half the group's
+    rebalance timeout: unresolved partitions are rewound to their first
+    unresolved record so nothing is skipped.
   - `ReplayAll` starts a new group at the oldest retained record;
     `ReplayNew` at records published from the time of the call.
 

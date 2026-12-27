@@ -580,3 +580,82 @@ func TestCloseWaitsForInFlightPublishes(t *testing.T) {
 		}
 	}
 }
+
+func TestNewEventBusRejectsConsumerGroupOption(t *testing.T) {
+	_, err := kafka.NewEventBus([]string{"localhost:9092"}, kafka.WithClientOptions(kgo.ConsumerGroup("shared")))
+	require.ErrorIs(t, err, kafka.ErrConsumerGroupOption)
+}
+
+func TestClosedErrorIsSharedSentinel(t *testing.T) {
+	require.ErrorIs(t, kafka.ErrClosed, modulex.ErrEventBusClosed)
+}
+
+// TestSubscribeDurableYieldsWhileDeadLetterTopicIsDown checks that a record
+// whose dead-letter write keeps failing does not hold the rebalance block
+// forever: the poll's budget runs out, the partition is rewound to the
+// record, and once the dead-letter topic exists the record is dead-lettered
+// without calling the handler again and the next record is handled.
+func TestSubscribeDurableYieldsWhileDeadLetterTopicIsDown(t *testing.T) {
+	topic := "orders"
+	c, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
+	require.NoError(t, err)
+	t.Cleanup(c.Close)
+	seeds := c.ListenAddrs()
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	var logBuf eventbustest.SyncBuffer
+	eb, err := kafka.NewEventBus(seeds,
+		kafka.WithLogger(slog.New(slog.NewTextHandler(&logBuf, nil))),
+		kafka.WithDurableRetryBackoff(10*time.Millisecond),
+		kafka.WithBatchBudget(200*time.Millisecond),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, eb.Close(context.Background())) })
+
+	require.NoError(t, eb.Publish(ctx, topic, []byte("poison")))
+	require.NoError(t, eb.Publish(ctx, topic, []byte("ok")))
+
+	got := subscribeDurable(t, eb, topic, "g", modulex.ReplayAll, func(m modulex.DurableMessage) modulex.AckDecision {
+		if string(m.Payload) == "poison" {
+			return modulex.DeadLetter
+		}
+		return modulex.Ack
+	})
+	assert.Equal(t, "poison", string(receive(t, got).Payload))
+	require.Eventually(t, func() bool {
+		return strings.Contains(logBuf.String(), "rewinding unresolved partitions")
+	}, testTimeout, 20*time.Millisecond, "the poll yields instead of blocking rebalances")
+
+	cl, err := kgo.NewClient(kgo.SeedBrokers(seeds...))
+	require.NoError(t, err)
+	defer cl.Close()
+	_, err = kadm.NewClient(cl).CreateTopic(ctx, 1, 1, nil, topic+".dlq")
+	require.NoError(t, err)
+
+	assert.Equal(t, "ok", string(receive(t, got).Payload), "the handler is not called again for the dead-lettered record")
+	dl := readDeadLetters(t, seeds, topic+".dlq", 1)
+	assert.Equal(t, "poison", string(dl[0].Value))
+}
+
+func TestSubscribeDurableBackoffLongerThanBudgetKeepsAttemptCount(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	eb := newBus(t, seeds,
+		kafka.WithDurableRetryBackoff(150*time.Millisecond),
+		kafka.WithBatchBudget(50*time.Millisecond),
+		kafka.WithDurableMaxDeliver(3),
+	)
+	require.NoError(t, eb.Publish(ctx, topic, []byte("x")))
+	got := subscribeDurable(t, eb, topic, "g", modulex.ReplayAll, func(modulex.DurableMessage) modulex.AckDecision {
+		return modulex.Nack
+	})
+	for want := 1; want <= 3; want++ {
+		assert.Equal(t, want, receive(t, got).DeliveryCount, "the count survives rewinds")
+	}
+	dl := readDeadLetters(t, seeds, topic+".dlq", 1)
+	assert.Equal(t, "3", header(dl[0], kafka.HeaderDeliveryCount))
+}
