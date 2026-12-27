@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- New Kafka adapter, `github.com/mediusfy/modulex/kafka`, in its own Go
+  module so the root module gains no dependency. Built on franz-go, it
+  implements `modulex.EventBus` (broadcast `Subscribe`, acknowledged
+  `Publish` plus `PublishWithKey`) and `modulex.DurableConsumer` (consumer
+  groups, in-place retry with backoff up to `WithDurableMaxDeliver`, then a
+  `<topic>.dlq` dead-letter topic). Releases are tagged `kafka/vX.Y.Z`.
+
 - `grpc.StreamServerErrorInterceptor` and `grpc.StreamClientErrorInterceptor`
   bring the unary error handling to streaming RPCs. The server side maps a
   streaming handler's returned error with the service's `ErrorMapping` and
