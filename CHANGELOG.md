@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `rabbitmq.EventBus` now implements `modulex.DurableConsumer` when built
+  with the new `WithExchange` option, which routes `Publish` through a
+  durable direct exchange (plain `Subscribe` keeps working: its queue is
+  bound too). Each consumer name gets a quorum queue
+  `<topic>.<consumer>`; a Nacked message is retried with backoff up to
+  `WithDurableMaxDeliver` attempts, then moved to a dead-letter queue
+  (`WithDurableRetryBackoff`, `WithDurableDeadLetterSuffix`). Without
+  `WithExchange`, `SubscribeDurable` returns `ErrExchangeRequired`.
+
 - `services/prreview` now embeds a stable `<!-- modulex-prreview:comment -->`
   marker in rendered PR review comments and reconciles existing App-owned
   comments via `CommentFinder` / `RESTCommenter.FindComment` when `CommentID`
