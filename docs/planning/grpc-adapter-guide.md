@@ -125,7 +125,7 @@ type ErrorMapping func(err error) codes.Code
   `WithExposeInternalErrors()` restores the real message; use it only for
   trusted callers.
   An error that already carries a gRPC status (e.g. one passed straight
-  through from a nested gRPC call) is left unchanged. `ServerOptions(mapping)`
+  through from a nested gRPC call) is left unchanged. `ServerOptions(mapping, opts...)`
   bundles this together with the trace interceptors into one
   `[]grpc.ServerOption`.
 - **Client side**: `TranslateError(err)` converts a status error into one of

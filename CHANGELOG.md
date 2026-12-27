@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every `SendMsg`, `RecvMsg`, `Header` and `CloseSend` error to this
   package's sentinels. `ServerOptions` and `DialOptions` now include them, so
   a streaming handler's unmapped internal error no longer reaches the caller
-  verbatim.
+  verbatim. `ServerOptions` also accepts `ServerErrorInterceptorOption`s,
+  such as `WithServerErrorLogger`, and passes them to both interceptors.
 
 ## [0.18.0] - 2026-12-27
 

@@ -28,12 +28,15 @@ func DialOptions() []googlegrpc.DialOption {
 // hosting a Modulex-composed service should apply: trace-context extraction
 // and consistent error mapping, for unary and streaming RPCs, using mapping
 // to convert domain errors to status codes. If mapping is nil,
-// DefaultErrorMapping is used.
+// DefaultErrorMapping is used. opts are passed to both error interceptors;
+// use WithServerErrorLogger to choose where the real text of hidden
+// internal errors is logged (slog.Default() otherwise).
 //
-//	grpcServer := grpc.NewServer(modulexgrpc.ServerOptions(myErrorMapping)...)
-func ServerOptions(mapping ErrorMapping) []googlegrpc.ServerOption {
+//	grpcServer := grpc.NewServer(modulexgrpc.ServerOptions(myErrorMapping,
+//		modulexgrpc.WithServerErrorLogger(logger))...)
+func ServerOptions(mapping ErrorMapping, opts ...ServerErrorInterceptorOption) []googlegrpc.ServerOption {
 	return []googlegrpc.ServerOption{
-		googlegrpc.ChainUnaryInterceptor(TraceUnaryServerInterceptor(), UnaryServerErrorInterceptor(mapping)),
-		googlegrpc.ChainStreamInterceptor(TraceStreamServerInterceptor(), StreamServerErrorInterceptor(mapping)),
+		googlegrpc.ChainUnaryInterceptor(TraceUnaryServerInterceptor(), UnaryServerErrorInterceptor(mapping, opts...)),
+		googlegrpc.ChainStreamInterceptor(TraceStreamServerInterceptor(), StreamServerErrorInterceptor(mapping, opts...)),
 	}
 }

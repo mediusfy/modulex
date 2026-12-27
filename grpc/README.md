@@ -58,7 +58,11 @@ if err != nil {
   returns to `status.Error` using a caller-supplied `ErrorMapping`. For
   `codes.Internal` and `codes.Unknown` the client receives a generic
   `"internal error"` message (the real error is logged; see
-  `WithServerErrorLogger`) unless `WithExposeInternalErrors()` is set.
+  `WithServerErrorLogger`) unless `WithExposeInternalErrors()` is set. An
+  error that already carries a gRPC status (for example a handler's own
+  `status.Error(codes.Internal, msg)`) is sent unchanged.
+  `ServerOptions(mapping, opts...)` passes these options to both
+  interceptors.
 - `TranslateError` converts a client-received status error back into one of
   this package's sentinel errors (`ErrNotFound`, `ErrInvalidInput`, etc.)
   for use with `errors.Is`. `UnaryClientErrorInterceptor()` and

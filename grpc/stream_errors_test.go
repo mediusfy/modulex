@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -164,15 +165,18 @@ func TestStreamErrorInterceptorsRoundTrip(t *testing.T) {
 		wantIs    error
 		wantCode  codes.Code
 		wantInMsg string
+		wantLog   bool
 	}{
 		{name: "domain error reaches client as sentinel", watchErr: errDomainNotFound, wantIs: grpcadapter.ErrNotFound, wantCode: codes.NotFound, wantInMsg: errDomainNotFound.Error()},
-		{name: "unmapped error is hidden", watchErr: errors.New("dial postgres://secret@db"), wantIs: grpcadapter.ErrInternal, wantCode: codes.Internal, wantInMsg: "internal error"},
+		{name: "unmapped error is hidden and logged to the given logger", watchErr: errors.New("dial postgres://secret@db"), wantIs: grpcadapter.ErrInternal, wantCode: codes.Internal, wantInMsg: "internal error", wantLog: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			var logs syncBuffer
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
 			lis := bufconn.Listen(1024 * 1024)
-			srv := googlegrpc.NewServer(grpcadapter.ServerOptions(widgetMapping)...)
+			srv := googlegrpc.NewServer(grpcadapter.ServerOptions(widgetMapping, grpcadapter.WithServerErrorLogger(logger))...)
 			healthpb.RegisterHealthServer(srv, failingWatchServer{err: tt.watchErr})
 			go func() { _ = srv.Serve(lis) }()
 			t.Cleanup(srv.Stop)
@@ -189,6 +193,30 @@ func TestStreamErrorInterceptorsRoundTrip(t *testing.T) {
 			assert.Equal(t, tt.wantCode, status.Code(err))
 			assert.Contains(t, err.Error(), tt.wantInMsg)
 			assert.NotContains(t, err.Error(), "secret")
+			if tt.wantLog {
+				assert.Contains(t, logs.String(), "postgres://secret@db")
+			} else {
+				assert.Empty(t, logs.String())
+			}
 		})
 	}
+}
+
+// syncBuffer is a bytes.Buffer safe for the server goroutine to write while
+// the test reads it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
