@@ -103,7 +103,10 @@ type EventBus struct {
 	// Each removes itself when its loop exits.
 	subs    map[uint64]subscription
 	nextSub uint64
-	wg      sync.WaitGroup
+	// wg tracks running subscription loops; publishes tracks in-flight
+	// Publish calls. Neither gains members once closing is set.
+	wg        sync.WaitGroup
+	publishes sync.WaitGroup
 }
 
 // subscription holds the cancel functions of one running subscription:
@@ -234,9 +237,16 @@ func (e *EventBus) PublishWithKey(ctx context.Context, topic string, key, payloa
 	if topic == "" {
 		return ErrEmptyTopic
 	}
-	if err := e.checkClosed(); err != nil {
-		return err
+	e.mu.Lock()
+	if e.closing {
+		e.mu.Unlock()
+		return ErrClosed
 	}
+	// Close waits for in-flight publishes before closing the producer.
+	e.publishes.Add(1)
+	e.mu.Unlock()
+	defer e.publishes.Done()
+
 	rec := &kgo.Record{Topic: topic, Key: key, Value: payload}
 	otel.GetTextMapPropagator().Inject(ctx, (*headerCarrier)(rec))
 	if err := e.producer.ProduceSync(ctx, rec).FirstErr(); err != nil {
@@ -565,19 +575,11 @@ func (e *EventBus) deadLetter(ctx context.Context, group string, rec *kgo.Record
 		e.logger.WarnContext(ctx, "message dead-lettered and dropped (no dead-letter topic)", attrs...)
 		return true
 	}
-	dlq := &kgo.Record{
-		Topic: rec.Topic + e.deadLetterSuffix,
-		Key:   rec.Key,
-		Value: rec.Value,
-		Headers: append(append([]kgo.RecordHeader(nil), rec.Headers...),
-			kgo.RecordHeader{Key: HeaderOriginalTopic, Value: []byte(rec.Topic)},
-			kgo.RecordHeader{Key: HeaderOriginalPartition, Value: []byte(strconv.Itoa(int(rec.Partition)))},
-			kgo.RecordHeader{Key: HeaderOriginalOffset, Value: []byte(strconv.FormatInt(rec.Offset, 10))},
-			kgo.RecordHeader{Key: HeaderDeliveryCount, Value: []byte(strconv.Itoa(attempts))},
-		),
-	}
 	backoff := e.retryBackoff
 	for {
+		// A fresh record each attempt: producing sets fields such as the
+		// partition and timestamp on the record it is given.
+		dlq := e.deadLetterRecord(rec, attempts)
 		err := e.producer.ProduceSync(ctx, dlq).FirstErr()
 		if err == nil {
 			e.logger.WarnContext(ctx, "message dead-lettered", append(attrs, slog.String("dead_letter_topic", dlq.Topic))...)
@@ -592,6 +594,22 @@ func (e *EventBus) deadLetter(ctx context.Context, group string, rec *kgo.Record
 			return false
 		}
 		backoff = min(backoff*2, maxRetryBackoff)
+	}
+}
+
+// deadLetterRecord builds the record that dead-letters rec: its key, value
+// and headers, plus headers naming where it came from.
+func (e *EventBus) deadLetterRecord(rec *kgo.Record, attempts int) *kgo.Record {
+	return &kgo.Record{
+		Topic: rec.Topic + e.deadLetterSuffix,
+		Key:   rec.Key,
+		Value: rec.Value,
+		Headers: append(append([]kgo.RecordHeader(nil), rec.Headers...),
+			kgo.RecordHeader{Key: HeaderOriginalTopic, Value: []byte(rec.Topic)},
+			kgo.RecordHeader{Key: HeaderOriginalPartition, Value: []byte(strconv.Itoa(int(rec.Partition)))},
+			kgo.RecordHeader{Key: HeaderOriginalOffset, Value: []byte(strconv.FormatInt(rec.Offset, 10))},
+			kgo.RecordHeader{Key: HeaderDeliveryCount, Value: []byte(strconv.Itoa(attempts))},
+		),
 	}
 }
 
@@ -615,13 +633,14 @@ func sleep(ctx context.Context, d time.Duration) bool {
 
 // Close implements modulex.EventBus. It stops every subscription, waits for
 // their loops to exit (bounded by ctx), commits durable subscriptions'
-// marked offsets, closes their clients, and finally closes the producer.
+// marked offsets and closes their clients. It then waits for in-flight
+// Publish calls, also bounded by ctx, and finally closes the producer.
 //
 // In-flight handlers keep running under their own context until ctx is
 // done; then that context is canceled too, bounding how long a stuck
 // handler can keep Close waiting.
 //
-// Close is idempotent. A Close whose ctx expires before the loops exit
+// Close is idempotent. A Close whose ctx expires before those waits end
 // returns the timeout error without closing the producer, so a later Close
 // with a fresh ctx waits again.
 func (e *EventBus) Close(ctx context.Context) error {
@@ -648,6 +667,9 @@ func (e *EventBus) Close(ctx context.Context) error {
 	defer stop()
 
 	if err := busshutdown.WaitGroup(ctx, &e.wg, "kafka"); err != nil {
+		return err
+	}
+	if err := busshutdown.WaitGroup(ctx, &e.publishes, "kafka publishes"); err != nil {
 		return err
 	}
 

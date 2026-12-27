@@ -551,3 +551,32 @@ func TestSubscribeDurableStopsBetweenRecords(t *testing.T) {
 	assert.Equal(t, "b", string(receive(t, got).Payload), "unhandled records are redelivered")
 	assert.Equal(t, "c", string(receive(t, got).Payload))
 }
+
+func TestCloseWaitsForInFlightPublishes(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	createTopic(t, seeds, topic)
+	eb, err := kafka.NewEventBus(seeds)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	const n = 50
+	errs := make(chan error, n)
+	var started sync.WaitGroup
+	started.Add(n)
+	for range n {
+		go func() {
+			started.Done()
+			errs <- eb.Publish(ctx, topic, []byte("x"))
+		}()
+	}
+	started.Wait()
+	require.NoError(t, eb.Close(ctx))
+	for range n {
+		err := <-errs
+		if err != nil {
+			assert.ErrorIs(t, err, kafka.ErrClosed, "a publish either completes or is rejected, never cut off")
+		}
+	}
+}
