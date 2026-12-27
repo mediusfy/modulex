@@ -199,6 +199,34 @@ backed by the Manager's real registered health/readiness checks. See
 for the full design and a worked example that binds the same domain port to
 a local implementation and a remote gRPC client.
 
+#### Connect Adapter
+
+`github.com/mediusfy/modulex/connect` is the Connect (`connectrpc.com/connect`)
+counterpart of `grpc/`, in its own Go module so only applications that import
+it download connect-go. Connect handlers are plain `http.Handler`s, so they
+run on an `*http.Server` managed by `httpx.Serve`:
+
+```go
+import (
+    "net/http"
+    "time"
+
+    "github.com/mediusfy/modulex/httpx"
+    modulexconnect "github.com/mediusfy/modulex/connect"
+)
+
+mux := http.NewServeMux()
+mux.Handle(greetv1connect.NewGreetServiceHandler(svc, modulexconnect.HandlerOptions(myErrorMapping)...))
+mux.Handle(modulexconnect.NewHealthHandler(manager))
+
+server := &http.Server{Addr: ":8080", Handler: mux, Protocols: modulexconnect.H2CProtocols()}
+handle, err := httpx.Serve(ctx, manager, "connect-server", server, 10*time.Second)
+```
+
+It provides the same trace propagation, error mapping (internal error text
+hidden from callers), client-side sentinel errors and grpc.health.v1 service
+as `grpc/`. See [`connect/README.md`](./connect/README.md).
+
 ### 3. InMemory Event Bus (For Testing)
 
 Using the `EventBus` interface, you can write an `InMemoryEventBus` backed by simple Go channels/maps to test your business logic completely offline:

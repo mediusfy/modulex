@@ -16,7 +16,7 @@ help:
 	@echo "  check-module-boundary   - Run the optional modboundary analyzer on examples/deployment"
 	@echo "  check-api-compat        - Report API changes since the latest git tag"
 	@echo "  check-changelog         - Verify CHANGELOG.md is updated when required (PR diff vs origin/main)"
-	@echo "  check-nested-modules    - Verify tidy/build/test for tools/*, examples/external-consumer, services/prreview"
+	@echo "  check-nested-modules    - Verify tidy/build/test for tools/*, examples/external-consumer, services/prreview, connect"
 	@echo "  release                 - Preflight (clean tree, on main, up to date, no duplicate tag, gates pass), then tag/push (VERSION required)"
 	@echo "  publish-godev           - Manually request go.dev to re-index the module"
 	@echo "  proto-gen               - Regenerate notificationpb from its .proto (requires protoc; not part of build/test/CI)"
@@ -82,7 +82,7 @@ test-integration:
 # NESTED_MODULES lists every Go module below the root. The root module's
 # ./... never descends into them, so lint and check-nested-modules visit
 # each one explicitly.
-NESTED_MODULES := tools/modboundary tools/scaffold tools/provenanceci tools/mcpserver tools/agentcli examples/external-consumer services/prreview
+NESTED_MODULES := tools/modboundary tools/scaffold tools/provenanceci tools/mcpserver tools/agentcli examples/external-consumer services/prreview connect
 
 # lint is a required gate, so a missing golangci-lint fails it instead of
 # silently skipping (a skipped lint is easy to mistake for a passing one).
@@ -128,7 +128,7 @@ check-nested-modules:
 		echo "--- $$dir ---"; \
 		(cd "$$dir" && go mod tidy -diff && go build ./... && go test ./...) || exit 1; \
 	done
-	@echo "ok: nested modules (tools/modboundary, tools/scaffold, tools/provenanceci, tools/mcpserver, tools/agentcli, examples/external-consumer, services/prreview) are tidy and build/test cleanly"
+	@echo "ok: nested modules (tools/modboundary, tools/scaffold, tools/provenanceci, tools/mcpserver, tools/agentcli, examples/external-consumer, services/prreview, connect) are tidy and build/test cleanly"
 
 # release runs a local preflight before tagging: a dirty tree, a non-main
 # branch, a local main that has diverged from origin/main, a duplicate tag,
