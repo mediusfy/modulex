@@ -40,16 +40,14 @@
 //     for message headers. TraceStreamClientInterceptor /
 //     TraceStreamServerInterceptor do the same for streaming RPCs.
 //   - Consistent error mapping: ErrorMapping lets a service map its domain
-//     errors to gRPC status codes; UnaryServerErrorInterceptor applies that
-//     mapping to every unary RPC's returned error. TranslateError converts a
-//     status error received by a client back into one of this package's
-//     sentinel errors, so callers can use errors.Is instead of inspecting
-//     codes.Code directly. There is no streaming error-mapping interceptor:
-//     a streaming RPC's error can surface from any Send/Recv call across the
-//     life of the stream rather than from one return value, so a
-//     single "wrap the terminal error" interceptor would not have a
-//     consistent place to run. Callers of a streaming client should call
-//     TranslateError explicitly on the error returned from Recv/CloseSend.
+//     errors to gRPC status codes; UnaryServerErrorInterceptor and
+//     StreamServerErrorInterceptor apply that mapping to the error every
+//     unary or streaming handler returns. TranslateError converts a status
+//     error received by a client back into one of this package's sentinel
+//     errors, so callers can use errors.Is instead of inspecting codes.Code
+//     directly; UnaryClientErrorInterceptor and StreamClientErrorInterceptor
+//     apply it automatically, the streaming one to every SendMsg, RecvMsg,
+//     Header and CloseSend error.
 //   - Health integration: HealthServer implements
 //     grpc_health_v1.HealthServer by evaluating a modulex.Manager's actual
 //     registered health and readiness checks on every call, instead of
