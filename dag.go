@@ -9,8 +9,9 @@ import (
 
 // mermaidSafeIDPattern matches a module name that is safe to use verbatim
 // as both a Mermaid node ID and an unquoted label, which covers the usual
-// kebab-case names. Any other name gets a synthetic ID and a quoted,
-// escaped label (see mermaidNodeIDs and mermaidEscapeLabel).
+// kebab-case names; their output is unchanged by the escaping. Any other
+// name gets a synthetic ID and a quoted, escaped label (see mermaidNodeIDs
+// and mermaidEscapeLabel).
 var mermaidSafeIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // isMermaidSafeBareID reports whether name can be used verbatim as an
@@ -28,9 +29,11 @@ func isMermaidSafeBareID(name string) bool {
 // is its own ID. Any other name gets a synthetic "n<counter>" ID from one
 // shared counter, so no two unsafe names collide, and the counter skips
 // values taken by a safe name (a module named "n0"), so no two nodes
-// merge. Module names are arbitrary text, so an unsafe name is never used
-// as a raw ID: Mermaid syntax in it ("]", "-->", a newline, HTML) would
-// corrupt the diagram.
+// merge. Do not derive synthetic IDs per name (a sort index, a fixed
+// sentinel for dangling names): two unsafe dangling names would collide.
+// Module names are arbitrary text, so an unsafe name is never used as a
+// raw ID: Mermaid syntax in it ("]", "-->", a newline, HTML) would corrupt
+// the diagram.
 func mermaidNodeIDs(names []string) map[string]string {
 	reservedSafeIDs := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -62,8 +65,8 @@ func mermaidNodeIDs(names []string) map[string]string {
 
 // mermaidEscapeLabel escapes name for use inside a double-quoted Mermaid
 // label. Mermaid decodes entity codes such as "#quot;" and "#lt;" in quoted
-// labels, so the characters show as text rather than as Mermaid or HTML
-// syntax. Newlines become spaces because Mermaid's grammar is line-based.
+// labels, so the characters show as text rather than as Mermaid syntax,
+// or as HTML/script where a renderer allows HTML in labels. Newlines become spaces because Mermaid's grammar is line-based.
 func mermaidEscapeLabel(name string) string {
 	replacer := strings.NewReplacer(
 		`"`, "#quot;",

@@ -90,7 +90,8 @@ func (m *Manager) Go(ctx context.Context, taskName string, fn func(ctx context.C
 	// stateMu is held across both the state check and the registration
 	// below (lock order stateMu then taskMu, as in StopModules), so
 	// StopModules cannot finish, and reset taskCtx, between the two and
-	// let a task start after shutdown.
+	// let a task start after shutdown. Do not split this into two
+	// critical sections.
 	m.stateMu.Lock()
 	defer m.stateMu.Unlock()
 	state := m.state
@@ -200,7 +201,8 @@ func (m *Manager) superviseTask(bgCtx context.Context, taskName string, handle *
 		// Finish the handle in the same critical section that removes
 		// the task from m.tasks: anyone who sees the task gone (for
 		// example waitForTasks, letting StopModules return) also sees
-		// handle.Done() == true.
+		// handle.Done() == true. Moving finish after Unlock would let
+		// Done() report false after StopModules has returned.
 		handle.finish(taskErr)
 		m.taskMu.Unlock()
 		if failed && m.taskErrorHandler != nil {

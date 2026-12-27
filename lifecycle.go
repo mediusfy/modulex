@@ -60,10 +60,10 @@ func sortedModuleTimings(in map[string]time.Duration) []ModuleTiming {
 }
 
 // runPhase runs runFn over ordered modules, in order, inside trace spans.
-// It returns how many modules succeeded, the duration of each module it
-// attempted (also on failure), whether the error came from runFn rather
-// than from ctx being cancelled before the next module, and the first
-// error. phase names the parent span, moduleSpanPrefix each module's span,
+// It returns how many modules succeeded (count), the duration of each
+// module it attempted (also on failure), whether ordered[count] was
+// invoked and its runFn returned the error (rather than ctx being
+// cancelled before it), and the first error. phase names the parent span, moduleSpanPrefix each module's span,
 // and action appears in error messages ("init", "start").
 func (m *Manager) runPhase(
 	ctx context.Context,
@@ -320,7 +320,7 @@ func (m *Manager) StopModules(ctx context.Context) error {
 	// Every module gets a Stop call even once ctx is done, so one slow
 	// module or an expired deadline does not skip the flushes and closes
 	// of the rest. Stop receives the expired ctx and may return early on
-	// it, as EventBus.Close does.
+	// it, as EventBus.Close and nats/jetstream.go do.
 	if err := ctx.Err(); err != nil {
 		errs = append(errs, fmt.Errorf("stop context already done before stopping modules: %w", err))
 	}
