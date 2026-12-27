@@ -1,0 +1,454 @@
+package kafka_test
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/twmb/franz-go/pkg/kfake"
+	"github.com/twmb/franz-go/pkg/kgo"
+	"go.uber.org/goleak"
+
+	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/internal/eventbustest"
+	"github.com/mediusfy/modulex/kafka"
+)
+
+const testTimeout = 20 * time.Second
+
+func TestMain(m *testing.M) {
+	goleak.VerifyTestMain(m)
+}
+
+// newCluster starts an in-process fake Kafka cluster (franz-go's kfake),
+// so the tests need no broker. Topics are created on first use with one
+// partition, which keeps ordering assertions deterministic.
+func newCluster(t *testing.T) []string {
+	t.Helper()
+	c, err := kfake.NewCluster(
+		kfake.NumBrokers(1),
+		kfake.AllowAutoTopicCreation(),
+		kfake.DefaultNumPartitions(1),
+	)
+	require.NoError(t, err)
+	t.Cleanup(c.Close)
+	return c.ListenAddrs()
+}
+
+func newBus(t *testing.T, seeds []string, opts ...kafka.Option) *kafka.EventBus {
+	t.Helper()
+	opts = append([]kafka.Option{
+		kafka.WithClientOptions(kgo.AllowAutoTopicCreation()),
+		kafka.WithDurableRetryBackoff(10 * time.Millisecond),
+	}, opts...)
+	eb, err := kafka.NewEventBus(seeds, opts...)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+		defer cancel()
+		assert.NoError(t, eb.Close(ctx))
+	})
+	return eb
+}
+
+// topicName returns a topic unique to the running test.
+func topicName(t *testing.T) string {
+	return strings.NewReplacer("/", "-", " ", "-").Replace(t.Name())
+}
+
+// createTopic creates topic (through auto-creation) by writing one empty
+// record to it, so that a subscription that starts at "now" does not race
+// the topic's creation.
+func createTopic(t *testing.T, seeds []string, topic string) {
+	t.Helper()
+	cl, err := kgo.NewClient(kgo.SeedBrokers(seeds...), kgo.AllowAutoTopicCreation())
+	require.NoError(t, err)
+	defer cl.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	require.NoError(t, cl.ProduceSync(ctx, &kgo.Record{Topic: topic}).FirstErr())
+}
+
+func TestNewEventBusRequiresSeeds(t *testing.T) {
+	_, err := kafka.NewEventBus(nil)
+	require.ErrorIs(t, err, kafka.ErrNoSeeds)
+}
+
+func TestPublishSubscribe(t *testing.T) {
+	seeds := newCluster(t)
+	topic := "orders"
+	createTopic(t, seeds, topic)
+	eventbustest.RunPublishSubscribeTests(t, func() modulex.EventBus {
+		return newBus(t, seeds)
+	}, topic, testTimeout)
+}
+
+func TestHandlerErrorLogging(t *testing.T) {
+	seeds := newCluster(t)
+	topic := "logged"
+	createTopic(t, seeds, topic)
+	eventbustest.RunHandlerErrorLoggingTests(t, func(logger *slog.Logger) modulex.EventBus {
+		return newBus(t, seeds, kafka.WithLogger(logger))
+	}, topic, testTimeout, testTimeout)
+}
+
+func TestSubscribeBroadcastsToEverySubscriber(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	createTopic(t, seeds, topic)
+	eb := newBus(t, seeds)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	got := make(chan string, 2)
+	for i := range 2 {
+		require.NoError(t, eb.Subscribe(ctx, topic, func(_ context.Context, p []byte) error {
+			got <- fmt.Sprintf("%d:%s", i, p)
+			return nil
+		}))
+	}
+	require.NoError(t, eb.Publish(ctx, topic, []byte("hi")))
+
+	var seen []string
+	for range 2 {
+		select {
+		case s := <-got:
+			seen = append(seen, s)
+		case <-time.After(testTimeout):
+			t.Fatal("timed out waiting for broadcast delivery")
+		}
+	}
+	assert.ElementsMatch(t, []string{"0:hi", "1:hi"}, seen)
+}
+
+func TestSubscribeRecoversHandlerPanic(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	createTopic(t, seeds, topic)
+	var logBuf eventbustest.SyncBuffer
+	eb := newBus(t, seeds, kafka.WithLogger(slog.New(slog.NewTextHandler(&logBuf, nil))))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	got := make(chan string, 2)
+	require.NoError(t, eb.Subscribe(ctx, topic, func(_ context.Context, p []byte) error {
+		if string(p) == "boom" {
+			panic("boom")
+		}
+		got <- string(p)
+		return nil
+	}))
+	require.NoError(t, eb.Publish(ctx, topic, []byte("boom")))
+	require.NoError(t, eb.Publish(ctx, topic, []byte("after")))
+
+	select {
+	case s := <-got:
+		assert.Equal(t, "after", s)
+	case <-time.After(testTimeout):
+		t.Fatal("subscription stopped after a handler panic")
+	}
+	assert.Contains(t, logBuf.String(), "handler panic")
+}
+
+func TestPublishWithKeyRoundTrip(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	eb := newBus(t, seeds)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	require.NoError(t, eb.PublishWithKey(ctx, topic, []byte("k1"), []byte("v1")))
+
+	cl, err := kgo.NewClient(kgo.SeedBrokers(seeds...), kgo.ConsumeTopics(topic),
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
+	require.NoError(t, err)
+	defer cl.Close()
+	fetches := cl.PollFetches(ctx)
+	require.NoError(t, fetches.Err())
+	recs := fetches.Records()
+	require.Len(t, recs, 1)
+	assert.Equal(t, "k1", string(recs[0].Key))
+	assert.Equal(t, "v1", string(recs[0].Value))
+}
+
+func TestRejectsEmptyTopic(t *testing.T) {
+	seeds := newCluster(t)
+	eb := newBus(t, seeds)
+	ctx := context.Background()
+	require.ErrorIs(t, eb.Publish(ctx, "", nil), kafka.ErrEmptyTopic)
+	require.ErrorIs(t, eb.Subscribe(ctx, "", nil), kafka.ErrEmptyTopic)
+	require.ErrorIs(t, eb.SubscribeDurable(ctx, "", nil, modulex.WithConsumerName("g")), kafka.ErrEmptyTopic)
+}
+
+func TestClosedBusRejectsWork(t *testing.T) {
+	seeds := newCluster(t)
+	eb := newBus(t, seeds)
+	ctx := context.Background()
+	require.NoError(t, eb.Close(ctx))
+	require.NoError(t, eb.Close(ctx), "Close is idempotent")
+
+	require.ErrorIs(t, eb.Publish(ctx, "t", []byte("x")), kafka.ErrClosed)
+	require.ErrorIs(t, eb.Subscribe(ctx, "t", func(context.Context, []byte) error { return nil }), kafka.ErrClosed)
+	require.ErrorIs(t, eb.SubscribeDurable(ctx, "t",
+		func(context.Context, modulex.DurableMessage) modulex.AckDecision { return modulex.Ack },
+		modulex.WithConsumerName("g")), kafka.ErrClosed)
+}
+
+func TestSubscribeDurableRequiresConsumerName(t *testing.T) {
+	seeds := newCluster(t)
+	eb := newBus(t, seeds)
+	err := eb.SubscribeDurable(context.Background(), "t",
+		func(context.Context, modulex.DurableMessage) modulex.AckDecision { return modulex.Ack })
+	require.ErrorIs(t, err, kafka.ErrConsumerNameRequired)
+}
+
+// subscribeDurable subscribes durably and returns a channel of every message handed
+// to handler, after handler's decision.
+func subscribeDurable(t *testing.T, eb *kafka.EventBus, topic, group string, replay modulex.ReplayPolicy,
+	decide func(modulex.DurableMessage) modulex.AckDecision) <-chan modulex.DurableMessage {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	got := make(chan modulex.DurableMessage, 100)
+	require.NoError(t, eb.SubscribeDurable(ctx, topic, func(_ context.Context, m modulex.DurableMessage) modulex.AckDecision {
+		got <- m
+		return decide(m)
+	}, modulex.WithConsumerName(group), modulex.WithReplayPolicy(replay)))
+	return got
+}
+
+func receive(t *testing.T, ch <-chan modulex.DurableMessage) modulex.DurableMessage {
+	t.Helper()
+	select {
+	case m := <-ch:
+		return m
+	case <-time.After(testTimeout):
+		t.Fatal("timed out waiting for durable delivery")
+		return modulex.DurableMessage{}
+	}
+}
+
+func ackAll(modulex.DurableMessage) modulex.AckDecision { return modulex.Ack }
+
+func TestSubscribeDurableReplayAllAndResume(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	first := newBus(t, seeds)
+	for _, p := range []string{"a", "b", "c"} {
+		require.NoError(t, first.Publish(ctx, topic, []byte(p)))
+	}
+
+	got := subscribeDurable(t, first, topic, "workers", modulex.ReplayAll, ackAll)
+	for _, want := range []string{"a", "b", "c"} {
+		m := receive(t, got)
+		assert.Equal(t, want, string(m.Payload), "ReplayAll delivers retained messages in order")
+		assert.Equal(t, 1, m.DeliveryCount)
+		assert.False(t, m.Redelivered)
+	}
+	require.NoError(t, first.Close(ctx), "Close commits acked offsets")
+
+	second := newBus(t, seeds)
+	require.NoError(t, second.Publish(ctx, topic, []byte("d")))
+	got = subscribeDurable(t, second, topic, "workers", modulex.ReplayAll, ackAll)
+	assert.Equal(t, "d", string(receive(t, got).Payload), "the group resumes after its committed offset")
+	select {
+	case m := <-got:
+		t.Fatalf("unexpected redelivery of %q", m.Payload)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestSubscribeDurableReplayNew(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	eb := newBus(t, seeds)
+	require.NoError(t, eb.Publish(ctx, topic, []byte("old")))
+	got := subscribeDurable(t, eb, topic, "fresh", modulex.ReplayNew, ackAll)
+	require.NoError(t, eb.Publish(ctx, topic, []byte("new")))
+	assert.Equal(t, "new", string(receive(t, got).Payload))
+}
+
+func TestSubscribeDurableNackRetriesInPlace(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	eb := newBus(t, seeds)
+	require.NoError(t, eb.Publish(ctx, topic, []byte("flaky")))
+	require.NoError(t, eb.Publish(ctx, topic, []byte("next")))
+
+	got := subscribeDurable(t, eb, topic, "g", modulex.ReplayAll, func(m modulex.DurableMessage) modulex.AckDecision {
+		if string(m.Payload) == "flaky" && m.DeliveryCount < 3 {
+			return modulex.Nack
+		}
+		return modulex.Ack
+	})
+	for attempt := 1; attempt <= 3; attempt++ {
+		m := receive(t, got)
+		assert.Equal(t, "flaky", string(m.Payload), "a retried message holds back the next one")
+		assert.Equal(t, attempt, m.DeliveryCount)
+		assert.Equal(t, attempt > 1, m.Redelivered)
+	}
+	assert.Equal(t, "next", string(receive(t, got).Payload))
+}
+
+func readDeadLetters(t *testing.T, seeds []string, topic string, n int) []*kgo.Record {
+	t.Helper()
+	cl, err := kgo.NewClient(kgo.SeedBrokers(seeds...), kgo.ConsumeTopics(topic),
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
+	require.NoError(t, err)
+	defer cl.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	var recs []*kgo.Record
+	for len(recs) < n {
+		fetches := cl.PollFetches(ctx)
+		require.NoError(t, ctx.Err(), "timed out reading %s", topic)
+		recs = append(recs, fetches.Records()...)
+	}
+	return recs
+}
+
+func header(rec *kgo.Record, key string) string {
+	for _, h := range rec.Headers {
+		if h.Key == key {
+			return string(h.Value)
+		}
+	}
+	return ""
+}
+
+func TestSubscribeDurableDeadLetter(t *testing.T) {
+	tests := []struct {
+		name         string
+		decide       func(modulex.DurableMessage) modulex.AckDecision
+		wantAttempts int
+	}{
+		{
+			name:         "DeadLetter decision",
+			decide:       func(modulex.DurableMessage) modulex.AckDecision { return modulex.DeadLetter },
+			wantAttempts: 1,
+		},
+		{
+			name:         "max deliveries exhausted",
+			decide:       func(modulex.DurableMessage) modulex.AckDecision { return modulex.Nack },
+			wantAttempts: 2,
+		},
+		{
+			name: "panicking handler counts as Nack",
+			decide: func(modulex.DurableMessage) modulex.AckDecision {
+				panic("boom")
+			},
+			wantAttempts: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seeds := newCluster(t)
+			topic := topicName(t)
+			ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+			defer cancel()
+
+			eb := newBus(t, seeds, kafka.WithDurableMaxDeliver(2))
+			require.NoError(t, eb.PublishWithKey(ctx, topic, []byte("key"), []byte("poison")))
+			require.NoError(t, eb.Publish(ctx, topic, []byte("ok")))
+
+			got := subscribeDurable(t, eb, topic, "g", modulex.ReplayAll, func(m modulex.DurableMessage) modulex.AckDecision {
+				if string(m.Payload) == "ok" {
+					return modulex.Ack
+				}
+				return tt.decide(m)
+			})
+			for range tt.wantAttempts {
+				assert.Equal(t, "poison", string(receive(t, got).Payload))
+			}
+			assert.Equal(t, "ok", string(receive(t, got).Payload), "processing continues after dead-lettering")
+
+			dl := readDeadLetters(t, seeds, topic+".dlq", 1)
+			require.Len(t, dl, 1)
+			assert.Equal(t, "poison", string(dl[0].Value))
+			assert.Equal(t, "key", string(dl[0].Key))
+			assert.Equal(t, topic, header(dl[0], kafka.HeaderOriginalTopic))
+			assert.Equal(t, "0", header(dl[0], kafka.HeaderOriginalPartition))
+			assert.Equal(t, "0", header(dl[0], kafka.HeaderOriginalOffset))
+			assert.Equal(t, fmt.Sprint(tt.wantAttempts), header(dl[0], kafka.HeaderDeliveryCount))
+		})
+	}
+}
+
+func TestSubscribeDurableGroupSharesPartitions(t *testing.T) {
+	c, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(4, "shared"))
+	require.NoError(t, err)
+	t.Cleanup(c.Close)
+	seeds := c.ListenAddrs()
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	eb := newBus(t, seeds)
+	var mu sync.Mutex
+	seen := map[string]int{}
+	var total atomic.Int32
+	for range 2 {
+		require.NoError(t, eb.SubscribeDurable(ctx, "shared", func(_ context.Context, m modulex.DurableMessage) modulex.AckDecision {
+			mu.Lock()
+			seen[string(m.Payload)]++
+			mu.Unlock()
+			total.Add(1)
+			return modulex.Ack
+		}, modulex.WithConsumerName("pool")))
+	}
+	const n = 40
+	for i := range n {
+		require.NoError(t, eb.PublishWithKey(ctx, "shared", []byte(fmt.Sprint(i)), []byte(fmt.Sprint(i))))
+	}
+	require.Eventually(t, func() bool { return total.Load() >= n }, testTimeout, 20*time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Len(t, seen, n)
+	for p, count := range seen {
+		assert.Equal(t, 1, count, "message %s delivered once across the group", p)
+	}
+}
+
+func TestCloseStopsSubscriptions(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	eb, err := kafka.NewEventBus(seeds, kafka.WithClientOptions(kgo.AllowAutoTopicCreation()))
+	require.NoError(t, err)
+
+	require.NoError(t, eb.Subscribe(context.Background(), topic, func(context.Context, []byte) error { return nil }))
+	require.NoError(t, eb.SubscribeDurable(context.Background(), topic, func(context.Context, modulex.DurableMessage) modulex.AckDecision { return modulex.Ack }, modulex.WithConsumerName("g")))
+
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	require.NoError(t, eb.Close(ctx))
+	// goleak in TestMain verifies the subscription goroutines exited.
+}
+
+func TestSubscriptionStopsWhenContextEnds(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	var logBuf eventbustest.SyncBuffer
+	eb := newBus(t, seeds, kafka.WithLogger(slog.New(slog.NewTextHandler(&logBuf, nil))))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, eb.Subscribe(ctx, topic, func(context.Context, []byte) error { return nil }))
+	cancel()
+	require.Eventually(t, func() bool {
+		return strings.Contains(logBuf.String(), "subscription stopped because the context passed to Subscribe ended")
+	}, testTimeout, 10*time.Millisecond)
+}
