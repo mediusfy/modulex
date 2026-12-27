@@ -591,10 +591,10 @@ func TestClosedErrorIsSharedSentinel(t *testing.T) {
 }
 
 // TestSubscribeDurableYieldsWhileDeadLetterTopicIsDown checks that a record
-// whose dead-letter write keeps failing does not hold the rebalance block
-// forever: the poll's budget runs out, the partition is rewound to the
-// record, and once the dead-letter topic exists the record is dead-lettered
-// without calling the handler again and the next record is handled.
+// whose dead-letter write cannot complete keeps its place: the partition is
+// rewound to it between polls, and once the dead-letter topic exists the
+// record is dead-lettered without calling the handler again and the next
+// record is handled.
 func TestSubscribeDurableYieldsWhileDeadLetterTopicIsDown(t *testing.T) {
 	topic := "orders"
 	c, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
@@ -623,9 +623,9 @@ func TestSubscribeDurableYieldsWhileDeadLetterTopicIsDown(t *testing.T) {
 		return modulex.Ack
 	})
 	assert.Equal(t, "poison", string(receive(t, got).Payload))
-	require.Eventually(t, func() bool {
-		return strings.Contains(logBuf.String(), "rewinding unresolved partitions")
-	}, testTimeout, 20*time.Millisecond, "the poll yields instead of blocking rebalances")
+	// Let the subscription go round a few polls while the write cannot
+	// succeed: each poll rewinds the partition and allows rebalances.
+	time.Sleep(500 * time.Millisecond)
 
 	cl, err := kgo.NewClient(kgo.SeedBrokers(seeds...))
 	require.NoError(t, err)
@@ -658,4 +658,107 @@ func TestSubscribeDurableBackoffLongerThanBudgetKeepsAttemptCount(t *testing.T) 
 	}
 	dl := readDeadLetters(t, seeds, topic+".dlq", 1)
 	assert.Equal(t, "3", header(dl[0], kafka.HeaderDeliveryCount))
+}
+
+// produceTo writes value to an explicit partition of topic.
+func produceTo(t *testing.T, seeds []string, topic string, partition int32, value string, headers ...kgo.RecordHeader) {
+	t.Helper()
+	cl, err := kgo.NewClient(kgo.SeedBrokers(seeds...), kgo.RecordPartitioner(kgo.ManualPartitioner()))
+	require.NoError(t, err)
+	defer cl.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+	require.NoError(t, cl.ProduceSync(ctx, &kgo.Record{Topic: topic, Partition: partition, Value: []byte(value), Headers: headers}).FirstErr())
+}
+
+// TestSubscribeDurableWaitingPartitionDoesNotStallOthers checks that a
+// record waiting on an unavailable dead-letter topic holds back only its
+// own partition.
+func TestSubscribeDurableWaitingPartitionDoesNotStallOthers(t *testing.T) {
+	topic := "orders"
+	c, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(2, topic))
+	require.NoError(t, err)
+	t.Cleanup(c.Close)
+	seeds := c.ListenAddrs()
+
+	eb, err := kafka.NewEventBus(seeds, kafka.WithDurableRetryBackoff(time.Second))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, eb.Close(context.Background())) })
+
+	produceTo(t, seeds, topic, 0, "poison")
+	got := subscribeDurable(t, eb, topic, "g", modulex.ReplayAll, func(m modulex.DurableMessage) modulex.AckDecision {
+		if string(m.Payload) == "poison" {
+			return modulex.DeadLetter
+		}
+		return modulex.Ack
+	})
+	assert.Equal(t, "poison", string(receive(t, got).Payload))
+	for i := range 3 {
+		produceTo(t, seeds, topic, 1, fmt.Sprint("ok", i))
+		select {
+		case m := <-got:
+			assert.Equal(t, fmt.Sprint("ok", i), string(m.Payload))
+		case <-time.After(5 * time.Second):
+			t.Fatal("partition 1 stalled behind partition 0's dead-letter retries")
+		}
+	}
+}
+
+// TestSubscribeDurableStopKeepsUnresolvedRecordForReplayNew checks that a
+// brand-new ReplayNew group that stops while a record is unresolved resumes
+// at that record, rather than at a new "now".
+func TestSubscribeDurableStopKeepsUnresolvedRecordForReplayNew(t *testing.T) {
+	topic := "orders"
+	c, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
+	require.NoError(t, err)
+	t.Cleanup(c.Close)
+	seeds := c.ListenAddrs()
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	defer cancel()
+
+	deadLetter := func(m modulex.DurableMessage) modulex.AckDecision { return modulex.DeadLetter }
+	first, err := kafka.NewEventBus(seeds, kafka.WithDurableRetryBackoff(10*time.Millisecond))
+	require.NoError(t, err)
+	got := subscribeDurable(t, first, topic, "fresh", modulex.ReplayNew, deadLetter)
+	require.NoError(t, first.Publish(ctx, topic, []byte("poison")))
+	assert.Equal(t, "poison", string(receive(t, got).Payload))
+	require.NoError(t, first.Close(ctx), "the dead-letter topic does not exist, so the record stays unresolved")
+
+	cl, err := kgo.NewClient(kgo.SeedBrokers(seeds...))
+	require.NoError(t, err)
+	defer cl.Close()
+	_, err = kadm.NewClient(cl).CreateTopic(ctx, 1, 1, nil, topic+".dlq")
+	require.NoError(t, err)
+
+	second := newBus(t, seeds)
+	got = subscribeDurable(t, second, topic, "fresh", modulex.ReplayNew, deadLetter)
+	assert.Equal(t, "poison", string(receive(t, got).Payload), "the restart resumes at the unresolved record")
+	assert.Equal(t, "poison", string(readDeadLetters(t, seeds, topic+".dlq", 1)[0].Value))
+}
+
+func TestDeadLetterHeadersCannotBeSpoofed(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	createTopic(t, seeds, topic)
+	eb := newBus(t, seeds)
+	produceTo(t, seeds, topic, 0, "poison", kgo.RecordHeader{Key: kafka.HeaderOriginalTopic, Value: []byte("forged")},
+		kgo.RecordHeader{Key: "trace", Value: []byte("kept")})
+
+	got := subscribeDurable(t, eb, topic, "g", modulex.ReplayAll, func(m modulex.DurableMessage) modulex.AckDecision {
+		if string(m.Payload) == "poison" {
+			return modulex.DeadLetter
+		}
+		return modulex.Ack
+	})
+	for string(receive(t, got).Payload) != "poison" {
+	}
+	dl := readDeadLetters(t, seeds, topic+".dlq", 1)
+	var origins []string
+	for _, h := range dl[0].Headers {
+		if h.Key == kafka.HeaderOriginalTopic {
+			origins = append(origins, string(h.Value))
+		}
+	}
+	assert.Equal(t, []string{topic}, origins)
+	assert.Equal(t, "kept", header(dl[0], "trace"))
 }

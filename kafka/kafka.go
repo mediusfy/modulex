@@ -120,6 +120,9 @@ type EventBus struct {
 	// Publish calls. Neither gains members once closing is set.
 	wg        sync.WaitGroup
 	publishes sync.WaitGroup
+	// stopErrs collects the final-commit errors of durable subscriptions
+	// that stopped; Close returns them.
+	stopErrs []error
 }
 
 // subscription holds the cancel functions of one running subscription:
@@ -385,7 +388,7 @@ func (e *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 	attrs := []slog.Attr{slog.String(logKeyTopic, topic), slog.String(logKeyGroup, o.ConsumerName)}
 	return e.start(ctx, cl, attrs, func(loopCtx, handlerCtx context.Context) {
 		e.durableLoop(loopCtx, handlerCtx, cl, o.ConsumerName, handler)
-	}, func() {
+	}, func() error {
 		commitCtx, cancel := context.WithTimeout(context.Background(), finalCommitTimeout)
 		defer cancel()
 		if err := cl.CommitMarkedOffsets(commitCtx); err != nil {
@@ -394,7 +397,9 @@ func (e *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 				slog.String(logKeyGroup, o.ConsumerName),
 				slog.Any(logKeyError, err),
 			)
+			return fmt.Errorf("kafka: commit offsets of %q for group %q: %w", topic, o.ConsumerName, err)
 		}
+		return nil
 	})
 }
 
@@ -408,7 +413,7 @@ func (e *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 // cancel a handler that is already running. Close cancels handlerCtx only
 // once its own ctx is done. See the rabbitmq adapter for the full
 // rationale.
-func (e *EventBus) start(ctx context.Context, cl *kgo.Client, attrs []slog.Attr, loop func(loopCtx, handlerCtx context.Context), beforeClose func()) error {
+func (e *EventBus) start(ctx context.Context, cl *kgo.Client, attrs []slog.Attr, loop func(loopCtx, handlerCtx context.Context), beforeClose func() error) error {
 	e.mu.Lock()
 	if e.closing {
 		e.mu.Unlock()
@@ -435,7 +440,11 @@ func (e *EventBus) start(ctx context.Context, cl *kgo.Client, attrs []slog.Attr,
 		defer handlerCancel()
 		loop(loopCtx, handlerCtx)
 		if beforeClose != nil {
-			beforeClose()
+			if err := beforeClose(); err != nil {
+				e.mu.Lock()
+				e.stopErrs = append(e.stopErrs, err)
+				e.mu.Unlock()
+			}
 		}
 		// A durable loop that stopped mid-poll has not allowed the pending
 		// rebalance; CloseAllowingRebalance lets the client leave its
@@ -542,6 +551,10 @@ func sleep(ctx context.Context, d time.Duration) bool {
 // done; then that context is canceled too, bounding how long a stuck
 // handler can keep Close waiting.
 //
+// Close returns an error if a durable subscription could not commit its
+// final offsets (its acked records may then be redelivered after a
+// restart); the bus is closed all the same.
+//
 // Close is idempotent. A Close whose ctx expires before those waits end
 // returns the timeout error without closing the producer, so a later Close
 // with a fresh ctx waits again.
@@ -586,7 +599,11 @@ func (e *EventBus) Close(ctx context.Context) error {
 		e.closed = true
 		e.producer.Close()
 	}
-	return nil
+	// Report, once, any durable subscription whose final commit failed:
+	// its acked records may be delivered again after a restart.
+	err := errors.Join(e.stopErrs...)
+	e.stopErrs = nil
+	return err
 }
 
 // headerCarrier adapts a record's headers to OpenTelemetry's

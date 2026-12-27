@@ -18,24 +18,31 @@ type outcome int
 const (
 	// resolved: the record was acked or dead-lettered, and marked.
 	resolved outcome = iota
-	// yielded: the poll's time budget ran out first. The record is not
-	// marked; the caller rewinds its partition to it.
+	// waiting: the record is due for another attempt (a Nack retry or a
+	// dead-letter write) at its retryState.notBefore. The caller rewinds its
+	// partition to it and goes on with other partitions.
+	waiting
+	// yielded: the poll's time budget ran out. The caller rewinds the
+	// partition to the record.
 	yielded
-	// stopped: the subscription ended first. The record is not marked and
-	// is redelivered after a restart.
+	// stopped: the subscription ended. The record is not resolved.
 	stopped
 )
 
 // retryState is what a durable subscription remembers about the record at
-// the head of a partition while it retries it, so that a record that yields
-// (see durableLoop) keeps its attempt count and backoff when it is
-// fetched again.
+// the head of a partition while it retries it, so that the record keeps its
+// attempt count and backoff when it is fetched again after a rewind.
 type retryState struct {
 	offset     int64
 	attempt    int
+	tries      int // handler calls and dead-letter writes, for progress
 	backoff    time.Duration
 	notBefore  time.Time
 	deadLetter bool
+	// pending receives the result of the dead-letter write in flight, if
+	// any. The write runs in the background so that a slow or unavailable
+	// dead-letter topic holds back only this partition.
+	pending chan error
 }
 
 type partitionKey struct {
@@ -43,17 +50,40 @@ type partitionKey struct {
 	partition int32
 }
 
+// pass is the result of handling one poll.
+type pass struct {
+	rewind   map[string]map[int32]kgo.EpochOffset
+	wakeAt   time.Time // earliest notBefore among waiting records
+	progress bool      // a handler ran or a dead-letter write was tried
+	stopped  bool
+}
+
+func (p *pass) rewindTo(rec *kgo.Record) {
+	if p.rewind == nil {
+		p.rewind = make(map[string]map[int32]kgo.EpochOffset)
+	}
+	if p.rewind[rec.Topic] == nil {
+		p.rewind[rec.Topic] = make(map[int32]kgo.EpochOffset)
+	}
+	p.rewind[rec.Topic][rec.Partition] = kgo.EpochOffset{Epoch: rec.LeaderEpoch, Offset: rec.Offset}
+}
+
 // durableLoop handles a durable subscription's records.
 //
 // The client blocks rebalances while a poll's records are handled
 // (kgo.BlockRebalanceOnPoll), so that a partition is never handed to
-// another member mid-record. A record can take long to resolve: Nack
-// backoffs, or a dead-letter topic that cannot be written. So that the
-// block never outlasts the group's rebalance timeout, handling one poll is
-// bounded by batchBudget. When it runs out, every partition is rewound to
-// its first unresolved record with SetOffsets, rebalances are allowed, and
-// polling resumes: the record is fetched again (by this member, or by the
-// partition's new owner) with nothing skipped and order kept.
+// another member mid-record. Nothing waits inside that block for long:
+//
+//   - A record that must wait (a Nack backoff, or a dead-letter write to
+//     retry) has its partition rewound to it with SetOffsets, and the other
+//     partitions carry on. Only when no partition made progress does the
+//     loop sleep, until the earliest wait ends.
+//   - Handling one poll is bounded by batchBudget (half the rebalance
+//     timeout by default). When it runs out, unfinished partitions are
+//     rewound the same way.
+//
+// Either way the record is fetched again, by this member or by the
+// partition's new owner, with nothing skipped and partition order kept.
 func (e *EventBus) durableLoop(ctx, handlerCtx context.Context, cl *kgo.Client, group string, handler modulex.DurableHandler) {
 	budget := e.batchBudget
 	if budget <= 0 {
@@ -66,36 +96,48 @@ func (e *EventBus) durableLoop(ctx, handlerCtx context.Context, cl *kgo.Client, 
 			return
 		}
 		budgetCtx, cancel := context.WithTimeout(ctx, budget)
-		rewind, done := e.handleFetches(ctx, budgetCtx, handlerCtx, cl, group, handler, fetches, states)
+		res := e.handleFetches(ctx, budgetCtx, handlerCtx, cl, group, handler, fetches, states)
+		if !res.stopped && !res.progress && !res.wakeAt.IsZero() {
+			sleep(budgetCtx, time.Until(res.wakeAt))
+		}
 		cancel()
-		if done {
+		if res.stopped || ctx.Err() != nil {
 			return
 		}
-		if len(rewind) > 0 {
-			cl.SetOffsets(rewind)
+		if len(res.rewind) > 0 {
+			cl.SetOffsets(res.rewind)
 		}
 		cl.AllowRebalance()
 	}
 }
 
-// handleFetches resolves fetches partition by partition, in order. It
-// returns the offsets to rewind to for partitions it did not finish, and
-// whether the subscription stopped.
+// handleFetches resolves fetches partition by partition, in order.
+//
+// If the subscription stops, it marks each unfinished partition at its
+// first unresolved record. That commit is what lets a restart resume there:
+// without it, a group with no committed offsets would start again from its
+// reset offset, and with modulex.ReplayNew skip the record.
 func (e *EventBus) handleFetches(ctx, budgetCtx, handlerCtx context.Context, cl *kgo.Client, group string,
-	handler modulex.DurableHandler, fetches kgo.Fetches, states map[partitionKey]*retryState) (map[string]map[int32]kgo.EpochOffset, bool) {
-	var rewind map[string]map[int32]kgo.EpochOffset
-	done := false
+	handler modulex.DurableHandler, fetches kgo.Fetches, states map[partitionKey]*retryState) pass {
+	var res pass
+	var resume map[string]map[int32]kgo.EpochOffset
 	fetches.EachPartition(func(p kgo.FetchTopicPartition) {
-		if done || len(p.Records) == 0 {
+		if len(p.Records) == 0 {
 			return
 		}
 		key := partitionKey{p.Topic, p.Partition}
 		for _, rec := range p.Records {
 			out := stopped
-			if ctx.Err() == nil {
+			if !res.stopped && ctx.Err() == nil {
 				out = yielded
 				if budgetCtx.Err() == nil {
-					out = e.resolve(ctx, budgetCtx, handlerCtx, cl, group, rec, handler, e.stateFor(states, key, rec.Offset))
+					st := e.stateFor(states, key, rec.Offset)
+					tries := st.tries
+					out = e.resolve(ctx, budgetCtx, handlerCtx, cl, group, rec, handler, st)
+					res.progress = res.progress || st.tries != tries
+					if out == waiting && (res.wakeAt.IsZero() || st.notBefore.Before(res.wakeAt)) {
+						res.wakeAt = st.notBefore
+					}
 				}
 			}
 			switch out {
@@ -103,27 +145,29 @@ func (e *EventBus) handleFetches(ctx, budgetCtx, handlerCtx context.Context, cl 
 				delete(states, key)
 				continue
 			case stopped:
-				done = true
-			case yielded:
-				if rewind == nil {
-					rewind = make(map[string]map[int32]kgo.EpochOffset)
+				res.stopped = true
+				if resume == nil {
+					resume = make(map[string]map[int32]kgo.EpochOffset)
 				}
-				if rewind[p.Topic] == nil {
-					rewind[p.Topic] = make(map[int32]kgo.EpochOffset)
+				if resume[rec.Topic] == nil {
+					resume[rec.Topic] = make(map[int32]kgo.EpochOffset)
 				}
-				rewind[p.Topic][p.Partition] = kgo.EpochOffset{Epoch: rec.LeaderEpoch, Offset: rec.Offset}
+				resume[rec.Topic][rec.Partition] = kgo.EpochOffset{Epoch: rec.LeaderEpoch, Offset: rec.Offset}
+			default:
+				res.rewindTo(rec)
 			}
 			return
 		}
 	})
-	if done {
-		return nil, true
+	if res.stopped {
+		cl.MarkCommitOffsets(resume)
+		return res
 	}
-	if len(rewind) > 0 {
+	if budgetCtx.Err() != nil && ctx.Err() == nil {
 		e.logger.WarnContext(ctx, "durable poll ran out of time; rewinding unresolved partitions so rebalances can proceed",
-			slog.String(logKeyGroup, group), slog.Int("partitions", countPartitions(rewind)))
+			slog.String(logKeyGroup, group), slog.Int("partitions", countPartitions(res.rewind)))
 	}
-	return rewind, false
+	return res
 }
 
 func countPartitions(m map[string]map[int32]kgo.EpochOffset) int {
@@ -136,7 +180,8 @@ func countPartitions(m map[string]map[int32]kgo.EpochOffset) int {
 
 // stateFor returns the retry state of the record at offset at the head of
 // key, starting afresh if the head has moved (the record was resolved
-// elsewhere, or the partition was reassigned and came back).
+// elsewhere, or the partition was reassigned and came back). There is at
+// most one state per partition.
 func (e *EventBus) stateFor(states map[partitionKey]*retryState, key partitionKey, offset int64) *retryState {
 	st := states[key]
 	if st == nil || st.offset != offset {
@@ -146,9 +191,11 @@ func (e *EventBus) stateFor(states map[partitionKey]*retryState, key partitionKe
 	return st
 }
 
-// resolve runs handler on rec until it is acked or dead-lettered, then marks
-// rec for commit. Retry waits and dead-letter writes are bounded by
-// budgetCtx; st carries the attempt count and backoff across yields.
+// resolve takes rec as far as it can without waiting: it calls handler
+// (unless rec is already bound for the dead-letter topic) and, on
+// DeadLetter or when attempts run out, writes the dead-letter record. It
+// marks rec for commit once rec is acked or dead-lettered. When rec must be
+// retried later, it records when in st and returns waiting.
 func (e *EventBus) resolve(ctx, budgetCtx, handlerCtx context.Context, cl *kgo.Client, group string,
 	rec *kgo.Record, handler modulex.DurableHandler, st *retryState) outcome {
 	attrs := []any{
@@ -157,70 +204,76 @@ func (e *EventBus) resolve(ctx, budgetCtx, handlerCtx context.Context, cl *kgo.C
 		slog.Int(logKeyPartition, int(rec.Partition)),
 		slog.Int64(logKeyOffset, rec.Offset),
 	}
-	for {
-		if out, ok := waitUntil(ctx, budgetCtx, st.notBefore); !ok {
-			return out
+	if time.Now().Before(st.notBefore) {
+		return waiting
+	}
+	msgCtx := recordContext(handlerCtx, rec)
+	if !st.deadLetter {
+		st.attempt++
+		st.tries++
+		decision := e.runDurable(msgCtx, handler, modulex.DurableMessage{
+			Payload:       rec.Value,
+			Redelivered:   st.attempt > 1,
+			DeliveryCount: st.attempt,
+		})
+		switch {
+		case decision == modulex.Ack:
+			cl.MarkCommitRecords(rec)
+			return resolved
+		case decision == modulex.DeadLetter || st.attempt >= e.maxDeliver:
+			st.deadLetter = true
+			st.backoff = e.retryBackoff
+		default:
+			e.logger.WarnContext(msgCtx, "message nacked, retrying", append(attrs, slog.Int(logKeyAttempt, st.attempt))...)
+			st.notBefore = time.Now().Add(st.backoff)
+			st.backoff = min(st.backoff*2, maxRetryBackoff)
+			return waiting
 		}
-		msgCtx := recordContext(handlerCtx, rec)
-		if !st.deadLetter {
-			st.attempt++
-			decision := e.runDurable(msgCtx, handler, modulex.DurableMessage{
-				Payload:       rec.Value,
-				Redelivered:   st.attempt > 1,
-				DeliveryCount: st.attempt,
-			})
-			switch {
-			case decision == modulex.Ack:
-				cl.MarkCommitRecords(rec)
-				return resolved
-			case decision == modulex.DeadLetter || st.attempt >= e.maxDeliver:
-				st.deadLetter = true
-				st.backoff = e.retryBackoff
-			default:
-				e.logger.WarnContext(msgCtx, "message nacked, retrying", append(attrs, slog.Int(logKeyAttempt, st.attempt))...)
-				st.notBefore = time.Now().Add(st.backoff)
-				st.backoff = min(st.backoff*2, maxRetryBackoff)
-				continue
-			}
+		if ctx.Err() != nil {
+			return stopped
 		}
-		err := e.deadLetter(budgetCtx, rec, st.attempt)
+	}
+	return e.resolveDeadLetter(ctx, msgCtx, cl, rec, st, attrs)
+}
+
+// resolveDeadLetter starts rec's dead-letter write if none is in flight,
+// waits briefly for it, and marks rec once it succeeds. A write still in
+// flight, or one that failed and must be retried after a backoff, leaves
+// rec waiting.
+func (e *EventBus) resolveDeadLetter(ctx, msgCtx context.Context, cl *kgo.Client, rec *kgo.Record, st *retryState, attrs []any) outcome {
+	attrs = append(attrs, slog.Int(logKeyAttempt, st.attempt))
+	if e.deadLetterSuffix == "" {
+		e.logger.WarnContext(msgCtx, "message dead-lettered and dropped (no dead-letter topic)", attrs...)
+		cl.MarkCommitRecords(rec)
+		return resolved
+	}
+	if st.pending == nil {
+		st.tries++
+		st.pending = e.deadLetter(ctx, rec, st.attempt)
+	}
+	timer := time.NewTimer(deadLetterInlineWait)
+	defer timer.Stop()
+	select {
+	case err := <-st.pending:
+		st.pending = nil
 		if err == nil {
-			msg := "message dead-lettered"
-			if e.deadLetterSuffix == "" {
-				msg = "message dead-lettered and dropped (no dead-letter topic)"
-			}
-			e.logger.WarnContext(msgCtx, msg, append(attrs, slog.Int(logKeyAttempt, st.attempt))...)
+			e.logger.WarnContext(msgCtx, "message dead-lettered", attrs...)
 			cl.MarkCommitRecords(rec)
 			return resolved
 		}
-		switch {
-		case ctx.Err() != nil:
+		if ctx.Err() != nil {
 			return stopped
-		case budgetCtx.Err() != nil:
-			return yielded
 		}
 		e.logger.ErrorContext(msgCtx, "failed to publish to dead-letter topic, retrying",
 			append(attrs, slog.Any(logKeyError, err))...)
 		st.notBefore = time.Now().Add(st.backoff)
 		st.backoff = min(st.backoff*2, maxRetryBackoff)
+	case <-timer.C:
+		st.notBefore = time.Now().Add(deadLetterInlineWait)
+	case <-ctx.Done():
+		return stopped
 	}
-}
-
-// waitUntil waits until t. It reports false, with the outcome, if ctx (the
-// subscription) or budgetCtx (the poll's budget) ends first; it checks ctx
-// even when there is nothing to wait for, so that no handler attempt starts
-// after the subscription stops.
-func waitUntil(ctx, budgetCtx context.Context, t time.Time) (outcome, bool) {
-	if d := time.Until(t); d > 0 {
-		sleep(budgetCtx, d)
-	}
-	switch {
-	case ctx.Err() != nil:
-		return stopped, false
-	case budgetCtx.Err() != nil:
-		return yielded, false
-	}
-	return resolved, true
+	return waiting
 }
 
 // runDurable calls handler, treating a panic or an out-of-range decision as
@@ -245,33 +298,51 @@ func (e *EventBus) runDurable(ctx context.Context, handler modulex.DurableHandle
 	}
 }
 
-// deadLetter writes rec to its dead-letter topic once. With no dead-letter
-// topic configured it writes nothing and succeeds, so the record is
-// dropped.
-func (e *EventBus) deadLetter(ctx context.Context, rec *kgo.Record, attempts int) error {
-	if e.deadLetterSuffix == "" {
-		return nil
-	}
+// deadLetter starts writing rec to its dead-letter topic and returns a
+// channel that receives the result. ctx is the subscription's: the write
+// is abandoned if the subscription stops (an idempotent write the broker
+// already has may still land, leaving a duplicate copy if rec is
+// dead-lettered again after a restart).
+func (e *EventBus) deadLetter(ctx context.Context, rec *kgo.Record, attempts int) chan error {
+	done := make(chan error, 1)
 	// A fresh record each attempt: producing sets fields such as the
 	// partition and timestamp on the record it is given.
-	return e.producer.ProduceSync(ctx, e.deadLetterRecord(rec, attempts)).FirstErr()
+	e.producer.Produce(ctx, e.deadLetterRecord(rec, attempts), func(_ *kgo.Record, err error) {
+		done <- err
+	})
+	return done
 }
 
 // deadLetterRecord builds the record that dead-letters rec: its key, value
-// and headers, plus headers naming where it came from.
+// and headers, plus headers naming where it came from. Incoming headers
+// with those reserved names are dropped, so the origin headers cannot be
+// spoofed by whoever wrote rec.
 func (e *EventBus) deadLetterRecord(rec *kgo.Record, attempts int) *kgo.Record {
+	headers := make([]kgo.RecordHeader, 0, len(rec.Headers)+4)
+	for _, h := range rec.Headers {
+		switch h.Key {
+		case HeaderOriginalTopic, HeaderOriginalPartition, HeaderOriginalOffset, HeaderDeliveryCount:
+			continue
+		}
+		headers = append(headers, h)
+	}
+	headers = append(headers,
+		kgo.RecordHeader{Key: HeaderOriginalTopic, Value: []byte(rec.Topic)},
+		kgo.RecordHeader{Key: HeaderOriginalPartition, Value: []byte(strconv.Itoa(int(rec.Partition)))},
+		kgo.RecordHeader{Key: HeaderOriginalOffset, Value: []byte(strconv.FormatInt(rec.Offset, 10))},
+		kgo.RecordHeader{Key: HeaderDeliveryCount, Value: []byte(strconv.Itoa(attempts))},
+	)
 	return &kgo.Record{
-		Topic: rec.Topic + e.deadLetterSuffix,
-		Key:   rec.Key,
-		Value: rec.Value,
-		Headers: append(append([]kgo.RecordHeader(nil), rec.Headers...),
-			kgo.RecordHeader{Key: HeaderOriginalTopic, Value: []byte(rec.Topic)},
-			kgo.RecordHeader{Key: HeaderOriginalPartition, Value: []byte(strconv.Itoa(int(rec.Partition)))},
-			kgo.RecordHeader{Key: HeaderOriginalOffset, Value: []byte(strconv.FormatInt(rec.Offset, 10))},
-			kgo.RecordHeader{Key: HeaderDeliveryCount, Value: []byte(strconv.Itoa(attempts))},
-		),
+		Topic:   rec.Topic + e.deadLetterSuffix,
+		Key:     rec.Key,
+		Value:   rec.Value,
+		Headers: headers,
 	}
 }
+
+// deadLetterInlineWait is how long resolve waits for a dead-letter write
+// before moving on to other partitions and checking back later.
+const deadLetterInlineWait = 100 * time.Millisecond
 
 // defaultBatchBudget is half the client's rebalance timeout, leaving the
 // other half for the rebalance itself.
