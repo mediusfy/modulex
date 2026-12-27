@@ -313,20 +313,25 @@ func (e *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 //     in a rebalance, and when the subscription stops, so delivery is
 //     at-least-once: a crash can redeliver records acked since the last
 //     commit.
+//
 //   - Consumer identity: subscriptions sharing a ConsumerName, in any
 //     process, form one group and split the topic's partitions between
 //     them.
+//
 //   - Replay: a group with no committed offsets starts at the oldest
 //     retained record (modulex.ReplayAll) or at records published from the
 //     time of the call on (modulex.ReplayNew).
+//
 //   - Retry: Kafka cannot redeliver a single record, so a Nacked record is
 //     retried in place, after a backoff (WithDurableRetryBackoff), up to
 //     WithDurableMaxDeliver attempts in all; then it is dead-lettered.
 //     DurableMessage.DeliveryCount counts attempts within this process; a
 //     record redelivered after a restart or rebalance starts again at 1.
+//
 //   - Ordering: records are handled one at a time, and a record is resolved
 //     before the next one is handled, so partition order is preserved. A
 //     record being retried holds back the records behind it.
+//
 //   - Dead-letter: DeadLetter, or running out of attempts, republishes the
 //     record (key, value and headers, plus HeaderOriginalTopic,
 //     HeaderOriginalPartition, HeaderOriginalOffset and HeaderDeliveryCount)
