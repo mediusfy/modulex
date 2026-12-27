@@ -154,13 +154,14 @@ func WithDurableMaxDeliver(n int) Option {
 }
 
 // WithDurableRetryBackoff sets the delay before the first redelivery of a
-// Nacked message. The delay doubles on each further attempt, up to 30s. d
+// Nacked message. The delay doubles on each further attempt; every delay,
+// the first included, is capped at 30s. d
 // must be positive; non-positive values are ignored and the default (500ms)
 // is used.
 func WithDurableRetryBackoff(d time.Duration) Option {
 	return func(e *EventBus) {
 		if d > 0 {
-			e.retryBackoff = d
+			e.retryBackoff = min(d, maxRetryBackoff)
 		}
 	}
 }
