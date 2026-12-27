@@ -148,7 +148,12 @@ func (e *EventBus) handleFetches(ctx, budgetCtx, handlerCtx context.Context, sub
 		e.handlePartition(ctx, budgetCtx, handlerCtx, sub, p, &res)
 	})
 	if res.stopped {
+		// Partitions handled before the stop was seen may hold a record
+		// left waiting (a Nack as ctx ended): keep their place too.
 		sub.cl.MarkCommitOffsets(res.resume)
+		if len(res.rewind) > 0 {
+			sub.cl.MarkCommitOffsets(res.rewind)
+		}
 		return res
 	}
 	if budgetCtx.Err() != nil && ctx.Err() == nil {
