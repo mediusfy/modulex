@@ -7,57 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-27
+
 ### Added
 
 - `make ci` runs locally the checks the CI workflow runs (tidy, formatting,
   race tests, integration smoke, lint, govulncheck, the boundary checks,
   API compatibility, CHANGELOG check and the nested modules), for use when
-  GitHub Actions is backed up. `make -k ci` reports every failing check.
+  GitHub Actions is backed up. `make -k ci` reports every failing check (#281).
 
 - `nats.EventBus.SubscribeWithOptions` runs core NATS handlers on a
   bounded `workerpool` (up to `Workers` at once, `QueueCapacity` waiting),
   matching the Watermill and RabbitMQ adapters. Handler errors and panics
-  are still logged; `Close` waits for accepted handlers.
+  are still logged; `Close` waits for accepted handlers (#287).
 
 - `verify.PlanForModules(changedFiles, modules)` maps changed files to
   focused checks using the Go modules `discovery.Discover` found on disk
   instead of the hardcoded `tools/`, `services/` convention. `modulex agent
-  verify` now uses it.
+  verify` now uses it (#287).
 
 - `nats.JetStreamEventBus.SubscribeDurableWithOptions` runs up to
   `workerpool.Options.Workers` durable handlers at once for one
   subscription (ADR-0034 item 4). Ordering within the subscription is
   relaxed; acks still happen only after a handler returns, queued messages
   are kept alive with in-progress acks, and unstarted messages are handed
-  back when the subscription ends. `SubscribeDurable` is unchanged.
+  back when the subscription ends. `SubscribeDurable` is unchanged (#286).
 
 - `discovery.DiscoverContext(ctx, root)` bounds the `git status` call that
   `Discover` makes and returns ctx's error if the scan is cancelled. The MCP
-  server passes each request's context through.
+  server passes each request's context through (#285).
 
 ### Changed
 
 - The root package's `modulex.go` is split into files by concern
   (`lifecycle.go`, `tasks.go`, `registry.go`, `health.go`, `dag.go`,
   `eventbus.go`, `interfaces.go`, `options.go`, `tracing.go`). No API or
-  behaviour change.
-- SonarCloud no longer analyses generated `*.pb.go` files.
+  behaviour change (#283).
+- SonarCloud no longer analyses generated `*.pb.go` files (#283).
 - `make lint` now enforces three import groups (standard library,
   third-party, then `github.com/mediusfy/modulex/...`) with the `gci`
   formatter; `golangci-lint fmt ./...` fixes violations. Existing files were
   reformatted to match, and `CODING_STANDARDS.md` now shows the module's
-  real import path.
+  real import path (#284).
 
 ### Fixed
 
 - `httpx.Serve` now closes connections still open when graceful shutdown
   runs past its timeout, instead of leaving them and their handlers running
-  after the task has ended.
+  after the task has ended (#285).
 - The PR review worker releases its lease, and the webhook receiver clears
   its duplicate-delivery record, even when the request's context has already
   ended. Before, a review cut short by its deadline blocked the retry until
   the lease expired, and a webhook GitHub hung up on had its redelivery
-  dropped as a duplicate.
+  dropped as a duplicate (#285).
 
 ## [0.17.2] - 2026-12-25
 
@@ -1940,8 +1942,14 @@ Initial v0 prerelease.
   service locator, and pluggable event-bus adapters (Chi, NATS, RabbitMQ,
   Watermill, OpenTelemetry).
 
-[Unreleased]: https://github.com/mediusfy/modulex/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/mediusfy/modulex/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/mediusfy/modulex/compare/v0.17.2...v0.18.0
+[0.17.2]: https://github.com/mediusfy/modulex/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/mediusfy/modulex/compare/v0.17.0...v0.17.1
+[0.17.0]: https://github.com/mediusfy/modulex/compare/v0.16.0...v0.17.0
+[0.16.0]: https://github.com/mediusfy/modulex/compare/v0.15.0...v0.16.0
+[0.15.0]: https://github.com/mediusfy/modulex/compare/v0.14.0...v0.15.0
+[0.14.0]: https://github.com/mediusfy/modulex/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/mediusfy/modulex/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/mediusfy/modulex/compare/v0.11.2...v0.12.0
 [0.11.2]: https://github.com/mediusfy/modulex/compare/v0.11.1...v0.11.2
