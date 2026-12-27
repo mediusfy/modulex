@@ -25,7 +25,7 @@ jobs:
     # Skip draft PRs and fork PRs so untrusted fork heads never reach the
     # secret-bearing reusable workflow.
     if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
-    uses: mediusfy/badger-pr-review/.github/workflows/org-pr-review.yml@812394746dc5949a6ca97f95068cfbc698cb1e83
+    uses: mediusfy/badger-pr-review/.github/workflows/org-pr-review.yml@87308576f86bb700eb04b7407ea8123cad5c3680 # badger-pr-review#2: cx33/nbg1 defaults + ORG_REVIEW_RUNNER_POOL
     secrets:
       PR_PIPELINE_APP_ID: ${{ secrets.PR_PIPELINE_APP_ID }}
       PR_PIPELINE_APP_PRIVATE_KEY: ${{ secrets.PR_PIPELINE_APP_PRIVATE_KEY }}
