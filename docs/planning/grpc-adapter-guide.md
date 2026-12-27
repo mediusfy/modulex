@@ -116,29 +116,31 @@ checking its own domain sentinel errors:
 type ErrorMapping func(err error) codes.Code
 ```
 
-- **Server side**: `UnaryServerErrorInterceptor(mapping, opts...)` converts a
-  non-nil error returned by a handler into `status.Error(mapping(err),
+- **Server side**: `UnaryServerErrorInterceptor(mapping, opts...)` and
+  `StreamServerErrorInterceptor(mapping, opts...)` convert a non-nil error
+  returned by a unary or streaming handler into `status.Error(mapping(err),
   err.Error())`, except that for `codes.Internal` and `codes.Unknown` (the
   usual catch-all, where wrapped driver errors end up) the message sent to
   the caller is the generic `"internal error"` and the real error is logged.
   `WithExposeInternalErrors()` restores the real message; use it only for
   trusted callers.
   An error that already carries a gRPC status (e.g. one passed straight
-  through from a nested gRPC call) is left unchanged. `ServerOptions(mapping)`
+  through from a nested gRPC call) is left unchanged. `ServerOptions(mapping, opts...)`
   bundles this together with the trace interceptors into one
   `[]grpc.ServerOption`.
 - **Client side**: `TranslateError(err)` converts a status error into one of
   this package's sentinel errors, so a caller can write
   `errors.Is(err, grpc.ErrNotFound)` instead of inspecting `codes.Code`
-  directly. `UnaryClientErrorInterceptor()` applies this automatically;
-  `DialOptions()` bundles it with the trace interceptor into one
-  `[]grpc.DialOption`.
-- There is no streaming error-mapping interceptor. A streaming RPC's error
-  can surface from any `Send`/`Recv` call across the stream's life rather
-  than from one return value, so there is no single place for a "wrap the
-  terminal error" interceptor to run consistently. A streaming client should
-  call `TranslateError` explicitly on the error returned from `Recv`/
-  `CloseSend`.
+  directly. `UnaryClientErrorInterceptor()` applies this automatically.
+  `StreamClientErrorInterceptor()` does the same for streams: it wraps the
+  returned `grpc.ClientStream` so every error from `SendMsg`, `RecvMsg`,
+  `Header` and `CloseSend` is translated, and `io.EOF` (normal end of
+  stream) passes through unchanged. `DialOptions()` bundles both with the
+  trace interceptors into one `[]grpc.DialOption`.
+- A streaming server handler ends with one returned error, which becomes the
+  stream's final status, so the server interceptor sees every error the
+  client will receive. Errors from `SendMsg`/`RecvMsg` inside the handler
+  already carry a status and pass through unchanged.
 
 ### Mapping table
 

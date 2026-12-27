@@ -8,6 +8,7 @@ import (
 
 	googlegrpc "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/mediusfy/modulex/apperrors"
@@ -62,8 +63,8 @@ var codeSentinels = map[codes.Code]error{
 // falling back to DefaultErrorMapping for everything else).
 type ErrorMapping func(err error) codes.Code
 
-// genericInternalErrorMessage is the status message
-// UnaryServerErrorInterceptor sends for codes.Internal and codes.Unknown
+// genericInternalErrorMessage is the status message the server error
+// interceptors send for codes.Internal and codes.Unknown
 // by default, instead of the handler error's real text. Those two codes
 // are DefaultErrorMapping's (and most custom ErrorMappings') catch-all
 // fallback for errors the service doesn't specifically recognize, which is
@@ -96,16 +97,17 @@ var clientSafeStatusCodes = map[codes.Code]bool{
 	codes.Canceled:         true,
 }
 
-// serverErrorInterceptorConfig holds UnaryServerErrorInterceptor's options.
+// serverErrorInterceptorConfig holds the server error interceptors' options.
 type serverErrorInterceptorConfig struct {
 	exposeInternal bool
 	logger         *slog.Logger
 }
 
-// ServerErrorInterceptorOption configures UnaryServerErrorInterceptor.
+// ServerErrorInterceptorOption configures UnaryServerErrorInterceptor and
+// StreamServerErrorInterceptor.
 type ServerErrorInterceptorOption func(*serverErrorInterceptorConfig)
 
-// WithExposeInternalErrors makes UnaryServerErrorInterceptor send the
+// WithExposeInternalErrors makes the server error interceptors send the
 // handler error's real message to the RPC caller even when it maps to
 // codes.Internal or codes.Unknown, instead of genericInternalErrorMessage.
 // Do not enable this for a service exposed to untrusted or unauthenticated
@@ -115,7 +117,7 @@ func WithExposeInternalErrors() ServerErrorInterceptorOption {
 	return func(c *serverErrorInterceptorConfig) { c.exposeInternal = true }
 }
 
-// WithServerErrorLogger sets the logger UnaryServerErrorInterceptor uses to
+// WithServerErrorLogger sets the logger the server error interceptors use to
 // record a handler error's real text when it maps to codes.Internal or
 // codes.Unknown and is therefore not sent to the caller. If not provided,
 // or nil, slog.Default() is used.
@@ -161,6 +163,35 @@ func DefaultErrorMapping(err error) codes.Code {
 // WithExposeInternalErrors to restore the previous behavior of always
 // sending the real message.
 func UnaryServerErrorInterceptor(mapping ErrorMapping, opts ...ServerErrorInterceptorOption) googlegrpc.UnaryServerInterceptor {
+	mapErr := newServerErrorMapper(mapping, opts)
+	return func(ctx context.Context, req any, info *googlegrpc.UnaryServerInfo, handler googlegrpc.UnaryHandler) (any, error) {
+		resp, err := handler(ctx, req)
+		return resp, mapErr(ctx, info.FullMethod, err)
+	}
+}
+
+// StreamServerErrorInterceptor is the streaming counterpart of
+// UnaryServerErrorInterceptor: it converts the error a streaming handler
+// returns into a status.Error using mapping, with the same options, the same
+// pass-through for errors that already carry a gRPC status, and the same
+// hiding of codes.Internal and codes.Unknown messages. If mapping is nil,
+// DefaultErrorMapping is used.
+//
+// On the server, a streaming handler ends with exactly one returned error,
+// which gRPC sends as the stream's final status, so this interceptor sees
+// every error the caller will receive. An error from ServerStream.SendMsg or
+// RecvMsg inside the handler (usually the client going away) already carries
+// a status and passes through unchanged if the handler returns it.
+func StreamServerErrorInterceptor(mapping ErrorMapping, opts ...ServerErrorInterceptorOption) googlegrpc.StreamServerInterceptor {
+	mapErr := newServerErrorMapper(mapping, opts)
+	return func(srv any, ss googlegrpc.ServerStream, info *googlegrpc.StreamServerInfo, handler googlegrpc.StreamHandler) error {
+		return mapErr(ss.Context(), info.FullMethod, handler(srv, ss))
+	}
+}
+
+// newServerErrorMapper builds the handler-error conversion shared by the
+// unary and streaming server interceptors.
+func newServerErrorMapper(mapping ErrorMapping, opts []ServerErrorInterceptorOption) func(ctx context.Context, method string, err error) error {
 	if mapping == nil {
 		mapping = DefaultErrorMapping
 	}
@@ -171,25 +202,24 @@ func UnaryServerErrorInterceptor(mapping ErrorMapping, opts ...ServerErrorInterc
 	if cfg.logger == nil {
 		cfg.logger = slog.Default()
 	}
-	return func(ctx context.Context, req any, info *googlegrpc.UnaryServerInfo, handler googlegrpc.UnaryHandler) (any, error) {
-		resp, err := handler(ctx, req)
+	return func(ctx context.Context, method string, err error) error {
 		if err == nil {
-			return resp, nil
+			return nil
 		}
 		if _, ok := status.FromError(err); ok {
-			return resp, err
+			return err
 		}
 
 		code := mapping(err)
 		msg := err.Error()
 		if !cfg.exposeInternal && !clientSafeStatusCodes[code] {
-			cfg.logger.ErrorContext(ctx, "grpc: unary handler returned an internal error",
-				slog.String(logKeyMethod, info.FullMethod),
+			cfg.logger.ErrorContext(ctx, "grpc: handler returned an internal error",
+				slog.String(logKeyMethod, method),
 				slog.String(logKeyCode, code.String()),
 				slog.Any(logKeyError, err))
 			msg = genericInternalErrorMessage
 		}
-		return resp, status.Error(code, msg)
+		return status.Error(code, msg)
 	}
 }
 
@@ -273,4 +303,45 @@ func UnaryClientErrorInterceptor() googlegrpc.UnaryClientInterceptor {
 	return func(ctx context.Context, method string, req, reply any, cc *googlegrpc.ClientConn, invoker googlegrpc.UnaryInvoker, opts ...googlegrpc.CallOption) error {
 		return TranslateError(invoker(ctx, method, req, reply, cc, opts...))
 	}
+}
+
+// StreamClientErrorInterceptor is the streaming counterpart of
+// UnaryClientErrorInterceptor. It applies TranslateError to the error from
+// opening the stream and to every error the returned stream reports from
+// SendMsg, RecvMsg, Header and CloseSend, so a streaming caller can use
+// errors.Is(err, grpc.ErrNotFound) the same way a unary caller does.
+// io.EOF, which RecvMsg returns when the server ends the stream with an OK
+// status, carries no gRPC status and is returned unchanged.
+func StreamClientErrorInterceptor() googlegrpc.StreamClientInterceptor {
+	return func(ctx context.Context, desc *googlegrpc.StreamDesc, cc *googlegrpc.ClientConn, method string,
+		streamer googlegrpc.Streamer, opts ...googlegrpc.CallOption) (googlegrpc.ClientStream, error) {
+		cs, err := streamer(ctx, desc, cc, method, opts...)
+		if err != nil {
+			return nil, TranslateError(err)
+		}
+		return &translatingClientStream{ClientStream: cs}, nil
+	}
+}
+
+// translatingClientStream wraps a grpc.ClientStream and passes each error it
+// returns through TranslateError.
+type translatingClientStream struct {
+	googlegrpc.ClientStream
+}
+
+func (s *translatingClientStream) SendMsg(m any) error {
+	return TranslateError(s.ClientStream.SendMsg(m))
+}
+
+func (s *translatingClientStream) RecvMsg(m any) error {
+	return TranslateError(s.ClientStream.RecvMsg(m))
+}
+
+func (s *translatingClientStream) CloseSend() error {
+	return TranslateError(s.ClientStream.CloseSend())
+}
+
+func (s *translatingClientStream) Header() (metadata.MD, error) {
+	md, err := s.ClientStream.Header()
+	return md, TranslateError(err)
 }
