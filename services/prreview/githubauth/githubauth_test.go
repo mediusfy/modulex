@@ -340,6 +340,36 @@ func TestRESTCommenter(t *testing.T) {
 			respBody:   `{"id": 99}`,
 		},
 		{
+			name: "find comment returns matching App-owned ID",
+			call: func(c *RESTCommenter, _ string) error {
+				c.AppID = 123
+				id, err := c.FindComment(context.Background(), "tok", "o", "r", 7, "<!-- marker -->")
+				if err == nil && id != 42 {
+					t.Fatalf("id %d, want 42", id)
+				}
+				return err
+			},
+			wantMethod: http.MethodGet,
+			wantPath:   "/repos/o/r/issues/7/comments",
+			respStatus: http.StatusOK,
+			respBody:   `[{"id": 10, "body": "unrelated"}, {"id": 42, "body": "review\n<!-- marker -->", "performed_via_github_app": {"id": 123}}, {"id": 55, "body": "spoof\n<!-- marker -->", "performed_via_github_app": {"id": 999}}]`,
+		},
+		{
+			name: "find comment ignores spoofed marker without App ownership",
+			call: func(c *RESTCommenter, _ string) error {
+				c.AppID = 123
+				id, err := c.FindComment(context.Background(), "tok", "o", "r", 7, "<!-- marker -->")
+				if err == nil && id != 0 {
+					t.Fatalf("id %d, want 0", id)
+				}
+				return err
+			},
+			wantMethod: http.MethodGet,
+			wantPath:   "/repos/o/r/issues/7/comments",
+			respStatus: http.StatusOK,
+			respBody:   `[{"id": 10, "body": "user <!-- marker -->"}, {"id": 11, "body": "other app <!-- marker -->", "performed_via_github_app": {"id": 999}}]`,
+		},
+		{
 			name: "GitHub failure surfaces",
 			call: func(c *RESTCommenter, _ string) error {
 				_, err := c.CreateComment(context.Background(), "tok", "o", "r", 7, "hello")
@@ -372,4 +402,60 @@ func TestRESTCommenter(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRESTCommenter_FindComment_PaginationAndZeroAppID(t *testing.T) {
+	t.Run("zero AppID never adopts a comment", func(t *testing.T) {
+		c := &RESTCommenter{BaseURL: "http://unused", HTTP: http.DefaultClient}
+		id, err := c.FindComment(context.Background(), "tok", "o", "r", 7, "<!-- marker -->")
+		if err != nil || id != 0 {
+			t.Fatalf("got (%d, %v), want (0, nil)", id, err)
+		}
+	})
+
+	t.Run("follows Link rel=next across pages", func(t *testing.T) {
+		var srv *httptest.Server
+		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("page") == "2" {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`[{"id": 200, "body": "page2 <!-- marker -->", "performed_via_github_app": {"id": 123}}]`))
+				return
+			}
+			w.Header().Set("Link", `<`+srv.URL+`/repos/o/r/issues/7/comments?per_page=100&page=2>; rel="next"`)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`[{"id": 100, "body": "page1 <!-- marker -->", "performed_via_github_app": {"id": 123}}]`))
+		}))
+		defer srv.Close()
+
+		c := &RESTCommenter{BaseURL: srv.URL, HTTP: srv.Client(), AppID: 123}
+		id, err := c.FindComment(context.Background(), "tok", "o", "r", 7, "<!-- marker -->")
+		if err != nil || id != 200 {
+			t.Fatalf("got (%d, %v), want (200, nil)", id, err)
+		}
+	})
+
+	t.Run("ignores off-origin Link rel=next", func(t *testing.T) {
+		var offOriginHit bool
+		evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			offOriginHit = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer evil.Close()
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Link", `<`+evil.URL+`/steal-token>; rel="next"`)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`[{"id": 100, "body": "page1 <!-- marker -->", "performed_via_github_app": {"id": 123}}]`))
+		}))
+		defer srv.Close()
+
+		c := &RESTCommenter{BaseURL: srv.URL, HTTP: srv.Client(), AppID: 123}
+		id, err := c.FindComment(context.Background(), "tok", "o", "r", 7, "<!-- marker -->")
+		if err != nil || id != 100 {
+			t.Fatalf("got (%d, %v), want (100, nil)", id, err)
+		}
+		if offOriginHit {
+			t.Fatal("off-origin Link rel=next was followed")
+		}
+	})
 }

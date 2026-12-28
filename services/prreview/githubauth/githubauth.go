@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/mediusfy/modulex/apperrors"
@@ -207,10 +209,15 @@ func (a *AppAuth) InstallationToken(ctx context.Context, installationID int64, o
 
 // RESTCommenter posts and updates the App's single review comment on a PR
 // over the GitHub REST API (ADR-0035 "update its existing PR comment instead
-// of posting a duplicate"). It satisfies worker.Commenter and worker.PRReader.
+// of posting a duplicate"). It satisfies worker.Commenter, worker.CommentFinder,
+// and worker.PRReader.
 type RESTCommenter struct {
 	BaseURL string
 	HTTP    *http.Client
+	// AppID is the GitHub App's numeric ID. FindComment only adopts comments
+	// whose performed_via_github_app.id matches AppID; when AppID <= 0,
+	// FindComment returns 0 without adopting any comment.
+	AppID int64
 }
 
 func (c *RESTCommenter) CreateComment(ctx context.Context, token, owner, repo string, prNumber int, body string) (int64, error) {
@@ -241,6 +248,97 @@ func (c *RESTCommenter) UpdateComment(ctx context.Context, token, owner, repo st
 		return fmt.Errorf("updating comment %d: %w %d: %s", commentID, ErrGitHubStatus, status, respBody)
 	}
 	return nil
+}
+
+const maxCommentPages = 20
+
+// FindComment returns the ID of the newest issue comment on the PR authored by
+// c.AppID whose body contains marker, or 0 if none matches (or c.AppID <= 0).
+func (c *RESTCommenter) FindComment(ctx context.Context, token, owner, repo string, prNumber int, marker string) (int64, error) {
+	if c.AppID <= 0 {
+		return 0, nil
+	}
+	nextURL := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments?per_page=100", c.BaseURL, owner, repo, prNumber)
+	var matchedID int64
+	for page := 0; page < maxCommentPages && nextURL != ""; page++ {
+		comments, linkNext, err := c.fetchCommentPage(ctx, token, nextURL)
+		if err != nil {
+			return 0, err
+		}
+		for _, cm := range comments {
+			if cm.PerformedViaGitHubApp != nil && cm.PerformedViaGitHubApp.ID == c.AppID && strings.Contains(cm.Body, marker) {
+				matchedID = cm.ID
+			}
+		}
+		nextURL = ""
+		if candidate := linkNext; candidate != "" && sameOrigin(c.BaseURL, candidate) {
+			nextURL = candidate
+		}
+	}
+	return matchedID, nil
+}
+
+func sameOrigin(baseRaw, nextRaw string) bool {
+	base, err := url.Parse(baseRaw)
+	if err != nil {
+		return false
+	}
+	next, err := url.Parse(nextRaw)
+	if err != nil {
+		return false
+	}
+	return base.Scheme != "" && base.Host != "" &&
+		strings.EqualFold(base.Scheme, next.Scheme) &&
+		strings.EqualFold(base.Host, next.Host)
+}
+
+type issueComment struct {
+	ID                    int64  `json:"id"`
+	Body                  string `json:"body"`
+	PerformedViaGitHubApp *struct {
+		ID int64 `json:"id"`
+	} `json:"performed_via_github_app"`
+}
+
+func (c *RESTCommenter) fetchCommentPage(ctx context.Context, token, pageURL string) ([]issueComment, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, "", fmt.Errorf("reading comments response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("listing comments: %w %d: %s", ErrGitHubStatus, resp.StatusCode, respBody)
+	}
+	var comments []issueComment
+	if err := json.Unmarshal(respBody, &comments); err != nil {
+		return nil, "", fmt.Errorf("list-comments response %w: %w", ErrMalformedResponse, err)
+	}
+	return comments, parseNextLink(resp.Header.Get("Link")), nil
+}
+
+func parseNextLink(header string) string {
+	for part := range strings.SplitSeq(header, ",") {
+		part = strings.TrimSpace(part)
+		if !strings.Contains(part, `rel="next"`) {
+			continue
+		}
+		start := strings.IndexByte(part, '<')
+		end := strings.IndexByte(part, '>')
+		if start >= 0 && end > start+1 {
+			return part[start+1 : end]
+		}
+	}
+	return ""
 }
 
 func (c *RESTCommenter) do(ctx context.Context, method, url, token, commentBody string) ([]byte, int, error) {

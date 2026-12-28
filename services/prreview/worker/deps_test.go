@@ -25,9 +25,10 @@ var (
 	_ Enqueuer = (*queue.CloudTasks)(nil)
 	_ Enqueuer = (*queue.NATS)(nil)
 
-	_ TokenMinter = (*githubauth.AppAuth)(nil)
-	_ Commenter   = (*githubauth.RESTCommenter)(nil)
-	_ PRReader    = (*githubauth.RESTCommenter)(nil)
+	_ TokenMinter   = (*githubauth.AppAuth)(nil)
+	_ Commenter     = (*githubauth.RESTCommenter)(nil)
+	_ CommentFinder = (*githubauth.RESTCommenter)(nil)
+	_ PRReader      = (*githubauth.RESTCommenter)(nil)
 
 	_ Fetcher  = engine.GitFetcher{}
 	_ Reviewer = engine.Modulex{}

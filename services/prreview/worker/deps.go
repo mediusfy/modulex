@@ -57,6 +57,14 @@ type Commenter interface {
 	UpdateComment(ctx context.Context, token, owner, repo string, commentID int64, body string) error
 }
 
+// CommentFinder is optionally implemented by a Commenter that can locate an
+// existing App-owned comment containing marker on a PR, so ensureComment can
+// recover its ID after a crash before persistence instead of posting a
+// duplicate.
+type CommentFinder interface {
+	FindComment(ctx context.Context, token, owner, repo string, prNumber int, marker string) (int64, error)
+}
+
 // PRReader resolves a PR's current head SHA — the authoritative ordering
 // source the lease state machine lacks (Cloud Tasks deliveries are
 // unordered, so the worker re-anchors its target on GitHub's answer).
