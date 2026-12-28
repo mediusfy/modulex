@@ -314,6 +314,17 @@ func TestPlanFor_NestedModulePathsUseModuleLocalCommands(t *testing.T) {
 		{name: "kafka go.mod", path: "kafka/go.mod", wantDir: "kafka"},
 		{name: "connect go file", path: "connect/errors.go", wantDir: "connect"},
 		{name: "connect go.mod", path: "connect/go.mod", wantDir: "connect"},
+		{name: "nats go file", path: "nats/nats.go", wantDir: "nats"},
+		{name: "nats go.mod", path: "nats/go.mod", wantDir: "nats"},
+		{name: "rabbitmq go file", path: "rabbitmq/rabbitmq.go", wantDir: "rabbitmq"},
+		{name: "rabbitmq go.mod", path: "rabbitmq/go.mod", wantDir: "rabbitmq"},
+		{name: "watermill go file", path: "watermill/watermill.go", wantDir: "watermill"},
+		{name: "watermill go.mod", path: "watermill/go.mod", wantDir: "watermill"},
+		{name: "grpc go file", path: "grpc/server.go", wantDir: "grpc"},
+		{name: "grpc go.mod", path: "grpc/go.mod", wantDir: "grpc"},
+		{name: "hexagonal go file", path: "examples/hexagonal/main.go", wantDir: "examples/hexagonal"},
+		{name: "deployment go file", path: "examples/deployment/monolith/main.go", wantDir: "examples/deployment"},
+		{name: "integration go file", path: "integration/entrypoints_test.go", wantDir: "integration"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
