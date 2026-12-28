@@ -51,6 +51,12 @@ const (
 	// ErrConsumerNameRequired is returned by SubscribeDurable when opts do
 	// not include modulex.WithConsumerName.
 	ErrConsumerNameRequired apperrors.Error = "kafka: SubscribeDurable requires modulex.WithConsumerName"
+	// ErrClientCreate is returned when constructing a franz-go client fails.
+	ErrClientCreate apperrors.Error = "kafka: create client failed"
+	// ErrPublishFailed is returned when producing a record to Kafka fails.
+	ErrPublishFailed apperrors.Error = "kafka: publish failed"
+	// ErrOffsetCommit is returned when committing consumer offsets fails.
+	ErrOffsetCommit apperrors.Error = "kafka: commit offsets failed"
 )
 
 // Header keys added to a record republished to a dead-letter topic.
@@ -231,7 +237,7 @@ func NewEventBus(seeds []string, opts ...Option) (*EventBus, error) {
 	}
 	producer, err := e.newClient()
 	if err != nil {
-		return nil, fmt.Errorf("kafka: create producer client: %w", err)
+		return nil, fmt.Errorf("%w (producer): %w", ErrClientCreate, err)
 	}
 	if group, _ := producer.OptValue(kgo.ConsumerGroup).(string); group != "" {
 		producer.Close()
@@ -285,7 +291,7 @@ func (e *EventBus) PublishWithKey(ctx context.Context, topic string, key, payloa
 	rec := &kgo.Record{Topic: topic, Key: key, Value: payload}
 	otel.GetTextMapPropagator().Inject(ctx, (*headerCarrier)(rec))
 	if err := e.producer.ProduceSync(ctx, rec).FirstErr(); err != nil {
-		return fmt.Errorf("kafka: publish to %q: %w", topic, err)
+		return fmt.Errorf("%w to %q: %w", ErrPublishFailed, topic, err)
 	}
 	return nil
 }
@@ -339,7 +345,7 @@ func (e *EventBus) subscribeBroadcast(ctx context.Context, topic string, handler
 		kgo.ConsumeResetOffset(kgo.NewOffset().AfterMilli(time.Now().UnixMilli())),
 	)
 	if err != nil {
-		return fmt.Errorf("kafka: create consumer client for %q: %w", topic, err)
+		return fmt.Errorf("%w (consumer for %q): %w", ErrClientCreate, topic, err)
 	}
 	attrs := []slog.Attr{slog.String(logKeyTopic, topic)}
 	return e.start(ctx, cl, attrs, func(loopCtx, handlerCtx context.Context) {
@@ -433,7 +439,7 @@ func (e *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 		}),
 	)
 	if err != nil {
-		return fmt.Errorf("kafka: create consumer client for %q: %w", topic, err)
+		return fmt.Errorf("%w (consumer for %q): %w", ErrClientCreate, topic, err)
 	}
 	attrs := []slog.Attr{slog.String(logKeyTopic, topic), slog.String(logKeyGroup, o.ConsumerName)}
 	return e.start(ctx, cl, attrs, func(loopCtx, handlerCtx context.Context) {
@@ -447,7 +453,7 @@ func (e *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 				slog.String(logKeyGroup, o.ConsumerName),
 				slog.Any(logKeyError, err),
 			)
-			return fmt.Errorf("kafka: commit offsets of %q for group %q: %w", topic, o.ConsumerName, err)
+			return fmt.Errorf("%w of %q for group %q: %w", ErrOffsetCommit, topic, o.ConsumerName, err)
 		}
 		return nil
 	})

@@ -35,6 +35,16 @@ const ErrJetStreamSubscribeUnsupported apperrors.Error = "nats: JetStreamEventBu
 // without modulex.WithConsumerName (or with an empty/whitespace-only name).
 const ErrDurableConsumerNameRequired apperrors.Error = "nats: SubscribeDurable requires a non-empty ConsumerName"
 
+// JetStream publish and consumer setup errors.
+const (
+	// ErrPublishFailed is returned when publishing to a JetStream subject fails.
+	ErrPublishFailed apperrors.Error = "nats: jetstream publish failed"
+	// ErrStreamLookup is returned when resolving the JetStream stream for a subject fails.
+	ErrStreamLookup apperrors.Error = "nats: stream lookup failed"
+	// ErrConsumerSetup is returned when creating, inspecting, or updating a durable consumer fails.
+	ErrConsumerSetup apperrors.Error = "nats: durable consumer setup failed"
+)
+
 const (
 	// logKeyConsumer is the structured log key for a durable consumer name.
 	logKeyConsumer = "consumer_name"
@@ -252,7 +262,7 @@ func (j *JetStreamEventBus) Publish(ctx context.Context, topic string, payload [
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(msg.Header))
 
 	if _, err := j.js.PublishMsg(msg, nats.Context(ctx)); err != nil {
-		return fmt.Errorf("failed to publish to jetstream subject %q: %w", topic, err)
+		return fmt.Errorf("%w for subject %q: %w", ErrPublishFailed, topic, err)
 	}
 	return nil
 }
@@ -384,7 +394,7 @@ func (j *JetStreamEventBus) subscribeDurable(ctx context.Context, topic string, 
 
 	sub, err := j.js.PullSubscribe(topic, o.ConsumerName, subOpts...)
 	if err != nil {
-		return fmt.Errorf("failed to create durable consumer %q for %q: %w", o.ConsumerName, topic, err)
+		return fmt.Errorf("%w: pull subscribe %q for %q: %w", ErrConsumerSetup, o.ConsumerName, topic, err)
 	}
 
 	subCtx, cancel := context.WithCancel(ctx)
@@ -450,16 +460,16 @@ func (j *JetStreamEventBus) ensureDurableConsumer(ctx context.Context, topic, co
 
 	stream, err := j.js.StreamNameBySubject(topic, nats.Context(ctx))
 	if err != nil {
-		return deliverPolicy, "", fmt.Errorf("failed to resolve stream for subject %q: %w", topic, err)
+		return deliverPolicy, "", fmt.Errorf("%w for subject %q: %w", ErrStreamLookup, topic, err)
 	}
 
 	info, err := j.js.ConsumerInfo(stream, consumerName, nats.Context(ctx))
 	if err != nil {
 		if !errors.Is(err, nats.ErrConsumerNotFound) {
-			return deliverPolicy, "", fmt.Errorf("failed to look up durable consumer %q on stream %q: %w", consumerName, stream, err)
+			return deliverPolicy, "", fmt.Errorf("%w: look up %q on stream %q: %w", ErrConsumerSetup, consumerName, stream, err)
 		}
 		if _, err := j.js.AddConsumer(stream, cfg, nats.Context(ctx)); err != nil {
-			return deliverPolicy, "", fmt.Errorf("failed to create durable consumer %q on stream %q: %w", consumerName, stream, err)
+			return deliverPolicy, "", fmt.Errorf("%w: create %q on stream %q: %w", ErrConsumerSetup, consumerName, stream, err)
 		}
 		return deliverPolicy, stream, nil
 	}
@@ -490,7 +500,7 @@ func (j *JetStreamEventBus) ensureDurableConsumer(ctx context.Context, topic, co
 	// in line so this subscription's AckWait/MaxDeliver/DeliverPolicy take
 	// effect rather than silently using whatever the first deploy created.
 	if _, err := j.js.UpdateConsumer(stream, cfg, nats.Context(ctx)); err != nil {
-		return cfg.DeliverPolicy, "", fmt.Errorf("failed to update durable consumer %q on stream %q: %w", consumerName, stream, err)
+		return cfg.DeliverPolicy, "", fmt.Errorf("%w: update %q on stream %q: %w", ErrConsumerSetup, consumerName, stream, err)
 	}
 	return cfg.DeliverPolicy, stream, nil
 }
@@ -524,6 +534,18 @@ func durableConsumerConfigMatches(existing, desired *nats.ConsumerConfig) bool {
 func (j *JetStreamEventBus) durableConsumeLoop(ctx context.Context, stream, topic, consumerName string, sub *nats.Subscription, handler modulex.DurableHandler) {
 	defer j.durableWG.Done()
 
+	j.runDurableFetchLoop(ctx, stream, topic, consumerName, sub, func(msgs []*nats.Msg) bool {
+		return j.handleDurableBatch(ctx, topic, consumerName, msgs, handler)
+	})
+}
+
+// runDurableFetchLoop is the shared pull/backoff loop behind both
+// durableConsumeLoop and concurrentDurableConsumeLoop. It fetches a batch
+// bounded by durableFetchWait, resets or advances backoff via
+// handleDurableFetchError, and hands each non-empty batch to handleBatch
+// until handleBatch returns false, ctx is cancelled, or a terminal fetch
+// error occurs.
+func (j *JetStreamEventBus) runDurableFetchLoop(ctx context.Context, stream, topic, consumerName string, sub *nats.Subscription, handleBatch func([]*nats.Msg) bool) {
 	backoff := initialDurableFetchBackoff
 
 	for ctx.Err() == nil {
@@ -543,7 +565,7 @@ func (j *JetStreamEventBus) durableConsumeLoop(ctx context.Context, stream, topi
 		}
 		backoff = initialDurableFetchBackoff
 
-		if !j.handleDurableBatch(ctx, topic, consumerName, msgs, handler) {
+		if !handleBatch(msgs) {
 			return
 		}
 	}

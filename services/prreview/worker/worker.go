@@ -29,9 +29,17 @@ import (
 	"github.com/mediusfy/modulex/services/prreview/webhook"
 )
 
-// errCommentConflict marks a PR comment that another attempt took over or
-// moved while this one was writing it.
-const errCommentConflict apperrors.Error = "comment conflict"
+// Worker sentinel errors.
+const (
+	// errCommentConflict marks a PR comment that another attempt took over or
+	// moved while this one was writing it.
+	errCommentConflict apperrors.Error = "comment conflict"
+	errLease           apperrors.Error = "lease"
+	errGitHub          apperrors.Error = "github"
+	errStore           apperrors.Error = "store"
+	errEngine          apperrors.Error = "review engine"
+	errGit             apperrors.Error = "git"
+)
 
 // Structured-log attribute keys.
 const (
@@ -123,7 +131,7 @@ func (w *Worker) handle(ctx context.Context, req webhook.ReviewRequest, followHe
 		return j2
 	})
 	if err != nil {
-		return fmt.Errorf("acquiring lease for %s: %w", key, err)
+		return fmt.Errorf("%w: acquiring lease for %s: %w", errLease, key, err)
 	}
 	if action == store.ActionDone {
 		return w.handleReviewedHead(ctx, key, req, followHead)
@@ -153,7 +161,7 @@ func (w *Worker) handleReviewedHead(ctx context.Context, key store.JobKey, req w
 		case err != nil:
 			// Without the true head this may be the last task able to
 			// reach a newer one: fail it so the queue retries it.
-			return fmt.Errorf("checking PR head for already-reviewed task %s: %w", key, err)
+			return fmt.Errorf("%w: checking PR head for already-reviewed task %s: %w", errGitHub, key, err)
 		case head != "" && head != req.HeadSHA:
 			w.Log.InfoContext(ctx, "task head already reviewed; following PR head", logKeyJob, key.String(), logKeySHA, req.HeadSHA, logKeyHead, head)
 			next := req
@@ -168,7 +176,7 @@ func (w *Worker) handleReviewedHead(ctx context.Context, key store.JobKey, req w
 func (w *Worker) currentHead(ctx context.Context, req webhook.ReviewRequest) (string, error) {
 	token, err := w.Tokens.InstallationToken(ctx, req.InstallationID, req.Owner, req.Repo)
 	if err != nil {
-		return "", fmt.Errorf("minting installation token: %w", err)
+		return "", fmt.Errorf("%w: minting installation token: %w", errGitHub, err)
 	}
 	return w.PRs.PRHead(ctx, token, req.Owner, req.Repo, req.PRNumber)
 }
@@ -176,7 +184,7 @@ func (w *Worker) currentHead(ctx context.Context, req webhook.ReviewRequest) (st
 func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, reviewedSHA, owner string) error {
 	token, err := w.Tokens.InstallationToken(ctx, req.InstallationID, req.Owner, req.Repo)
 	if err != nil {
-		return fmt.Errorf("minting installation token: %w", err)
+		return fmt.Errorf("%w: minting installation token: %w", errGitHub, err)
 	}
 
 	reviewedSHA, err = w.reanchorTarget(ctx, key, req, token, reviewedSHA, owner)
@@ -201,7 +209,7 @@ func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.R
 
 	dir, cleanup, err := w.Fetcher.Fetch(ctx, req.CloneURL, token, req.BaseRef, reviewedSHA)
 	if err != nil {
-		return fmt.Errorf("fetching checkout: %w", err)
+		return fmt.Errorf("%w: fetching checkout: %w", errGit, err)
 	}
 	defer cleanup()
 	w.populateCheckoutMeta(ctx, dir, r)
@@ -211,7 +219,7 @@ func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.R
 	progress()
 	r.checks, err = w.Reviewer.Review(ctx, dir, engine.BaseRefName, "HEAD")
 	if err != nil {
-		return fmt.Errorf("running engine: %w", err)
+		return fmt.Errorf("%w: running engine: %w", errEngine, err)
 	}
 	r.stage = "Preparing the review summary"
 	r.evidence = w.evidenceSnapshot(ctx, req, reviewedSHA)
@@ -281,7 +289,7 @@ func (w *Worker) reanchorTarget(ctx context.Context, key store.JobKey, req webho
 		}
 		return j
 	}); err != nil {
-		return head, fmt.Errorf("re-anchoring target for %s: %w", key, err)
+		return head, fmt.Errorf("%w: re-anchoring target for %s: %w", errGitHub, key, err)
 	}
 	return head, nil
 }
@@ -337,7 +345,7 @@ func (w *Worker) postComment(ctx context.Context, p *publication, token string, 
 	p.delivered = false
 	current, err := w.Jobs.Get(ctx, p.key)
 	if err != nil {
-		return fmt.Errorf("checking comment lease: %w", err)
+		return fmt.Errorf("%w: checking comment lease: %w", errLease, err)
 	}
 	if current.LeaseOwner != p.owner {
 		return nil
@@ -346,7 +354,7 @@ func (w *Worker) postComment(ctx context.Context, p *publication, token string, 
 	ctx, cancel := context.WithDeadline(ctx, current.LeaseExpiry)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("comment lease unavailable: %w", err)
+		return fmt.Errorf("%w: comment lease unavailable: %w", errLease, err)
 	}
 	if !p.final && current.LastReviewedSHA == p.sha && current.CommentID != 0 {
 		return nil
@@ -393,7 +401,7 @@ func (w *Worker) ensureComment(ctx context.Context, p *publication, token, body 
 	if !existing {
 		id, err := w.Comments.CreateComment(ctx, token, p.key.Owner, p.key.Repo, p.key.PRNumber, body)
 		if err != nil {
-			return fmt.Errorf("creating comment: %w", err)
+			return fmt.Errorf("%w: creating comment: %w", errGitHub, err)
 		}
 		p.createdID = id
 	}
@@ -404,7 +412,7 @@ func (w *Worker) ensureComment(ctx context.Context, p *publication, token, body 
 		return j
 	})
 	if err != nil {
-		return fmt.Errorf("persisting comment id: %w", err)
+		return fmt.Errorf("%w: persisting comment id: %w", errStore, err)
 	}
 	if current.CommentID != p.createdID || current.LeaseOwner != p.owner {
 		return fmt.Errorf("%w: ownership changed for %s", errCommentConflict, p.key)
@@ -414,7 +422,7 @@ func (w *Worker) ensureComment(ctx context.Context, p *publication, token, body 
 			return fmt.Errorf("%w: target changed while recovering comment for %s", errCommentConflict, p.key)
 		}
 		if err := w.Comments.UpdateComment(ctx, token, p.key.Owner, p.key.Repo, p.createdID, body); err != nil {
-			return fmt.Errorf("recovering comment: %w", err)
+			return fmt.Errorf("%w: recovering comment: %w", errGitHub, err)
 		}
 	}
 	return nil
@@ -424,12 +432,12 @@ func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, token, body st
 	w.Log.WarnContext(ctx, "retrying comment update", logKeyError, cause)
 	select {
 	case <-ctx.Done():
-		return false, fmt.Errorf("updating comment: %w", ctx.Err())
+		return false, fmt.Errorf("%w: updating comment: %w", errGitHub, ctx.Err())
 	case <-time.After(time.Second):
 	}
 	current, err := w.Jobs.Get(ctx, key)
 	if err != nil {
-		return false, fmt.Errorf("checking lease before comment retry: %w", err)
+		return false, fmt.Errorf("%w: checking lease before comment retry: %w", errLease, err)
 	}
 	if current.LeaseOwner != previous.LeaseOwner || current.TargetSHA != previous.TargetSHA {
 		// CompleteDecision checks ownership again and only meters the current target.
@@ -440,7 +448,7 @@ func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, token, body st
 		return false, fmt.Errorf("%w: identity changed during retry for %s", errCommentConflict, key)
 	}
 	if err := w.Comments.UpdateComment(ctx, token, key.Owner, key.Repo, current.CommentID, body); err != nil {
-		return false, fmt.Errorf("retrying comment update: %w", err)
+		return false, fmt.Errorf("%w: retrying comment update: %w", errGitHub, err)
 	}
 	return true, nil
 }
@@ -459,7 +467,7 @@ func (w *Worker) complete(ctx context.Context, p *publication, req webhook.Revie
 		outcome = o
 		return j2
 	}); err != nil {
-		return fmt.Errorf("completing job %s: %w", key, err)
+		return fmt.Errorf("%w: completing job %s: %w", errStore, key, err)
 	}
 
 	if outcome.Post {
@@ -473,7 +481,7 @@ func (w *Worker) complete(ctx context.Context, p *publication, req webhook.Revie
 		follow.HeadSHA = outcome.FollowUpSHA
 		follow.DeliveryID = req.DeliveryID + "+followup"
 		if err := w.Queue.Enqueue(ctx, follow); err != nil {
-			return fmt.Errorf("enqueueing follow-up for %s: %w", key, err)
+			return fmt.Errorf("%w: enqueueing follow-up for %s: %w", errStore, key, err)
 		}
 		w.Log.InfoContext(ctx, "target moved during review; follow-up enqueued", logKeyJob, key.String(), logKeySHA, outcome.FollowUpSHA)
 	}

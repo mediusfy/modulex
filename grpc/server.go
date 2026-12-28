@@ -21,6 +21,10 @@ const (
 	ErrNilListener    apperrors.Error = "grpc: listener must not be nil"
 	ErrAlreadyStarted apperrors.Error = "grpc: Start called more than once"
 	ErrStartAfterStop apperrors.Error = "grpc: Start called after Stop"
+	// ErrShutdownTimeout is returned when Stop exceeds its shutdown deadline.
+	ErrShutdownTimeout apperrors.Error = "grpc: graceful shutdown did not complete before the deadline, forced stop"
+	// ErrServeFailed is returned when the underlying gRPC server exits with an error.
+	ErrServeFailed apperrors.Error = "grpc: server exited with error"
 )
 
 // DefaultShutdownTimeout bounds how long Stop waits for
@@ -254,10 +258,10 @@ func (s *Server) stop(ctx context.Context) error {
 	if forced {
 		s.logger.WarnContext(ctx, "grpc: graceful shutdown did not complete in time, forced stop",
 			slog.Duration(logKeyTimeout, s.shutdownTimeout))
-		return fmt.Errorf("grpc: graceful shutdown did not complete before the deadline, forced stop: %w", shutdownCtx.Err())
+		return fmt.Errorf("%w: %w", ErrShutdownTimeout, shutdownCtx.Err())
 	}
 	if serveErr != nil {
-		return fmt.Errorf("grpc: server exited with error: %w", serveErr)
+		return fmt.Errorf("%w: %w", ErrServeFailed, serveErr)
 	}
 	return nil
 }

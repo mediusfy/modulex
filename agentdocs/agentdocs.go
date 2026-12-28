@@ -286,11 +286,11 @@ const docTemplateText = `{{.GeneratedComment}}
 {{.FooterComment}}
 `
 
-// docTemplate is parsed once at package init from the constant template
-// text above; template.Must panics only if docTemplateText itself is
-// malformed, which is a compile-time-discoverable programmer error, not a
-// runtime condition callers of Generate can trigger.
-var docTemplate = template.Must(template.New("agentdoc").Parse(docTemplateText))
+// parseDocTemplate parses the shared document template from the constant
+// template text above.
+func parseDocTemplate() (*template.Template, error) {
+	return template.New("agentdoc").Parse(docTemplateText)
+}
 
 // Generate renders c as target's provider-specific agent instruction
 // document. It returns an error if target is not one of the package's
@@ -303,10 +303,15 @@ func Generate(c contract.Contract, target Target) (string, error) {
 		return "", err
 	}
 
+	docTmpl, err := parseDocTemplate()
+	if err != nil {
+		return "", fmt.Errorf("agentdocs: parse template: %w", err)
+	}
+
 	data := buildRenderData(&c, framing)
 
 	var buf bytes.Buffer
-	if err := docTemplate.Execute(&buf, data); err != nil {
+	if err := docTmpl.Execute(&buf, data); err != nil {
 		return "", fmt.Errorf("agentdocs: render %s: %w", target, err)
 	}
 	return buf.String(), nil

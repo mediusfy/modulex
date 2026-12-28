@@ -193,7 +193,7 @@ func ConnectJetStream() (*nats.Conn, nats.JetStreamContext, error) {
 		return nil, nil, fmt.Errorf("nats jetstream: %w", err)
 	}
 	stream := EnvOr("NATS_STREAM", "PRREVIEW_REVIEWS")
-	if err := queue.EnsureStream(js, stream, queue.ReviewsStreamSubjects...); err != nil {
+	if err := queue.EnsureStream(js, stream, queue.ReviewsStreamSubjects()...); err != nil {
 		conn.Close()
 		return nil, nil, fmt.Errorf("nats ensure stream: %w", err)
 	}

@@ -54,7 +54,10 @@ const (
 //go:embed templates/*.tmpl
 var templatesFS embed.FS
 
-var tmpl = template.Must(template.ParseFS(templatesFS, "templates/*.tmpl"))
+// parseTemplates parses the embedded scaffold templates.
+func parseTemplates() (*template.Template, error) {
+	return template.ParseFS(templatesFS, "templates/*.tmpl")
+}
 
 // Data is the set of values every template can reference. It is fully
 // resolved by Generate before any template executes, so template files
@@ -121,16 +124,18 @@ type fileSpec struct {
 	relPath  string
 }
 
-var fileSpecs = []fileSpec{
-	{"domain.go.tmpl", "domain/{{.PkgName}}.go"},
-	{"ports_repo.go.tmpl", "ports/repo.go"},
-	{"ports_service.go.tmpl", "ports/service.go"},
-	{"service.go.tmpl", "service/service.go"},
-	{"service_test.go.tmpl", "service/service_test.go"},
-	{"adapters_inmemory_repo.go.tmpl", "adapters/inmemory_repo.go"},
-	{"module.go.tmpl", "module.go"},
-	{"module_test.go.tmpl", "module_test.go"},
-	{"README.md.tmpl", "README.md"},
+func scaffoldFileSpecs() []fileSpec {
+	return []fileSpec{
+		{"domain.go.tmpl", "domain/{{.PkgName}}.go"},
+		{"ports_repo.go.tmpl", "ports/repo.go"},
+		{"ports_service.go.tmpl", "ports/service.go"},
+		{"service.go.tmpl", "service/service.go"},
+		{"service_test.go.tmpl", "service/service_test.go"},
+		{"adapters_inmemory_repo.go.tmpl", "adapters/inmemory_repo.go"},
+		{"module.go.tmpl", "module.go"},
+		{"module_test.go.tmpl", "module_test.go"},
+		{"README.md.tmpl", "README.md"},
+	}
 }
 
 // Generate renders the domain/ports/service/adapters/module.go layout for
@@ -171,15 +176,20 @@ func Generate(cfg Config) (*Result, error) {
 		AdaptersImport: rootImport + "/adapters",
 	}
 
+	tmpl, err := parseTemplates()
+	if err != nil {
+		return nil, fmt.Errorf("scaffold: parse templates: %w", err)
+	}
+
 	result := &Result{TargetDir: targetDir}
-	for _, spec := range fileSpecs {
+	for _, spec := range scaffoldFileSpecs() {
 		relPath, err := renderPath(spec.relPath, data)
 		if err != nil {
 			return nil, fmt.Errorf("scaffold: resolve path for %s: %w", spec.tmplName, err)
 		}
 		outPath := filepath.Join(targetDir, relPath)
 
-		content, err := renderTemplate(spec.tmplName, data)
+		content, err := renderTemplate(tmpl, spec.tmplName, data)
 		if err != nil {
 			return nil, fmt.Errorf("scaffold: render %s: %w", spec.tmplName, err)
 		}
@@ -245,7 +255,7 @@ func renderPath(relPathTmpl string, data Data) (string, error) {
 // for ".go.tmpl" templates is passed through go/format.Source so the
 // generated files are gofmt-clean regardless of the template's own
 // whitespace.
-func renderTemplate(name string, data Data) ([]byte, error) {
+func renderTemplate(tmpl *template.Template, name string, data Data) ([]byte, error) {
 	var buf bytes.Buffer
 	if err := tmpl.ExecuteTemplate(&buf, name, data); err != nil {
 		return nil, err

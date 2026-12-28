@@ -50,7 +50,7 @@ func newTestJetStream(t *testing.T) (nats.JetStreamContext, string) {
 	}
 
 	stream := fmt.Sprintf("TEST%d", time.Now().UnixNano())
-	if err := EnsureStream(js, stream, ReviewsStreamSubjects...); err != nil {
+	if err := EnsureStream(js, stream, ReviewsStreamSubjects()...); err != nil {
 		t.Fatalf("ensure stream: %v", err)
 	}
 	return js, stream
@@ -67,7 +67,7 @@ func TestEnsureStream(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			js, stream := newTestJetStream(t) // makes the first EnsureStream call
 			for i := 1; i < tt.calls; i++ {
-				if err := EnsureStream(js, stream, ReviewsStreamSubjects...); err != nil {
+				if err := EnsureStream(js, stream, ReviewsStreamSubjects()...); err != nil {
 					t.Fatalf("EnsureStream call %d: %v", i+1, err)
 				}
 			}

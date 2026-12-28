@@ -17,7 +17,10 @@ import (
 
 // errInvalidVerification marks verification evidence that could not be
 // fetched or did not validate.
-const errInvalidVerification apperrors.Error = "invalid verification"
+const (
+	errInvalidVerification apperrors.Error = "invalid verification"
+	errVerificationRequest apperrors.Error = "verification request"
+)
 
 type scenario struct {
 	Name, Status, Observed, Definition, Recording string
@@ -58,12 +61,12 @@ func (w *Worker) readEvidence(ctx context.Context, req webhook.ReviewRequest, sh
 	endpoint := strings.TrimSuffix(origin, "/") + "/v1/verification?" + url.Values{"owner": {req.Owner}, "repo": {req.Repo}, "pr": {fmt.Sprint(req.PRNumber)}, "sha": {sha}}.Encode()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, fmt.Errorf("verification request: %w", err)
+		return nil, fmt.Errorf("%w: %w", errVerificationRequest, err)
 	}
 	client := http.Client{Transport: w.EvidenceTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("verification read: %w", err)
+		return nil, fmt.Errorf("%w: read: %w", errVerificationRequest, err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
@@ -76,7 +79,7 @@ func (w *Worker) readEvidence(ctx context.Context, req webhook.ReviewRequest, sh
 	const limit = 32 << 10
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("verification response: %w", err)
+		return nil, fmt.Errorf("%w: response: %w", errInvalidVerification, err)
 	}
 	var v verification
 	if len(data) > limit || json.Unmarshal(data, &v) != nil || v.SHA != sha || len(v.Scenarios) == 0 || len(v.Scenarios) > 20 {

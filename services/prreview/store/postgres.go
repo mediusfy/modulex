@@ -59,7 +59,7 @@ func (p *Postgres) Close() error {
 func NewPostgres(dsn string) (*Postgres, error) {
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("postgres open: %w", err)
+		return nil, fmt.Errorf("%w: postgres open: %w", ErrStoreBackend, err)
 	}
 	return &Postgres{DB: db}, nil
 }
@@ -87,7 +87,7 @@ const (
 // needed even when the underlying row does not exist yet.
 func lockKey(ctx context.Context, tx *sql.Tx, kind advisoryLockKind, id string) error {
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, $2))`, id, int64(kind)); err != nil {
-		return fmt.Errorf("acquiring advisory lock: %w", err)
+		return fmt.Errorf("%w: acquiring advisory lock: %w", ErrStoreBackend, err)
 	}
 	return nil
 }
@@ -159,7 +159,7 @@ func upsertJob(ctx context.Context, tx *sql.Tx, key JobKey, job Job) error {
 func (p *Postgres) Mutate(ctx context.Context, key JobKey, mutate func(Job) Job) (Job, error) {
 	tx, err := p.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return Job{}, fmt.Errorf("postgres mutate %s: %w", key, err)
+		return Job{}, fmt.Errorf("%w: postgres mutate %s: %w", ErrStoreBackend, key, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -169,16 +169,16 @@ func (p *Postgres) Mutate(ctx context.Context, key JobKey, mutate func(Job) Job)
 
 	job, err := getJob(ctx, tx, key)
 	if err != nil {
-		return Job{}, fmt.Errorf("postgres mutate %s: %w", key, err)
+		return Job{}, fmt.Errorf("%w: postgres mutate %s: %w", ErrStoreBackend, key, err)
 	}
 
 	out := mutate(job)
 
 	if err := upsertJob(ctx, tx, key, out); err != nil {
-		return Job{}, fmt.Errorf("postgres mutate %s: %w", key, err)
+		return Job{}, fmt.Errorf("%w: postgres mutate %s: %w", ErrStoreBackend, key, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return Job{}, fmt.Errorf("postgres mutate %s: commit: %w", key, err)
+		return Job{}, fmt.Errorf("%w: postgres mutate %s: commit: %w", ErrStoreBackend, key, err)
 	}
 	return out, nil
 }
@@ -186,7 +186,7 @@ func (p *Postgres) Mutate(ctx context.Context, key JobKey, mutate func(Job) Job)
 func (p *Postgres) Get(ctx context.Context, key JobKey) (Job, error) {
 	job, err := getJob(ctx, p.DB, key)
 	if err != nil {
-		return Job{}, fmt.Errorf("postgres get %s: %w", key, err)
+		return Job{}, fmt.Errorf("%w: postgres get %s: %w", ErrStoreBackend, key, err)
 	}
 	return job, nil
 }
@@ -194,7 +194,7 @@ func (p *Postgres) Get(ctx context.Context, key JobKey) (Job, error) {
 func (p *Postgres) Seen(ctx context.Context, deliveryID string, ttl time.Duration) (bool, error) {
 	tx, err := p.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("postgres dedup %s: %w", deliveryID, err)
+		return false, fmt.Errorf("%w: postgres dedup %s: %w", ErrStoreBackend, deliveryID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -207,7 +207,7 @@ func (p *Postgres) Seen(ctx context.Context, deliveryID string, ttl time.Duratio
 	if err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM prreview_dedup WHERE delivery_id = $1 AND expire_at > $2)`,
 		deliveryID, now).Scan(&seen); err != nil {
-		return false, fmt.Errorf("postgres dedup %s: %w", deliveryID, err)
+		return false, fmt.Errorf("%w: postgres dedup %s: %w", ErrStoreBackend, deliveryID, err)
 	}
 	if seen {
 		return true, tx.Commit()
@@ -217,17 +217,17 @@ func (p *Postgres) Seen(ctx context.Context, deliveryID string, ttl time.Duratio
 		INSERT INTO prreview_dedup (delivery_id, expire_at) VALUES ($1, $2)
 		ON CONFLICT (delivery_id) DO UPDATE SET expire_at = EXCLUDED.expire_at`,
 		deliveryID, now.Add(ttl)); err != nil {
-		return false, fmt.Errorf("postgres dedup %s: %w", deliveryID, err)
+		return false, fmt.Errorf("%w: postgres dedup %s: %w", ErrStoreBackend, deliveryID, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("postgres dedup %s: commit: %w", deliveryID, err)
+		return false, fmt.Errorf("%w: postgres dedup %s: commit: %w", ErrStoreBackend, deliveryID, err)
 	}
 	return false, nil
 }
 
 func (p *Postgres) Forget(ctx context.Context, deliveryID string) error {
 	if _, err := p.DB.ExecContext(ctx, `DELETE FROM prreview_dedup WHERE delivery_id = $1`, deliveryID); err != nil {
-		return fmt.Errorf("postgres dedup forget %s: %w", deliveryID, err)
+		return fmt.Errorf("%w: postgres dedup forget %s: %w", ErrStoreBackend, deliveryID, err)
 	}
 	return nil
 }
@@ -240,7 +240,7 @@ func (p *Postgres) Add(ctx context.Context, installationID int64, reviews, token
 			tokens = prreview_ledger.tokens + EXCLUDED.tokens`,
 		installationID, reviews, tokens)
 	if err != nil {
-		return fmt.Errorf("postgres ledger %d: %w", installationID, err)
+		return fmt.Errorf("%w: postgres ledger %d: %w", ErrStoreBackend, installationID, err)
 	}
 	return nil
 }
@@ -254,7 +254,7 @@ func (p *Postgres) Total(ctx context.Context, installationID int64) (Usage, erro
 		return Usage{}, nil
 	}
 	if err != nil {
-		return Usage{}, fmt.Errorf("postgres ledger %d: %w", installationID, err)
+		return Usage{}, fmt.Errorf("%w: postgres ledger %d: %w", ErrStoreBackend, installationID, err)
 	}
 	return u, nil
 }

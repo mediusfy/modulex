@@ -316,26 +316,24 @@ func Doctor(root string) (DoctorReport, error) {
 		Tools:     repo.Tools,
 	}
 
-	c, err := contract.Load(root)
+	diag, err := contract.Inspect(root)
 	if err != nil {
-		var parseErr *contract.ParseError
-		if errors.As(err, &parseErr) {
-			rep.ContractPresent = true
-			rep.ContractError = fmt.Sprintf("parse: %v", err)
-			return rep, nil
-		}
 		return DoctorReport{}, err
 	}
-	if c == nil {
+	if !diag.Present {
 		return rep, nil
 	}
 	rep.ContractPresent = true
+	if diag.ParseError != nil {
+		rep.ContractError = fmt.Sprintf("parse: %v", diag.ParseError)
+		return rep, nil
+	}
 
-	rep.Projects = len(c.Projects)
-	rep.Commands = len(c.Commands)
-	rep.ProtectedPaths = len(c.ProtectedPaths)
-	if err := c.Validate(); err != nil {
-		rep.ContractError = fmt.Sprintf("validation: %v", err)
+	rep.Projects = len(diag.Contract.Projects)
+	rep.Commands = len(diag.Contract.Commands)
+	rep.ProtectedPaths = len(diag.Contract.ProtectedPaths)
+	if diag.ValidationError != nil {
+		rep.ContractError = fmt.Sprintf("validation: %v", diag.ValidationError)
 	}
 	return rep, nil
 }
