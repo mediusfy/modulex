@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,6 +71,19 @@ func TestRecommendVerification(t *testing.T) {
 				}
 				if !found {
 					t.Errorf("FocusedChecks = %+v, want go -C plugins/alpha test ./...", out.Plan.FocusedChecks)
+				}
+			},
+		},
+		{
+			name: "missing root returns an error",
+			run: func(t *testing.T) {
+				missing := filepath.Join(t.TempDir(), "does-not-exist")
+				_, err := recommendVerification(context.Background(), missing, []string{"httpx/httpx.go"})
+				if err == nil {
+					t.Fatal("recommendVerification() error = nil, want non-nil for missing root")
+				}
+				if !strings.Contains(err.Error(), "recommend_verification:") {
+					t.Errorf("error = %q, want recommend_verification: prefix", err.Error())
 				}
 			},
 		},

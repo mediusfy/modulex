@@ -179,14 +179,26 @@ func TestEventBus_SubscribeWithOptions_ContextCancelStopsPool(t *testing.T) {
 	seeds := newCluster(t)
 	topic := topicName(t)
 	createTopic(t, seeds, topic)
-	eb := newBus(t, seeds)
 
+	eb, err := kafka.NewEventBus(seeds)
+	require.NoError(t, err)
+
+	var count atomic.Int32
 	ctx, cancel := context.WithCancel(context.Background())
 	require.NoError(t, eb.SubscribeWithOptions(ctx, topic, func(context.Context, []byte) error {
+		count.Add(1)
 		return nil
 	}, workerpool.Options{Workers: 2}))
 
+	require.NoError(t, eb.Publish(context.Background(), topic, []byte("before-cancel")))
+	require.Eventually(t, func() bool {
+		return count.Load() == 1
+	}, 5*time.Second, 20*time.Millisecond)
+
 	cancel()
+	require.NoError(t, eb.Publish(context.Background(), topic, []byte("after-cancel")))
+	require.NoError(t, eb.Close(context.Background()))
+	require.Equal(t, int32(1), count.Load())
 }
 
 type syncWriter struct {
