@@ -63,7 +63,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = dedup.Close() }()
+	defer func() {
+		if cerr := dedup.Close(); cerr != nil {
+			log.WarnContext(context.WithoutCancel(ctx), "closing store", bootstrap.LogKeyError, cerr)
+		}
+	}()
 	enqueuer, closeEnqueuer, err := newEnqueuer(ctx, log)
 	if err != nil {
 		return err

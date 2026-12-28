@@ -24,6 +24,7 @@ type Firestore struct {
 	Now    func() time.Time
 }
 
+// Close closes the underlying Firestore client.
 func (f *Firestore) Close() error {
 	if f.Client != nil {
 		return f.Client.Close()
