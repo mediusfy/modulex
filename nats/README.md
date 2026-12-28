@@ -66,6 +66,7 @@ err = eb.SubscribeDurable(ctx, "orders.created",
 
 - `Subscribe` returns `ErrJetStreamSubscribeUnsupported`; use `nats.EventBus`
   for fire-and-forget subscriptions or `SubscribeDurable` for durable ones.
+- `JetStreamEventBus` does not implement `PublishBatch` (`modulex.BatchPublisher`).
 - `SubscribeDurable` creates or resumes a JetStream pull consumer named by
   `WithConsumerName` (required; `ErrDurableConsumerNameRequired` if empty) and
   processes each fetched batch in order before fetching the next.
