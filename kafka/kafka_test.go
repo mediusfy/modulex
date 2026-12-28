@@ -909,5 +909,5 @@ func TestSubscribeDurableReplayNewPreservesWaitingOffsetOnRebalance(t *testing.T
 	case <-time.After(10 * time.Second):
 		t.Fatal("second ReplayNew consumer skipped the waiting record after rebalance")
 	}
-	_ = firstCalls.Load()
+	require.GreaterOrEqual(t, firstCalls.Load(), int32(1))
 }
