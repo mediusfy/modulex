@@ -46,6 +46,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `app.WithModuleFactory` registers a factory `func(*modulex.Manager) ([]modulex.Module, error)`
+  that constructs modules from the initialized `*modulex.Manager` after
+  `WithSetup` runs and before `InitModules`.
+
+- `httpx.NewServerModule` builds a lifecycle-managed HTTP server module
+  directly from `*modulex.Manager` (with `WithDependsOn`,
+  `WithReadHeaderTimeout`, and `WithServerConfig`), eliminating placeholder
+  `&http.Server{}` pointers.
+
+- `httpx` REST/JSON helpers: `WriteJSON`, `DecodeJSON[T]` (bounded by
+  `http.MaxBytesReader`, `DisallowUnknownFields`, and single-object check),
+  `ErrorMapping`, `DefaultErrorMapping`, `WriteError`, and
+  `WithExposeInternalErrors`.
+
+- `modulex.BaseModule` (embeddable no-op `Module`/`Starter`/`Stopper`) and
+  `modulex.StartFunc` for lightweight lifecycle modules.
+
+- New `sqldb` package (`github.com/mediusfy/modulex/sqldb`, zero new
+  dependencies) providing `NewModule` and `OpenModule` for `*sql.DB`
+  readiness checks (`PingContext`) on `Init` and `Close()` on `Stop`.
+
 - `rabbitmq.EventBus` now implements `modulex.DurableConsumer` when built
   with the new `WithExchange` option, which routes `Publish` through a
   durable direct exchange (plain `Subscribe` keeps working: its queue is

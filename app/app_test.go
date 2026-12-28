@@ -652,3 +652,86 @@ func TestRun_ShutdownTimeout(t *testing.T) {
 		t.Run(tt.name, tt.run)
 	}
 }
+
+func TestRun_WithModuleFactory(t *testing.T) {
+	t.Run("appends factory modules after WithSetup and before InitModules", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		var events []string
+		staticMod := &recordingModule{name: "static-mod"}
+		factoryMod := &recordingModule{name: "factory-mod", startedCh: make(chan struct{})}
+
+		runErr := make(chan error, 1)
+		go func() {
+			runErr <- app.Run(newTestLogger(), nil, []modulex.Module{staticMod},
+				app.WithContext(ctx),
+				app.WithSetup(func(mgr *modulex.Manager) error {
+					events = append(events, "setup")
+					return mgr.RegisterService("setup.ready", true)
+				}),
+				app.WithModuleFactory(nil),
+				app.WithModuleFactory(func(mgr *modulex.Manager) ([]modulex.Module, error) {
+					events = append(events, "factory")
+					v, err := mgr.ResolveService("setup.ready")
+					if err != nil {
+						return nil, err
+					}
+					if ready, ok := v.(bool); !ok || !ready {
+						return nil, errors.New("setup service not ready")
+					}
+					return []modulex.Module{factoryMod}, nil
+				}),
+			)
+		}()
+
+		select {
+		case <-factoryMod.startedCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for factory module to start")
+		}
+
+		cancel()
+
+		select {
+		case err := <-runErr:
+			require.NoError(t, err)
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for Run to return")
+		}
+
+		assert.Equal(t, []string{"setup", "factory"}, events)
+		assert.Equal(t, []string{"init", "start", "stop"}, staticMod.Events())
+		assert.Equal(t, []string{"init", "start", "stop"}, factoryMod.Events())
+	})
+
+	t.Run("factory error triggers post-stop cleanup", func(t *testing.T) {
+		factoryErr := errors.New("factory boom")
+		postStopCalled := false
+
+		err := app.Run(newTestLogger(), nil, nil,
+			app.WithModuleFactory(func(*modulex.Manager) ([]modulex.Module, error) {
+				return nil, factoryErr
+			}),
+			app.WithPostStop(func(context.Context) error {
+				postStopCalled = true
+				return nil
+			}),
+		)
+
+		require.Error(t, err)
+		assert.ErrorIs(t, err, factoryErr)
+		assert.True(t, postStopCalled)
+	})
+
+	t.Run("nil module returned by factory fails registration", func(t *testing.T) {
+		err := app.Run(newTestLogger(), nil, nil,
+			app.WithModuleFactory(func(*modulex.Manager) ([]modulex.Module, error) {
+				return []modulex.Module{nil}, nil
+			}),
+		)
+
+		require.Error(t, err)
+		assert.ErrorIs(t, err, modulex.ErrModuleNil)
+	})
+}
