@@ -340,6 +340,34 @@ func TestRESTCommenter(t *testing.T) {
 			respBody:   `{"id": 99}`,
 		},
 		{
+			name: "find comment returns matching ID",
+			call: func(c *RESTCommenter, _ string) error {
+				id, err := c.FindComment(context.Background(), "tok", "o", "r", 7, "<!-- marker -->")
+				if err == nil && id != 42 {
+					t.Fatalf("id %d, want 42", id)
+				}
+				return err
+			},
+			wantMethod: http.MethodGet,
+			wantPath:   "/repos/o/r/issues/7/comments",
+			respStatus: http.StatusOK,
+			respBody:   `[{"id": 10, "body": "unrelated"}, {"id": 42, "body": "review\n<!-- marker -->"}]`,
+		},
+		{
+			name: "find comment returns 0 when absent",
+			call: func(c *RESTCommenter, _ string) error {
+				id, err := c.FindComment(context.Background(), "tok", "o", "r", 7, "<!-- marker -->")
+				if err == nil && id != 0 {
+					t.Fatalf("id %d, want 0", id)
+				}
+				return err
+			},
+			wantMethod: http.MethodGet,
+			wantPath:   "/repos/o/r/issues/7/comments",
+			respStatus: http.StatusOK,
+			respBody:   `[{"id": 10, "body": "unrelated"}]`,
+		},
+		{
 			name: "GitHub failure surfaces",
 			call: func(c *RESTCommenter, _ string) error {
 				_, err := c.CreateComment(context.Background(), "tok", "o", "r", 7, "hello")

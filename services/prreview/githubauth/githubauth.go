@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/mediusfy/modulex/apperrors"
@@ -241,6 +242,40 @@ func (c *RESTCommenter) UpdateComment(ctx context.Context, token, owner, repo st
 		return fmt.Errorf("updating comment %d: %w %d: %s", commentID, ErrGitHubStatus, status, respBody)
 	}
 	return nil
+}
+
+// FindComment returns the ID of the newest issue comment on the PR whose body
+// contains marker, or 0 if none matches.
+func (c *RESTCommenter) FindComment(ctx context.Context, token, owner, repo string, prNumber int, marker string) (int64, error) {
+	url := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments?per_page=100", c.BaseURL, owner, repo, prNumber)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("listing comments: %w %d: %s", ErrGitHubStatus, resp.StatusCode, respBody)
+	}
+	var comments []struct {
+		ID   int64  `json:"id"`
+		Body string `json:"body"`
+	}
+	if err := json.Unmarshal(respBody, &comments); err != nil {
+		return 0, fmt.Errorf("list-comments response %w: %w", ErrMalformedResponse, err)
+	}
+	for i := len(comments) - 1; i >= 0; i-- {
+		if strings.Contains(comments[i].Body, marker) {
+			return comments[i].ID, nil
+		}
+	}
+	return 0, nil
 }
 
 func (c *RESTCommenter) do(ctx context.Context, method, url, token, commentBody string) ([]byte, int, error) {

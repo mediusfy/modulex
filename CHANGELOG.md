@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `services/prreview` now embeds a stable `<!-- modulex-prreview:comment -->`
+  marker in rendered PR review comments and reconciles existing App-owned
+  comments via `CommentFinder` / `RESTCommenter.FindComment` when `CommentID`
+  is not yet persisted, preventing duplicate comments after a crash or lease
+  takeover.
+
 - New Connect adapter, `github.com/mediusfy/modulex/connect`, in its own Go
   module so the root module gains no dependency. It is the Connect
   counterpart of `grpc/`: `ServerErrorInterceptor` maps handler errors

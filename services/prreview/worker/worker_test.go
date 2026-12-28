@@ -68,10 +68,19 @@ func (f *fakeCommentary) Comment(_ context.Context, cfg ai.Config, _ []provenanc
 }
 
 type fakeCommenter struct {
-	created []string
-	updated []int64
-	history []string
-	nextID  int64
+	created    []string
+	updated    []int64
+	history    []string
+	nextID     int64
+	existingID int64
+	findErr    error
+}
+
+func (f *fakeCommenter) FindComment(_ context.Context, _, _, _ string, _ int, _ string) (int64, error) {
+	if f.findErr != nil {
+		return 0, f.findErr
+	}
+	return f.existingID, nil
 }
 
 func (f *fakeCommenter) CreateComment(_ context.Context, _, _, _ string, _ int, body string) (int64, error) {
@@ -551,4 +560,40 @@ func TestHandleReleasesLeaseAfterDeadline(t *testing.T) {
 	if job.Status != store.StatusIdle || job.LeaseOwner != "" {
 		t.Fatalf("lease not released after the ctx ended: %+v", job)
 	}
+}
+
+func TestHandleReconcilesExistingMarkedComment(t *testing.T) {
+	t.Run("recovers marked comment instead of creating duplicate", func(t *testing.T) {
+		f := newFixture("")
+		f.comments.existingID = 777
+
+		if err := f.w.Handle(context.Background(), req()); err != nil {
+			t.Fatalf("Handle() error = %v", err)
+		}
+		if len(f.comments.created) != 0 {
+			t.Fatalf("created %d comments, want 0", len(f.comments.created))
+		}
+		if len(f.comments.updated) == 0 || f.comments.updated[0] != 777 {
+			t.Fatalf("updated = %v, want first update to comment 777", f.comments.updated)
+		}
+		job, err := f.mem.Get(context.Background(), key())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if job.CommentID != 777 {
+			t.Fatalf("job.CommentID = %d, want 777", job.CommentID)
+		}
+	})
+
+	t.Run("list failure falls back to creating comment", func(t *testing.T) {
+		f := newFixture("")
+		f.comments.findErr = errors.New("github 502")
+
+		if err := f.w.Handle(context.Background(), req()); err != nil {
+			t.Fatalf("Handle() error = %v", err)
+		}
+		if len(f.comments.created) != 1 {
+			t.Fatalf("created %d comments, want 1", len(f.comments.created))
+		}
+	})
 }

@@ -17,11 +17,12 @@ import (
 
 const (
 	// The hosted Debian worker installs Git here. Do not search the tenant checkout.
-	workerGit = "/usr/bin/git"
-	queued    = "queued"
-	running   = "running"
-	completed = "completed"
-	blocked   = "blocked"
+	workerGit     = "/usr/bin/git"
+	queued        = "queued"
+	running       = "running"
+	completed     = "completed"
+	blocked       = "blocked"
+	commentMarker = "<!-- modulex-prreview:comment -->"
 )
 
 type report struct {
@@ -103,6 +104,8 @@ func (r *report) render() string {
 		b.WriteString("\n\n</details>\n\n")
 	}
 	b.WriteString("<sub>Modulex hosted PR review · Updated in place on new pushes.</sub>\n")
+	b.WriteString(commentMarker)
+	b.WriteByte('\n')
 	return b.String()
 }
 

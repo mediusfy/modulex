@@ -370,6 +370,16 @@ func (w *Worker) writeComment(ctx context.Context, p *publication, current *stor
 }
 
 func (w *Worker) ensureComment(ctx context.Context, p *publication, token, body string) error {
+	if p.createdID == 0 {
+		if finder, ok := w.Comments.(CommentFinder); ok {
+			foundID, err := finder.FindComment(ctx, token, p.key.Owner, p.key.Repo, p.key.PRNumber, commentMarker)
+			if err != nil {
+				w.Log.WarnContext(ctx, "listing PR comments failed; creating comment", logKeyJob, p.key.String(), logKeyError, err)
+			} else if foundID != 0 {
+				p.createdID = foundID
+			}
+		}
+	}
 	existing := p.createdID != 0
 	if !existing {
 		id, err := w.Comments.CreateComment(ctx, token, p.key.Owner, p.key.Repo, p.key.PRNumber, body)
