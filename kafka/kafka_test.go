@@ -830,3 +830,84 @@ func TestSubscribeDurableFullProducerBufferDoesNotBlockRebalance(t *testing.T) {
 		t.Fatal("the first member held the rebalance")
 	}
 }
+
+func TestNewEventBusRejectsConsumeTopicsOption(t *testing.T) {
+	_, err := kafka.NewEventBus([]string{"localhost:9092"}, kafka.WithClientOptions(kgo.ConsumeTopics("orders")))
+	require.ErrorIs(t, err, kafka.ErrConsumeTopicsOption)
+}
+
+func TestSubscribeDurableHandlerBoundedByBatchBudget(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	createTopic(t, seeds, topic)
+
+	eb := newBus(t, seeds, kafka.WithBatchBudget(100*time.Millisecond), kafka.WithDurableRetryBackoff(20*time.Millisecond))
+	require.NoError(t, eb.Publish(context.Background(), topic, []byte("slow")))
+
+	cancelled := make(chan struct{})
+	var once sync.Once
+	var acked atomic.Bool
+	require.NoError(t, eb.SubscribeDurable(context.Background(), topic, func(ctx context.Context, _ modulex.DurableMessage) modulex.AckDecision {
+		select {
+		case <-ctx.Done():
+			once.Do(func() { close(cancelled) })
+			return modulex.Nack
+		case <-time.After(5 * time.Second):
+			acked.Store(true)
+			return modulex.Ack
+		}
+	}, modulex.WithConsumerName("budget-bound"), modulex.WithReplayPolicy(modulex.ReplayAll)))
+
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler context was not cancelled when batch budget elapsed")
+	}
+	require.False(t, acked.Load())
+}
+
+func TestSubscribeDurableReplayNewPreservesWaitingOffsetOnRebalance(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	createTopic(t, seeds, topic)
+
+	first := newBus(t, seeds, kafka.WithDurableRetryBackoff(200*time.Millisecond), kafka.WithDurableMaxDeliver(5))
+	var firstCalls atomic.Int32
+	firstGot := make(chan struct{})
+	var once sync.Once
+	require.NoError(t, first.SubscribeDurable(context.Background(), topic, func(context.Context, modulex.DurableMessage) modulex.AckDecision {
+		firstCalls.Add(1)
+		once.Do(func() { close(firstGot) })
+		return modulex.Nack
+	}, modulex.WithConsumerName("replay-new-rebalance"), modulex.WithReplayPolicy(modulex.ReplayNew)))
+
+	require.NoError(t, first.Publish(context.Background(), topic, []byte("keep-me")))
+	select {
+	case <-firstGot:
+	case <-time.After(10 * time.Second):
+		t.Fatal("first consumer never received record")
+	}
+
+	// Second consumer joins with ReplayNew after the record was published,
+	// then first closes and hands over the partition. Because first marked
+	// the waiting offset before AllowRebalance/Close, second must still
+	// receive "keep-me".
+	second := newBus(t, seeds, kafka.WithDurableRetryBackoff(20*time.Millisecond))
+	acked := make(chan string, 1)
+	require.NoError(t, second.SubscribeDurable(context.Background(), topic, func(_ context.Context, msg modulex.DurableMessage) modulex.AckDecision {
+		select {
+		case acked <- string(msg.Payload):
+		default:
+		}
+		return modulex.Ack
+	}, modulex.WithConsumerName("replay-new-rebalance"), modulex.WithReplayPolicy(modulex.ReplayNew)))
+
+	require.NoError(t, first.Close(context.Background()))
+	select {
+	case got := <-acked:
+		require.Equal(t, "keep-me", got)
+	case <-time.After(10 * time.Second):
+		t.Fatal("second ReplayNew consumer skipped the waiting record after rebalance")
+	}
+	require.GreaterOrEqual(t, firstCalls.Load(), int32(1))
+}

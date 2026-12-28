@@ -130,6 +130,9 @@ func (e *EventBus) durableLoop(ctx, handlerCtx context.Context, cl *kgo.Client, 
 			return
 		}
 		if len(res.rewind) > 0 {
+			// Mark unresolved offsets before allowing rebalances so a ReplayNew
+			// group handing off a partition does not skip a waiting record.
+			cl.MarkCommitOffsets(res.rewind)
 			cl.SetOffsets(res.rewind)
 		}
 		cl.AllowRebalance()
@@ -194,7 +197,7 @@ func (e *EventBus) step(ctx, budgetCtx, handlerCtx context.Context, sub *durable
 	}
 	st := e.stateFor(sub.states, key, rec.Offset)
 	tries := st.tries
-	out := e.resolve(ctx, handlerCtx, sub, rec, st)
+	out := e.resolve(ctx, budgetCtx, handlerCtx, sub, rec, st)
 	res.progress = res.progress || st.tries != tries
 	if out == waiting {
 		res.waitUntil(st.notBefore)
@@ -228,17 +231,23 @@ func (e *EventBus) stateFor(states map[partitionKey]*retryState, key partitionKe
 // DeadLetter or when attempts run out, writes the dead-letter record. It
 // marks rec for commit once rec is acked or dead-lettered. When rec must be
 // retried later, it records when in st and returns waiting.
-func (e *EventBus) resolve(ctx, handlerCtx context.Context, sub *durableSub, rec *kgo.Record, st *retryState) outcome {
+func (e *EventBus) resolve(ctx, budgetCtx, handlerCtx context.Context, sub *durableSub, rec *kgo.Record, st *retryState) outcome {
 	attrs := []any{
 		slog.String(logKeyTopic, rec.Topic),
 		slog.String(logKeyGroup, sub.group),
 		slog.Int(logKeyPartition, int(rec.Partition)),
 		slog.Int64(logKeyOffset, rec.Offset),
 	}
-	if time.Now().Before(st.notBefore) {
+	if st.pending == nil && time.Now().Before(st.notBefore) {
 		return waiting
 	}
-	msgCtx := recordContext(handlerCtx, rec)
+	callCtx := handlerCtx
+	if deadline, ok := budgetCtx.Deadline(); ok {
+		var cancel context.CancelFunc
+		callCtx, cancel = context.WithDeadline(handlerCtx, deadline)
+		defer cancel()
+	}
+	msgCtx := recordContext(callCtx, rec)
 	if !st.deadLetter {
 		st.attempt++
 		st.tries++
@@ -282,28 +291,42 @@ func (e *EventBus) resolveDeadLetter(ctx, msgCtx context.Context, cl *kgo.Client
 		st.tries++
 		st.pending = e.deadLetter(ctx, rec, st.attempt)
 	}
+	if time.Now().Before(st.notBefore) {
+		// Poll a still-in-flight write without sleeping again before notBefore.
+		select {
+		case err := <-st.pending:
+			return e.finishDeadLetter(ctx, msgCtx, cl, rec, st, attrs, err)
+		default:
+			return waiting
+		}
+	}
 	timer := time.NewTimer(deadLetterInlineWait)
 	defer timer.Stop()
 	select {
 	case err := <-st.pending:
-		st.pending = nil
-		if err == nil {
-			e.logger.WarnContext(msgCtx, "message dead-lettered", attrs...)
-			cl.MarkCommitRecords(rec)
-			return resolved
-		}
-		if ctx.Err() != nil {
-			return stopped
-		}
-		e.logger.ErrorContext(msgCtx, "failed to publish to dead-letter topic, retrying",
-			append(attrs, slog.Any(logKeyError, err))...)
-		st.notBefore = time.Now().Add(st.backoff)
-		st.backoff = min(st.backoff*2, maxRetryBackoff)
+		return e.finishDeadLetter(ctx, msgCtx, cl, rec, st, attrs, err)
 	case <-timer.C:
 		st.notBefore = time.Now().Add(deadLetterInlineWait)
 	case <-ctx.Done():
 		return stopped
 	}
+	return waiting
+}
+
+func (e *EventBus) finishDeadLetter(ctx, msgCtx context.Context, cl *kgo.Client, rec *kgo.Record, st *retryState, attrs []any, err error) outcome {
+	st.pending = nil
+	if err == nil {
+		e.logger.WarnContext(msgCtx, "message dead-lettered", attrs...)
+		cl.MarkCommitRecords(rec)
+		return resolved
+	}
+	if ctx.Err() != nil {
+		return stopped
+	}
+	e.logger.ErrorContext(msgCtx, "failed to publish to dead-letter topic, retrying",
+		append(attrs, slog.Any(logKeyError, err))...)
+	st.notBefore = time.Now().Add(st.backoff)
+	st.backoff = min(st.backoff*2, maxRetryBackoff)
 	return waiting
 }
 

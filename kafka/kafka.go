@@ -36,6 +36,10 @@ const (
 	// subscription's group itself (none for Subscribe, the consumer name
 	// for SubscribeDurable).
 	ErrConsumerGroupOption apperrors.Error = "kafka: WithClientOptions must not set kgo.ConsumerGroup; use modulex.WithConsumerName with SubscribeDurable"
+	// ErrConsumeTopicsOption is returned by NewEventBus when
+	// WithClientOptions includes kgo.ConsumeTopics: topics are passed to
+	// Subscribe or SubscribeDurable, so the producer client must not consume.
+	ErrConsumeTopicsOption apperrors.Error = "kafka: WithClientOptions must not set kgo.ConsumeTopics; pass topics to Subscribe or SubscribeDurable"
 	// ErrNoSeeds is returned by NewEventBus when no seed brokers are given.
 	ErrNoSeeds apperrors.Error = "kafka: at least one seed broker is required"
 	// ErrEmptyTopic is returned when a topic name is empty.
@@ -229,6 +233,10 @@ func NewEventBus(seeds []string, opts ...Option) (*EventBus, error) {
 	if group, _ := producer.OptValue(kgo.ConsumerGroup).(string); group != "" {
 		producer.Close()
 		return nil, ErrConsumerGroupOption
+	}
+	if len(producer.GetConsumeTopics()) > 0 {
+		producer.Close()
+		return nil, ErrConsumeTopicsOption
 	}
 	e.producer = producer
 	return e, nil
