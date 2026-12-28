@@ -19,7 +19,7 @@ Generated from `modulex.agent.yaml` (schema v1.0.0). See `docs/planning/agent-re
 ## Boundaries
 
 - **core-no-adapter-deps** — enforced by `make check-consumer-boundary` (scripts/check-consumer-boundary.sh)
-  The core modulex package must not import any messaging or observability adapter package (nats, rabbitmq, watermill, otel, chi, httpx are all optional, separately importable).
+  The core modulex package must not import any messaging, RPC, or observability adapter package (nats, rabbitmq, watermill, kafka, otel, chi, httpx, grpc, connect are all optional, separately importable).
 - **feature-module-boundary** — enforced by `make check-module-boundary` (tools/modboundary)
   examples/deployment's feature modules must not reach into each other's internal packages.
 
