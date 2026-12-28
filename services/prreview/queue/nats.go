@@ -20,9 +20,11 @@ import (
 // Consume).
 const ReviewsSubject = "prreview.reviews.tasks"
 
-// ReviewsStreamSubjects is the subject filter EnsureStream should declare
-// for the stream backing ReviewsSubject.
-var ReviewsStreamSubjects = []string{"prreview.reviews.>"}
+// ReviewsStreamSubjects returns the subject filter EnsureStream should
+// declare for the stream backing ReviewsSubject.
+func ReviewsStreamSubjects() []string {
+	return []string{"prreview.reviews.>"}
+}
 
 // EnsureStream creates the named JetStream stream covering subjects if it
 // does not already exist. Idempotent; safe to call on every process start

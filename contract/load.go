@@ -104,3 +104,36 @@ func Unmarshal(data []byte) (*Contract, error) {
 	}
 	return &parsed, nil
 }
+
+// Diagnostic describes the state of <root>/FileName for diagnostic callers
+// (such as `modulex agent doctor` and `read_contract`) that distinguish
+// "absent", "unparseable YAML", "parsed but invalid", and "valid" without
+// turning parse or validation problems into I/O errors.
+type Diagnostic struct {
+	Present         bool
+	Contract        *Contract
+	ParseError      error
+	ValidationError error
+}
+
+// Inspect loads <root>/FileName and validates it if present, returning a
+// Diagnostic describing all four states above. Only genuine I/O failures
+// (other than absence) return a non-nil error.
+func Inspect(root string) (Diagnostic, error) {
+	c, err := Load(root)
+	if err != nil {
+		var parseErr *ParseError
+		if errors.As(err, &parseErr) {
+			return Diagnostic{Present: true, ParseError: err}, nil
+		}
+		return Diagnostic{}, err
+	}
+	if c == nil {
+		return Diagnostic{Present: false}, nil
+	}
+	return Diagnostic{
+		Present:         true,
+		Contract:        c,
+		ValidationError: c.Validate(),
+	}, nil
+}

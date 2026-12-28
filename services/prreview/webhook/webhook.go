@@ -71,12 +71,15 @@ const ErrIgnore apperrors.Error = "delivery ignored"
 // field a review needs.
 const ErrIncompletePayload apperrors.Error = "pull_request payload missing"
 
-// reviewedActions are the pull_request actions that trigger a review,
+// isReviewedAction reports whether a pull_request action triggers a review,
 // matching the modulex pr-review.yml trigger set.
-var reviewedActions = map[string]bool{
-	"opened":      true,
-	"synchronize": true,
-	"reopened":    true,
+func isReviewedAction(action string) bool {
+	switch action {
+	case "opened", "synchronize", "reopened":
+		return true
+	default:
+		return false
+	}
 }
 
 // ParsePullRequestEvent extracts a ReviewRequest from a pull_request event
@@ -111,7 +114,7 @@ func ParsePullRequestEvent(eventType, deliveryID string, body []byte) (ReviewReq
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return ReviewRequest{}, fmt.Errorf("parsing pull_request payload: %w", err)
 	}
-	if !reviewedActions[payload.Action] {
+	if !isReviewedAction(payload.Action) {
 		return ReviewRequest{}, fmt.Errorf("%w: action %q", ErrIgnore, payload.Action)
 	}
 	req := ReviewRequest{

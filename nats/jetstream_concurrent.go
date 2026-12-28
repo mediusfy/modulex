@@ -79,21 +79,7 @@ func (j *JetStreamEventBus) concurrentDurableConsumeLoop(ctx context.Context, st
 		ka.stop()
 	}()
 
-	backoff := initialDurableFetchBackoff
-	for ctx.Err() == nil {
-		// See durableConsumeLoop for why Fetch is bounded by MaxWait rather
-		// than ctx.
-		msgs, err := sub.Fetch(j.durableBatchSize, nats.MaxWait(j.durableFetchWait))
-		if err != nil {
-			next, stop := j.handleDurableFetchError(ctx, stream, topic, consumerName, err, backoff)
-			if stop {
-				return
-			}
-			backoff = next
-			continue
-		}
-		backoff = initialDurableFetchBackoff
-
+	j.runDurableFetchLoop(ctx, stream, topic, consumerName, sub, func(msgs []*nats.Msg) bool {
 		ka.add(msgs)
 		for i, msg := range msgs {
 			// msgs[i] was not accepted, so it and every later message are
@@ -101,10 +87,11 @@ func (j *JetStreamEventBus) concurrentDurableConsumeLoop(ctx context.Context, st
 			// the pool, which resolves or hands back each of them.
 			if !j.trySubmitDurableMessage(ctx, topic, consumerName, msg, handler, processor, ka) {
 				ka.handBack(msgs[i:]...)
-				return
+				return false
 			}
 		}
-	}
+		return true
+	})
 }
 
 // trySubmitDurableMessage hands msg to processor and reports whether the

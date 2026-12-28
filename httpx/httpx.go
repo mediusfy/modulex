@@ -21,6 +21,12 @@ import (
 const (
 	ErrNilSpawner apperrors.Error = "httpx: spawner must not be nil"
 	ErrNilServer  apperrors.Error = "httpx: server must not be nil"
+	// ErrListenFailed is returned when net.Listen fails in Serve.
+	ErrListenFailed apperrors.Error = "httpx: listen failed"
+	// ErrServerExited is returned when the HTTP server exits with an unexpected error.
+	ErrServerExited apperrors.Error = "httpx: server exited"
+	// ErrShutdownFailed is returned when Server.Shutdown returns an error.
+	ErrShutdownFailed apperrors.Error = "httpx: graceful shutdown failed"
 )
 
 const defaultCheckTimeout = 5 * time.Second
@@ -209,7 +215,7 @@ func Serve(ctx context.Context, spawner modulex.TaskSpawner, name string, server
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("httpx: listen on %q: %w", addr, err)
+		return nil, fmt.Errorf("%w on %q: %w", ErrListenFailed, addr, err)
 	}
 
 	handle, err := spawner.Go(ctx, name, func(taskCtx context.Context) error {
@@ -221,7 +227,7 @@ func Serve(ctx context.Context, spawner modulex.TaskSpawner, name string, server
 		select {
 		case err := <-serveErrCh:
 			if err != nil && !errors.Is(err, http.ErrServerClosed) {
-				return fmt.Errorf("httpx: server exited: %w", err)
+				return fmt.Errorf("%w: %w", ErrServerExited, err)
 			}
 			return nil
 		case <-taskCtx.Done():
@@ -241,10 +247,10 @@ func Serve(ctx context.Context, spawner modulex.TaskSpawner, name string, server
 		}
 
 		if err := <-serveErrCh; err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("httpx: server exited: %w", err)
+			return fmt.Errorf("%w: %w", ErrServerExited, err)
 		}
 		if shutdownErr != nil {
-			return fmt.Errorf("httpx: graceful shutdown failed: %w", shutdownErr)
+			return fmt.Errorf("%w: %w", ErrShutdownFailed, shutdownErr)
 		}
 		return nil
 	})

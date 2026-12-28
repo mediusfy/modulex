@@ -31,6 +31,16 @@ const (
 	// SubscribeWithOptions or SubscribeDurable call has changed the
 	// channel's default prefetch.
 	ErrPrefetchChanged apperrors.Error = "a SubscribeWithOptions or SubscribeDurable call has already changed this channel's default prefetch"
+	// ErrPublishFailed is returned when publishing a message to RabbitMQ fails.
+	ErrPublishFailed apperrors.Error = "rabbitmq: publish failed"
+	// ErrConfirmFailed is returned when enabling or waiting for publisher confirms fails.
+	ErrConfirmFailed apperrors.Error = "rabbitmq: publisher confirm failed"
+	// ErrSubscribeFailed is returned when setting up a RabbitMQ subscription fails.
+	ErrSubscribeFailed apperrors.Error = "rabbitmq: subscribe failed"
+	// ErrQueueDeclare is returned when declaring a RabbitMQ queue fails.
+	ErrQueueDeclare apperrors.Error = "rabbitmq: declare queue failed"
+	// ErrConsumeFailed is returned when starting or configuring a RabbitMQ consumer fails.
+	ErrConsumeFailed apperrors.Error = "rabbitmq: consume failed"
 )
 
 const (
@@ -262,7 +272,7 @@ func (r *EventBus) Publish(ctx context.Context, topic string, payload []byte) er
 		r.publishing(ctx, payload),
 	)
 	if err != nil {
-		return fmt.Errorf("failed to publish to queue %q: %w", topic, err)
+		return fmt.Errorf("%w on queue %q: %w", ErrPublishFailed, topic, err)
 	}
 	return waitConfirm(ctx, topic, confirmation)
 }
@@ -301,7 +311,7 @@ func (r *EventBus) PublishBatch(ctx context.Context, topic string, payloads [][]
 	if !r.publisherConfirms {
 		for i, payload := range payloads {
 			if err := r.ch.PublishWithContext(ctx, r.exchange, topic, false, false, r.publishing(ctx, payload)); err != nil {
-				return fmt.Errorf("failed to publish message %d of %d to queue %q: %w", i, len(payloads), topic, err)
+				return fmt.Errorf("%w (message %d of %d on queue %q): %w", ErrPublishFailed, i, len(payloads), topic, err)
 			}
 		}
 		return nil
@@ -312,7 +322,7 @@ func (r *EventBus) PublishBatch(ctx context.Context, topic string, payloads [][]
 	for i, payload := range payloads {
 		c, err := r.ch.PublishWithDeferredConfirmWithContext(ctx, r.exchange, topic, false, false, r.publishing(ctx, payload))
 		if err != nil {
-			errs = append(errs, fmt.Errorf("failed to publish message %d of %d to queue %q (later messages not sent): %w", i, len(payloads), topic, err))
+			errs = append(errs, fmt.Errorf("%w (message %d of %d on queue %q; later messages not sent): %w", ErrPublishFailed, i, len(payloads), topic, err))
 			break
 		}
 		confirmations = append(confirmations, c)
@@ -335,7 +345,7 @@ func (r *EventBus) enableConfirms(topic string) error {
 		r.confirmErr = r.ch.Confirm(false)
 	})
 	if r.confirmErr != nil {
-		return fmt.Errorf("failed to enable publisher confirms for queue %q: %w", topic, r.confirmErr)
+		return fmt.Errorf("%w for queue %q: %w", ErrConfirmFailed, topic, r.confirmErr)
 	}
 	return nil
 }
@@ -357,7 +367,7 @@ func (r *EventBus) publishing(ctx context.Context, payload []byte) amqp.Publishi
 func waitConfirm(ctx context.Context, topic string, confirmation *amqp.DeferredConfirmation) error {
 	ok, err := confirmation.WaitContext(ctx)
 	if err != nil {
-		return fmt.Errorf("failed waiting for publisher confirm on queue %q: %w", topic, err)
+		return fmt.Errorf("%w on queue %q: %w", ErrConfirmFailed, topic, err)
 	}
 	if !ok {
 		return fmt.Errorf("%w to queue %q", ErrPublishNacked, topic)
@@ -407,7 +417,7 @@ func (r *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handl
 		return fmt.Errorf("failed to subscribe to queue %q: %w", topic, modulex.ErrHandlerNil)
 	}
 	if err := r.checkClosed(); err != nil {
-		return fmt.Errorf("failed to subscribe to queue %q: %w", topic, err)
+		return fmt.Errorf("%w to queue %q: %w", ErrSubscribeFailed, topic, err)
 	}
 	return poolsub.Subscribe(ctx, options, fmt.Sprintf("failed to subscribe to queue %q", topic), func(processor *workerpool.Processor) error {
 		return r.subscribe(ctx, topic, handler, processor, options.Workers+options.QueueCapacity)
@@ -433,7 +443,7 @@ func (r *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 		return err
 	}
 	if err := r.checkClosed(); err != nil {
-		return fmt.Errorf("failed to subscribe to queue %q: %w", topic, err)
+		return fmt.Errorf("%w to queue %q: %w", ErrSubscribeFailed, topic, err)
 	}
 
 	if _, err := r.ch.QueueDeclare(
@@ -444,7 +454,7 @@ func (r *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 		false, // noWait
 		nil,   // args
 	); err != nil {
-		return fmt.Errorf("failed to declare queue %q: %w", topic, err)
+		return fmt.Errorf("%w %q: %w", ErrQueueDeclare, topic, err)
 	}
 	if err := r.bindQueue(topic, topic); err != nil {
 		return err
@@ -460,7 +470,7 @@ func (r *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 	if err != nil {
 		cancel()
 		_ = r.ch.Cancel(tag, false)
-		return fmt.Errorf("failed to subscribe to queue %q: %w", topic, err)
+		return fmt.Errorf("%w to queue %q: %w", ErrSubscribeFailed, topic, err)
 	}
 
 	subscope.WarnIfBounded(ctx, r.logger, slog.String(logKeyQueue, topic))
@@ -512,7 +522,7 @@ func (r *EventBus) startConsumer(ctx context.Context, topic string, prefetch int
 
 	if prefetch > 0 {
 		if err := r.ch.Qos(prefetch, 0, false); err != nil {
-			return "", nil, fmt.Errorf("failed to configure prefetch for queue %q: %w", topic, err)
+			return "", nil, fmt.Errorf("%w (prefetch for queue %q): %w", ErrConsumeFailed, topic, err)
 		}
 		// Recorded only on success: this Qos call has now changed the
 		// channel's default prefetch for every consumer created after it,
@@ -522,9 +532,9 @@ func (r *EventBus) startConsumer(ctx context.Context, topic string, prefetch int
 		// permanent for this channel.
 		r.qosOwnedByPool = true
 	} else if r.qosOwnedByPool {
-		return "", nil, fmt.Errorf("failed to consume queue %q: %w; a plain Subscribe consumer created now would silently inherit it "+
+		return "", nil, fmt.Errorf("%w on queue %q: %w; a plain Subscribe consumer created now would silently inherit it "+
 			"instead of the channel's original prefetch. Use a dedicated *amqp.Channel for plain Subscribe calls made after "+
-			"SubscribeWithOptions on this EventBus", topic, ErrPrefetchChanged)
+			"SubscribeWithOptions on this EventBus", ErrConsumeFailed, topic, ErrPrefetchChanged)
 	}
 
 	msgs, err := r.ch.Consume(
@@ -537,7 +547,7 @@ func (r *EventBus) startConsumer(ctx context.Context, topic string, prefetch int
 		nil,   // args
 	)
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to consume queue %q: %w", topic, err)
+		return "", nil, fmt.Errorf("%w on queue %q: %w", ErrConsumeFailed, topic, err)
 	}
 	return tag, msgs, nil
 }

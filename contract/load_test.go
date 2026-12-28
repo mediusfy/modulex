@@ -147,3 +147,52 @@ func checkLoadResult(t *testing.T, c *Contract, err error, wantPresent, wantPars
 		}
 	}
 }
+
+func TestInspect(t *testing.T) {
+	tests := []struct {
+		name        string
+		content     string
+		write       bool
+		wantPresent bool
+		wantParse   bool
+		wantValid   bool
+	}{
+		{name: "absent", write: false, wantPresent: false},
+		{name: "parse error", content: "schema_version: [not valid: yaml", write: true, wantPresent: true, wantParse: true},
+		{name: "validation error", content: "schema_version: \"1.0.0\"\n", write: true, wantPresent: true, wantValid: false},
+		{name: "valid", content: "schema_version: \"1.0.0\"\nprojects:\n  - name: app\n    path: .\n", write: true, wantPresent: true, wantValid: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.write {
+				if err := os.WriteFile(filepath.Join(dir, FileName), []byte(tt.content), 0o600); err != nil {
+					t.Fatalf("WriteFile: %v", err)
+				}
+			}
+			diag, err := Inspect(dir)
+			if err != nil {
+				t.Fatalf("Inspect() unexpected error = %v", err)
+			}
+			if diag.Present != tt.wantPresent {
+				t.Fatalf("Present = %v, want %v", diag.Present, tt.wantPresent)
+			}
+			if !tt.wantPresent {
+				return
+			}
+			if (diag.ParseError != nil) != tt.wantParse {
+				t.Fatalf("ParseError = %v, wantParse = %v", diag.ParseError, tt.wantParse)
+			}
+			if tt.wantParse {
+				return
+			}
+			if diag.Contract == nil {
+				t.Fatal("Contract = nil, want non-nil")
+			}
+			if (diag.ValidationError == nil) != tt.wantValid {
+				t.Fatalf("ValidationError = %v, wantValid = %v", diag.ValidationError, tt.wantValid)
+			}
+		})
+	}
+}

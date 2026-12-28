@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 
@@ -73,32 +72,30 @@ func readContract(root string) (ReadContractOut, error) {
 		return ReadContractOut{}, fmt.Errorf("read_contract: root %q: %w", root, discovery.ErrNotDirectory)
 	}
 
-	c, err := contract.Load(resolvedRoot)
+	diag, err := contract.Inspect(resolvedRoot)
 	if err != nil {
-		var parseErr *contract.ParseError
-		if errors.As(err, &parseErr) {
-			// Present but unparseable: contract.Load's error already names the
-			// file and wraps the underlying YAML error.
-			return ReadContractOut{
-				Present:          true,
-				ValidationErrors: []string{err.Error()},
-			}, nil
-		}
 		return ReadContractOut{}, err
 	}
-	if c == nil {
+	if !diag.Present {
 		return ReadContractOut{Present: false}, nil
 	}
-
-	if err := c.Validate(); err != nil {
+	if diag.ParseError != nil {
+		// Present but unparseable: contract.Load's error already names the
+		// file and wraps the underlying YAML error.
 		return ReadContractOut{
 			Present:          true,
-			Contract:         c,
-			ValidationErrors: unwrapErrors(err),
+			ValidationErrors: []string{diag.ParseError.Error()},
+		}, nil
+	}
+	if diag.ValidationError != nil {
+		return ReadContractOut{
+			Present:          true,
+			Contract:         diag.Contract,
+			ValidationErrors: unwrapErrors(diag.ValidationError),
 		}, nil
 	}
 
-	return ReadContractOut{Present: true, Contract: c}, nil
+	return ReadContractOut{Present: true, Contract: diag.Contract}, nil
 }
 
 func readContractHandler(_ context.Context, _ *mcp.CallToolRequest, in ReadContractIn) (*mcp.CallToolResult, ReadContractOut, error) {

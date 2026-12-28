@@ -19,9 +19,18 @@ import (
 	"github.com/mediusfy/modulex/apperrors"
 )
 
-// ErrUnsupportedProtocol is returned for an OTLP exporter protocol other
-// than "grpc" or "http".
-const ErrUnsupportedProtocol apperrors.Error = "unsupported OTLP exporter protocol"
+// Provider configuration and setup errors.
+const (
+	// ErrUnsupportedProtocol is returned for an OTLP exporter protocol other
+	// than "grpc" or "http".
+	ErrUnsupportedProtocol apperrors.Error = "unsupported OTLP exporter protocol"
+	// ErrResourceBuild is returned when constructing the OpenTelemetry resource fails.
+	ErrResourceBuild apperrors.Error = "otel: failed to build resource"
+	// ErrExporterBuild is returned when constructing an OTLP exporter fails.
+	ErrExporterBuild apperrors.Error = "otel: failed to build exporter"
+	// ErrInvalidEnvConfig is returned when an OpenTelemetry environment variable is malformed.
+	ErrInvalidEnvConfig apperrors.Error = "otel: invalid environment configuration"
+)
 
 const (
 	envExporterProtocol = "OTEL_EXPORTER_OTLP_PROTOCOL"
@@ -107,7 +116,7 @@ func NewProviderFromEnv(serviceName string, opts ...ProviderOption) (*sdktrace.T
 		append([]attribute.KeyValue{semconv.ServiceName(serviceName)}, cfg.resourceAttrs...)...,
 	))
 	if err != nil {
-		return nil, nil, fmt.Errorf("otel: failed to build resource: %w", err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrResourceBuild, err)
 	}
 
 	exporter, err := newExporter(&cfg)
@@ -172,7 +181,7 @@ func newHTTPExporter(endpoint, path string, insecure bool) (sdktrace.SpanExporte
 	}
 	exporter, err := otlptracehttp.New(context.Background(), httpOpts...)
 	if err != nil {
-		return nil, fmt.Errorf("otel: failed to build OTLP HTTP exporter: %w", err)
+		return nil, fmt.Errorf("%w (OTLP HTTP): %w", ErrExporterBuild, err)
 	}
 	return exporter, nil
 }
@@ -187,7 +196,7 @@ func newGRPCExporter(endpoint string, insecure bool) (sdktrace.SpanExporter, err
 	}
 	exporter, err := otlptracegrpc.New(context.Background(), grpcOpts...)
 	if err != nil {
-		return nil, fmt.Errorf("otel: failed to build OTLP gRPC exporter: %w", err)
+		return nil, fmt.Errorf("%w (OTLP gRPC): %w", ErrExporterBuild, err)
 	}
 	return exporter, nil
 }
@@ -251,7 +260,7 @@ func envFloatOrDefault(key string, fallback float64) (float64, error) {
 	}
 	f, err := strconv.ParseFloat(v, 64)
 	if err != nil {
-		return 0, fmt.Errorf("otel: invalid value %q for %s: %w", v, key, err)
+		return 0, fmt.Errorf("%w: value %q for %s: %w", ErrInvalidEnvConfig, v, key, err)
 	}
 	return f, nil
 }

@@ -14,7 +14,13 @@ package store
 import (
 	"fmt"
 	"time"
+
+	"github.com/mediusfy/modulex/apperrors"
 )
+
+// ErrStoreBackend is wrapped by durable store implementations (Firestore,
+// Postgres) when an underlying database or transaction operation fails.
+const ErrStoreBackend apperrors.Error = "store backend"
 
 // JobKey identifies one PR's job document, always scoped to an installation.
 type JobKey struct {

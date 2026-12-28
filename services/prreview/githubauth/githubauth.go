@@ -36,6 +36,10 @@ const (
 	ErrMalformedResponse apperrors.Error = "missing field"
 	// ErrInvalidPrivateKey marks an unsuitable GitHub App signing key.
 	ErrInvalidPrivateKey apperrors.Error = "invalid App private key"
+	// ErrGitHubRequest marks a transport or encoding failure calling the GitHub API.
+	ErrGitHubRequest apperrors.Error = "github request"
+	// ErrAppJWT marks a failure signing a GitHub App JWT.
+	ErrAppJWT apperrors.Error = "signing App JWT"
 )
 
 // PRHead resolves a PR's current head SHA over the GitHub REST API (it
@@ -45,7 +49,7 @@ func (c *RESTCommenter) PRHead(ctx context.Context, token, owner, repo string, p
 	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.BaseURL, owner, repo, prNumber)
 	body, status, _, err := doGitHubRequest(ctx, c.HTTP, http.MethodGet, url, token, nil, "", maxGitHubBodyBytes)
 	if err != nil {
-		return "", fmt.Errorf("reading PR head: %w", err)
+		return "", fmt.Errorf("%w: reading PR head: %w", ErrGitHubRequest, err)
 	}
 	if status != http.StatusOK {
 		return "", fmt.Errorf("reading PR head: %w %d: %s", ErrGitHubStatus, status, body)
@@ -83,7 +87,7 @@ func ParsePrivateKey(pemBytes []byte) (*rsa.PrivateKey, error) {
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("parsing App private key: %w", err)
+		return nil, fmt.Errorf("%w: parsing App private key: %w", ErrInvalidPrivateKey, err)
 	}
 	key, ok := parsed.(*rsa.PrivateKey)
 	if !ok {
@@ -121,21 +125,24 @@ func (a *AppAuth) appJWT(now time.Time) (string, error) {
 	// signatures for RSA keys. PSS would produce an incompatible PS256 JWT.
 	sig, err := crypto.SignMessage(key, rand.Reader, []byte(signingInput), crypto.SHA256)
 	if err != nil {
-		return "", fmt.Errorf("signing App JWT: %w", err)
+		return "", fmt.Errorf("%w: %w", ErrAppJWT, err)
 	}
 	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
-// minimalReviewPermissions is the smallest GitHub App permission set this
-// service's job actually exercises against the token it mints: reading the
-// repository's code (the checkout), reading the PR (head-SHA re-anchoring),
-// and writing issue comments (PR comments are posted via the issues API).
-// Any installation-level permission beyond this (e.g. admin, workflows,
-// other repos' contents) is deliberately never requested.
-var minimalReviewPermissions = map[string]string{
-	"contents":      "read",
-	"pull_requests": "read",
-	"issues":        "write",
+// minimalReviewPermissions returns the smallest GitHub App permission
+// set this service's job actually exercises against the token it mints:
+// reading the repository's code (the checkout), reading the PR (head-SHA
+// re-anchoring), and writing issue comments (PR comments are posted via
+// the issues API). Any installation-level permission beyond this (e.g.
+// admin, workflows, other repos' contents) is deliberately never
+// requested.
+func minimalReviewPermissions() map[string]string {
+	return map[string]string{
+		"contents":      "read",
+		"pull_requests": "read",
+		"issues":        "write",
+	}
 }
 
 // InstallationToken mints a short-lived access token for one installation.
@@ -169,14 +176,14 @@ func (a *AppAuth) InstallationToken(ctx context.Context, installationID int64, o
 		Permissions  map[string]string `json:"permissions"`
 	}{
 		Repositories: []string{repo},
-		Permissions:  minimalReviewPermissions,
+		Permissions:  minimalReviewPermissions(),
 	})
 	if err != nil {
-		return "", fmt.Errorf("encoding scoped token request for %s/%s: %w", owner, repo, err)
+		return "", fmt.Errorf("%w: encoding scoped token request for %s/%s: %w", ErrGitHubRequest, owner, repo, err)
 	}
 	body, status, _, err := doGitHubRequest(ctx, a.HTTP, http.MethodPost, url, jwt, bytes.NewReader(payload), "application/json", maxGitHubBodyBytes)
 	if err != nil {
-		return "", fmt.Errorf("minting installation token: %w", err)
+		return "", fmt.Errorf("%w: minting installation token: %w", ErrGitHubRequest, err)
 	}
 	if status != http.StatusCreated {
 		return "", fmt.Errorf("minting installation token: %w %d %s: %s", ErrGitHubStatus, status, http.StatusText(status), body)
@@ -286,7 +293,7 @@ type issueComment struct {
 func (c *RESTCommenter) fetchCommentPage(ctx context.Context, token, pageURL string) ([]issueComment, string, error) {
 	respBody, status, hdr, err := doGitHubRequest(ctx, c.HTTP, http.MethodGet, pageURL, token, nil, "", 4*maxGitHubBodyBytes)
 	if err != nil {
-		return nil, "", fmt.Errorf("reading comments response: %w", err)
+		return nil, "", fmt.Errorf("%w: reading comments response: %w", ErrGitHubRequest, err)
 	}
 	if status != http.StatusOK {
 		return nil, "", fmt.Errorf("listing comments: %w %d: %s", ErrGitHubStatus, status, respBody)

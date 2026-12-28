@@ -111,17 +111,26 @@ type Dispatch struct {
 	checkBaseURL func(ctx context.Context, rawURL string) error
 }
 
-// openAIProviders drives the per-provider defaults for every OpenAI-wire
-// provider (openai, deepseek, ollama) from one table, so a new provider or a
-// fix to the URL-building rule touches one place instead of one case per
-// provider.
-var openAIProviders = map[string]struct {
+type openAIProviderSpec struct {
 	defaultBaseURL string // empty means base_url is required (e.g. ollama)
 	pathSuffix     string
-}{
-	"openai":   {defaultBaseURL: "https://api.openai.com/v1", pathSuffix: "/chat/completions"},
-	"deepseek": {defaultBaseURL: "https://api.deepseek.com", pathSuffix: "/chat/completions"},
-	"ollama":   {pathSuffix: "/v1/chat/completions"},
+}
+
+// lookupOpenAIProvider returns the per-provider defaults for every
+// OpenAI-wire provider (openai, deepseek, ollama), so a new provider or a
+// fix to the URL-building rule touches one place instead of one case per
+// provider.
+func lookupOpenAIProvider(provider string) (openAIProviderSpec, bool) {
+	switch provider {
+	case "openai":
+		return openAIProviderSpec{defaultBaseURL: "https://api.openai.com/v1", pathSuffix: "/chat/completions"}, true
+	case "deepseek":
+		return openAIProviderSpec{defaultBaseURL: "https://api.deepseek.com", pathSuffix: "/chat/completions"}, true
+	case "ollama":
+		return openAIProviderSpec{pathSuffix: "/v1/chat/completions"}, true
+	default:
+		return openAIProviderSpec{}, false
+	}
 }
 
 func (d Dispatch) Comment(ctx context.Context, cfg Config, results []provenance.VerificationResult, diff string) (string, int64, error) {
@@ -141,7 +150,7 @@ func (d Dispatch) Comment(ctx context.Context, cfg Config, results []provenance.
 	if provider == "anthropic" {
 		return anthropicComment(ctx, cfg, results, diff)
 	}
-	spec, ok := openAIProviders[provider]
+	spec, ok := lookupOpenAIProvider(provider)
 	if !ok {
 		return "", 0, fmt.Errorf("%w: unsupported AI provider %q", ErrInvalidConfig, cfg.Provider)
 	}

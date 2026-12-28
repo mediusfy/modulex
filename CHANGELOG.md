@@ -7,7 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added `contract.Diagnostic` and `contract.Inspect` to share contract
+  load/parse/validation diagnostic handling between `tools/agentcli` and
+  `tools/mcpserver`.
+
 ### Changed
+
+- Consolidated `patchapply` secret redaction onto `provenance.RedactSecrets`,
+  eliminating the duplicate `secretPatterns` list and `redact()` helper.
+
+- Extracted `runDurableFetchLoop` in `nats` to share the pull/backoff loop
+  between `durableConsumeLoop` and `concurrentDurableConsumeLoop`.
+
+- Aligned `services/prreview`, `agentdocs`, `tools/scaffold`, and adapter
+  packages (`grpc`, `httpx`, `otel`, `nats`, `kafka`, `rabbitmq`) with
+  `CODING_STANDARDS.md` by replacing mutable package-level variables with
+  helper functions and wrapping `apperrors.Error` sentinels on `fmt.Errorf`
+  returns.
 
 - Split `nats/`, `rabbitmq/`, `watermill/`, and `grpc/` (along with
   `examples/hexagonal/`, `examples/deployment/`, and `integration/`) into

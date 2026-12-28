@@ -98,7 +98,7 @@ func (f *Firestore) Mutate(ctx context.Context, key JobKey, mutate func(Job) Job
 		return tx.Set(ref, toDoc(out))
 	})
 	if err != nil {
-		return Job{}, fmt.Errorf("firestore mutate %s: %w", key, err)
+		return Job{}, fmt.Errorf("%w: firestore mutate %s: %w", ErrStoreBackend, key, err)
 	}
 	return out, nil
 }
@@ -109,7 +109,7 @@ func (f *Firestore) Get(ctx context.Context, key JobKey) (Job, error) {
 		return Job{}, nil
 	}
 	if err != nil {
-		return Job{}, fmt.Errorf("firestore get %s: %w", key, err)
+		return Job{}, fmt.Errorf("%w: firestore get %s: %w", ErrStoreBackend, key, err)
 	}
 	var d jobDoc
 	if err := snap.DataTo(&d); err != nil {
@@ -136,14 +136,14 @@ func (f *Firestore) Seen(ctx context.Context, deliveryID string, ttl time.Durati
 		return tx.Set(ref, map[string]any{"expire_at": now.Add(ttl)})
 	})
 	if err != nil {
-		return false, fmt.Errorf("firestore dedup %s: %w", deliveryID, err)
+		return false, fmt.Errorf("%w: firestore dedup %s: %w", ErrStoreBackend, deliveryID, err)
 	}
 	return seen, nil
 }
 
 func (f *Firestore) Forget(ctx context.Context, deliveryID string) error {
 	if _, err := f.Client.Collection("dedup").Doc(deliveryID).Delete(ctx); err != nil {
-		return fmt.Errorf("firestore dedup forget %s: %w", deliveryID, err)
+		return fmt.Errorf("%w: firestore dedup forget %s: %w", ErrStoreBackend, deliveryID, err)
 	}
 	return nil
 }
@@ -155,7 +155,7 @@ func (f *Firestore) Add(ctx context.Context, installationID int64, reviews, toke
 		"tokens":  firestore.Increment(tokens),
 	}, firestore.MergeAll)
 	if err != nil {
-		return fmt.Errorf("firestore ledger %d: %w", installationID, err)
+		return fmt.Errorf("%w: firestore ledger %d: %w", ErrStoreBackend, installationID, err)
 	}
 	return nil
 }
@@ -166,7 +166,7 @@ func (f *Firestore) Total(ctx context.Context, installationID int64) (Usage, err
 		return Usage{}, nil
 	}
 	if err != nil {
-		return Usage{}, fmt.Errorf("firestore ledger %d: %w", installationID, err)
+		return Usage{}, fmt.Errorf("%w: firestore ledger %d: %w", ErrStoreBackend, installationID, err)
 	}
 	var d struct {
 		Reviews int64 `firestore:"reviews"`

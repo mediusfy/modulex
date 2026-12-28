@@ -43,7 +43,7 @@ func newReport(req webhook.ReviewRequest, sha, site string) *report {
 func changedFiles(ctx context.Context, dir string) ([]string, error) {
 	out, err := exec.CommandContext(ctx, workerGit, "-C", dir, "diff", "--name-only", "-z", engine.BaseRefName+"...HEAD", "--").Output()
 	if err != nil {
-		return nil, fmt.Errorf("listing changed files: %w", err)
+		return nil, fmt.Errorf("%w: listing changed files: %w", errGit, err)
 	}
 	if len(out) == 0 {
 		return []string{}, nil
@@ -55,7 +55,7 @@ func changedFiles(ctx context.Context, dir string) ([]string, error) {
 func changeType(ctx context.Context, dir string) (string, error) {
 	out, err := exec.CommandContext(ctx, workerGit, "-C", dir, "log", "-1", "--format=%s", "HEAD").Output()
 	if err != nil {
-		return "", fmt.Errorf("reading latest subject: %w", err)
+		return "", fmt.Errorf("%w: reading latest subject: %w", errGit, err)
 	}
 	prefix, _, ok := strings.Cut(string(out), ":")
 	if !ok {
