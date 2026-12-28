@@ -259,7 +259,7 @@ func serve(ctx context.Context, ln net.Listener, server *http.Server, log *slog.
 	case <-ctx.Done():
 	}
 
-	log.InfoContext(ctx, "shutting down; draining in-flight requests")
+	log.InfoContext(context.WithoutCancel(ctx), "shutting down; draining in-flight requests")
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {

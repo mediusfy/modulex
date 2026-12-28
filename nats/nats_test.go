@@ -329,3 +329,42 @@ func (b *syncBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
+
+func TestEventBusCloseRetryAfterTimeoutWaitsForInFlightHandler(t *testing.T) {
+	srv := startEmbeddedServer(t)
+	conn, err := nats.Connect(srv.ClientURL())
+	require.NoError(t, err)
+	defer conn.Close()
+	eb := natsadapter.NewEventBus(conn)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	require.NoError(t, eb.Subscribe(context.Background(), "retry.close", func(context.Context, []byte) error {
+		close(started)
+		<-release
+		return nil
+	}))
+	require.NoError(t, eb.Publish(context.Background(), "retry.close", []byte("x")))
+	require.NoError(t, conn.Flush())
+	<-started
+
+	shortCtx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
+	defer cancel()
+	err = eb.Close(shortCtx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- eb.Close(context.Background())
+	}()
+
+	select {
+	case err := <-done:
+		t.Fatalf("second Close returned before in-flight handler finished: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	close(release)
+	require.NoError(t, <-done)
+	require.NoError(t, eb.Close(context.Background()))
+}

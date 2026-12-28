@@ -150,10 +150,14 @@ func TestReviewBlocked(t *testing.T) {
 	r := newReport(req(), "abc", "https://site.example")
 	r.checks = passResults()
 	r.checks[0].Status = "fail"
+	r.checks[1].Status = "fail"
 	r.finish()
 	body := r.render()
 	if !strings.Contains(body, "blocked.svg") || !strings.Contains(body, "High") || strings.Contains(body, "reviewing.svg") {
 		t.Fatal(body)
+	}
+	if count := strings.Count(body, "**Some checks failed.**"); count != 1 {
+		t.Fatalf("expected failure banner once, got %d:\n%s", count, body)
 	}
 }
 

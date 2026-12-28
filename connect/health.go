@@ -122,21 +122,27 @@ func (h *HealthService) Check(ctx context.Context, req *grpchealth.CheckRequest)
 }
 
 // Watch implements grpchealth.Watcher. It asks the handler to re-run Check
-// every watch interval until stop is called; the handler sends a message
-// only when the status changes. An unknown service fails with
+// every watch interval until stop is called or ctx is cancelled; the handler
+// sends a message only when the status changes. An unknown service fails with
 // connect.CodeNotFound.
-func (h *HealthService) Watch(_ context.Context, req *grpchealth.CheckRequest, onChange func()) (func(), error) {
+func (h *HealthService) Watch(ctx context.Context, req *grpchealth.CheckRequest, onChange func()) (func(), error) {
 	if _, _, err := h.checksFor(req.Service); err != nil {
 		return nil, err
+	}
+	interval := h.watchInterval
+	if interval <= 0 {
+		interval = defaultWatchInterval
 	}
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		ticker := time.NewTicker(h.watchInterval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-done:
+				return
+			case <-ctx.Done():
 				return
 			case <-ticker.C:
 				onChange()
@@ -156,8 +162,14 @@ func (h *HealthService) Watch(_ context.Context, req *grpchealth.CheckRequest, o
 func (h *HealthService) checksFor(service string) (map[string]func(context.Context) error, *checkrun.Runner, error) {
 	switch service {
 	case "":
+		if h.checker == nil {
+			return nil, &h.liveRunner, nil
+		}
 		return h.checker.HealthChecks(), &h.liveRunner, nil
 	case ReadinessService:
+		if h.checker == nil {
+			return nil, &h.readyRunner, nil
+		}
 		return h.checker.ReadinessChecks(), &h.readyRunner, nil
 	default:
 		return nil, nil, connectrpc.NewError(connectrpc.CodeNotFound, fmt.Errorf("%w %q", ErrUnknownService, service))

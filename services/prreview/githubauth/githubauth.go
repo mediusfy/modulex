@@ -43,20 +43,12 @@ const (
 // this answer because Cloud Tasks deliveries are unordered.
 func (c *RESTCommenter) PRHead(ctx context.Context, token, owner, repo string, prNumber int) (string, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.BaseURL, owner, repo, prNumber)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := c.HTTP.Do(req)
+	body, status, _, err := doGitHubRequest(ctx, c.HTTP, http.MethodGet, url, token, nil, "", maxGitHubBodyBytes)
 	if err != nil {
 		return "", fmt.Errorf("reading PR head: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("reading PR head: %w %d: %s", ErrGitHubStatus, resp.StatusCode, body)
+	if status != http.StatusOK {
+		return "", fmt.Errorf("reading PR head: %w %d: %s", ErrGitHubStatus, status, body)
 	}
 	var out struct {
 		Head struct {
@@ -182,21 +174,12 @@ func (a *AppAuth) InstallationToken(ctx context.Context, installationID int64, o
 	if err != nil {
 		return "", fmt.Errorf("encoding scoped token request for %s/%s: %w", owner, repo, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+jwt)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := a.HTTP.Do(req)
+	body, status, _, err := doGitHubRequest(ctx, a.HTTP, http.MethodPost, url, jwt, bytes.NewReader(payload), "application/json", maxGitHubBodyBytes)
 	if err != nil {
 		return "", fmt.Errorf("minting installation token: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode != http.StatusCreated {
-		return "", fmt.Errorf("minting installation token: %w %s: %s", ErrGitHubStatus, resp.Status, body)
+	if status != http.StatusCreated {
+		return "", fmt.Errorf("minting installation token: %w %d %s: %s", ErrGitHubStatus, status, http.StatusText(status), body)
 	}
 	var out struct {
 		Token string `json:"token"`
@@ -301,29 +284,18 @@ type issueComment struct {
 }
 
 func (c *RESTCommenter) fetchCommentPage(ctx context.Context, token, pageURL string) ([]issueComment, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
-	if err != nil {
-		return nil, "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return nil, "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	respBody, status, hdr, err := doGitHubRequest(ctx, c.HTTP, http.MethodGet, pageURL, token, nil, "", 4*maxGitHubBodyBytes)
 	if err != nil {
 		return nil, "", fmt.Errorf("reading comments response: %w", err)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("listing comments: %w %d: %s", ErrGitHubStatus, resp.StatusCode, respBody)
+	if status != http.StatusOK {
+		return nil, "", fmt.Errorf("listing comments: %w %d: %s", ErrGitHubStatus, status, respBody)
 	}
 	var comments []issueComment
 	if err := json.Unmarshal(respBody, &comments); err != nil {
 		return nil, "", fmt.Errorf("list-comments response %w: %w", ErrMalformedResponse, err)
 	}
-	return comments, parseNextLink(resp.Header.Get("Link")), nil
+	return comments, parseNextLink(hdr.Get("Link")), nil
 }
 
 func parseNextLink(header string) string {
@@ -341,22 +313,42 @@ func parseNextLink(header string) string {
 	return ""
 }
 
+const maxGitHubBodyBytes = 1 << 20
+
+func doGitHubRequest(
+	ctx context.Context,
+	client *http.Client,
+	method, url, bearerToken string,
+	payload io.Reader,
+	contentType string,
+	maxBytes int64,
+) ([]byte, int, http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, payload)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+bearerToken)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
+	if err != nil {
+		return nil, resp.StatusCode, resp.Header, err
+	}
+	return respBody, resp.StatusCode, resp.Header, nil
+}
+
 func (c *RESTCommenter) do(ctx context.Context, method, url, token, commentBody string) ([]byte, int, error) {
 	payload, err := json.Marshal(map[string]string{"body": commentBody})
 	if err != nil {
 		return nil, 0, err
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(payload))
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return respBody, resp.StatusCode, nil
+	respBody, status, _, err := doGitHubRequest(ctx, c.HTTP, method, url, token, bytes.NewReader(payload), "application/json", maxGitHubBodyBytes)
+	return respBody, status, err
 }

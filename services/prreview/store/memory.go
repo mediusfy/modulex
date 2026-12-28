@@ -44,10 +44,24 @@ func (m *Memory) Get(_ context.Context, key JobKey) (Job, error) {
 	return m.jobs[key], nil
 }
 
+func (m *Memory) now() time.Time {
+	if m.Now != nil {
+		return m.Now()
+	}
+	return time.Now()
+}
+
 func (m *Memory) Seen(_ context.Context, deliveryID string, ttl time.Duration) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := m.Now()
+	now := m.now()
+	// O(n) sweep on each Seen call is intentional for this small-scale
+	// in-memory test/dev store.
+	for id, exp := range m.dedup {
+		if !now.Before(exp) {
+			delete(m.dedup, id)
+		}
+	}
 	if expiry, ok := m.dedup[deliveryID]; ok && now.Before(expiry) {
 		return true, nil
 	}

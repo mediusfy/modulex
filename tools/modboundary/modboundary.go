@@ -186,13 +186,41 @@ func checkImports(pass *analysis.Pass, root, currentModule string, allowed map[s
 	}
 }
 
+type tableMatcher struct {
+	owner string
+	lower string
+	re    *regexp.Regexp
+}
+
 // checkTableReferences reports comments and string literals that reference a
 // table owned by a different module.
 func checkTableReferences(pass *analysis.Pass, schemaTables map[string]string, currentModule string) {
+	if len(schemaTables) == 0 {
+		return
+	}
+	matchers := make(map[string]tableMatcher, len(schemaTables))
+	for table, owner := range schemaTables {
+		if owner == currentModule {
+			continue
+		}
+		re, err := regexp.Compile(`(?i)\b` + regexp.QuoteMeta(table) + `\b`)
+		if err != nil {
+			continue
+		}
+		matchers[table] = tableMatcher{
+			owner: owner,
+			lower: strings.ToLower(table),
+			re:    re,
+		}
+	}
+	if len(matchers) == 0 {
+		return
+	}
+
 	for _, file := range pass.Files {
 		for _, group := range file.Comments {
 			for _, comment := range group.List {
-				checkSQLTableRef(pass, comment.Text, comment.Pos(), schemaTables, currentModule)
+				checkSQLTableRef(pass, comment.Text, comment.Pos(), matchers, currentModule)
 			}
 		}
 	}
@@ -210,7 +238,7 @@ func checkTableReferences(pass *analysis.Pass, schemaTables map[string]string, c
 			if err != nil {
 				return true
 			}
-			checkSQLTableRef(pass, val, lit.Pos(), schemaTables, currentModule)
+			checkSQLTableRef(pass, val, lit.Pos(), matchers, currentModule)
 			return true
 		})
 	}
@@ -218,27 +246,21 @@ func checkTableReferences(pass *analysis.Pass, schemaTables map[string]string, c
 
 // checkSQLTableRef reports a diagnostic if val contains a reference to a table
 // owned by a different module.
-func checkSQLTableRef(pass *analysis.Pass, val string, pos token.Pos, schemaTables map[string]string, currentModule string) {
+func checkSQLTableRef(pass *analysis.Pass, val string, pos token.Pos, matchers map[string]tableMatcher, currentModule string) {
 	lower := strings.ToLower(val)
-	for table, owner := range schemaTables {
-		if owner == currentModule {
-			continue
-		}
-		// Match the table name as a word boundary in SQL context.
-		pattern := `(?i)\b` + regexp.QuoteMeta(table) + `\b`
-		matched, err := regexp.MatchString(pattern, val)
-		if err != nil || !matched {
+	for table, m := range matchers {
+		if !m.re.MatchString(val) {
 			continue
 		}
 		// Skip false positives: the string contains the table name but is not
 		// a SQL reference. Heuristic: require proximity to SQL keywords or
 		// the table name appearing verbatim in string.
-		if !isLikelySQLReference(lower, strings.ToLower(table)) {
+		if !isLikelySQLReference(lower, m.lower) {
 			continue
 		}
 		pass.Reportf(pos,
 			"module %q references table %q owned by module %q, violating database boundary",
-			currentModule, table, owner)
+			currentModule, table, m.owner)
 	}
 }
 
@@ -291,12 +313,14 @@ func globToRegexp(pattern string) (*regexp.Regexp, error) {
 	pieces := make([]piece, len(segments))
 	for i, seg := range segments {
 		if seg == "**" {
-			// Matches zero or more entire path segments, each followed by
-			// its "/" — the group is optional so "**" can also match zero
-			// segments (letting "**/migrations/*.sql" match a migrations
-			// directory directly under the walked root, not only a nested
-			// one).
-			pieces[i] = piece{text: `(?:.+/)?`, isDoubleStar: true}
+			// A trailing "**" matches any remaining path (including files with no
+			// trailing slash). An interior "**" matches zero or more path
+			// segments, each followed by "/".
+			if i == len(segments)-1 {
+				pieces[i] = piece{text: `.*`, isDoubleStar: true}
+			} else {
+				pieces[i] = piece{text: `(?:.+/)?`, isDoubleStar: true}
+			}
 			continue
 		}
 		var b strings.Builder

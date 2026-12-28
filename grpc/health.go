@@ -99,6 +99,16 @@ func WithWatchInterval(d time.Duration) HealthServerOption {
 	}
 }
 
+// WithCheckTimeout overrides the per-check timeout applied when Watch or Check
+// runs health checks. Non-positive durations are ignored. The default is 5 seconds.
+func WithCheckTimeout(d time.Duration) HealthServerOption {
+	return func(h *HealthServer) {
+		if d > 0 {
+			h.checkTimeout = d
+		}
+	}
+}
+
 // NewHealthServer creates a HealthServer backed by checker.
 func NewHealthServer(checker HealthChecker, opts ...HealthServerOption) *HealthServer {
 	h := &HealthServer{checker: checker, watchInterval: defaultWatchInterval, checkTimeout: defaultCheckTimeout,
@@ -127,7 +137,11 @@ func (h *HealthServer) Check(ctx context.Context, req *healthpb.HealthCheckReque
 // context is done. Each tick re-queries the checker so checks registered after
 // Watch starts are reflected without restarting the stream.
 func (h *HealthServer) Watch(req *healthpb.HealthCheckRequest, stream healthpb.Health_WatchServer) error {
-	ticker := time.NewTicker(h.watchInterval)
+	interval := h.watchInterval
+	if interval <= 0 {
+		interval = defaultWatchInterval
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	lastStatus := healthpb.HealthCheckResponse_SERVICE_UNKNOWN
@@ -156,8 +170,14 @@ func (h *HealthServer) Watch(req *healthpb.HealthCheckRequest, stream healthpb.H
 func (h *HealthServer) checksFor(service string) (map[string]func(context.Context) error, *checkrun.Runner, error) {
 	switch service {
 	case ReadinessService:
+		if h.checker == nil {
+			return nil, h.readyRunner, nil
+		}
 		return h.checker.ReadinessChecks(), h.readyRunner, nil
 	case "":
+		if h.checker == nil {
+			return nil, h.liveRunner, nil
+		}
 		return h.checker.HealthChecks(), h.liveRunner, nil
 	default:
 		return nil, nil, status.Errorf(codes.NotFound, "unknown service %q", service)

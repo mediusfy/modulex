@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/mediusfy/modulex/provenance"
 )
@@ -278,5 +279,33 @@ func TestNoneCommentaryAlwaysDeclines(t *testing.T) {
 				t.Fatalf("got (%q, %d, %v), want (\"\", 0, nil)", text, tokens, err)
 			}
 		})
+	}
+}
+
+func TestBuildPromptPreservesValidUTF8OnTruncation(t *testing.T) {
+	// Place a 4-byte rune straddling maxDiffBytes so naive byte slicing
+	// would produce invalid UTF-8.
+	prefix := strings.Repeat("a", maxDiffBytes-1)
+	diff := prefix + "🚀tail"
+	prompt := buildPrompt(results(), diff)
+	if !strings.Contains(prompt, "[diff truncated for length]") {
+		t.Fatal("expected truncation marker")
+	}
+	if !utf8.ValidString(prompt) {
+		t.Fatal("prompt contains invalid UTF-8 after truncation")
+	}
+}
+
+func TestSSRFSafeHTTPClientBlocksLoopbackDial(t *testing.T) {
+	client := ssrfSafeHTTPClient()
+	for _, rawURL := range []string{
+		"http://127.0.0.1:1/test",
+		"http://169.254.169.254/computeMetadata/v1/",
+		"http://[::ffff:127.0.0.1]:1/test",
+	} {
+		_, err := client.Get(rawURL)
+		if err == nil || !strings.Contains(err.Error(), "disallowed") {
+			t.Fatalf("Get(%q) err = %v, want disallowed SSRF error", rawURL, err)
+		}
 	}
 }

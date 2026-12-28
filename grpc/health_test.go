@@ -283,3 +283,16 @@ func TestHealthServerWatchReflectsNewlyRegisteredChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestHealthServerZeroValueWatchDoesNotPanic(t *testing.T) {
+	var server grpcadapter.HealthServer
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	stream := &fakeWatchStream{
+		ctx:  ctx,
+		sent: make(chan healthpb.HealthCheckResponse_ServingStatus, 2),
+	}
+	err := server.Watch(&healthpb.HealthCheckRequest{}, stream)
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, healthpb.HealthCheckResponse_SERVING, <-stream.sent)
+}

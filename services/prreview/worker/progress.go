@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os/exec"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -221,6 +222,9 @@ func (r *report) table(b *strings.Builder) {
 		return
 	}
 	fmt.Fprintf(b, "**Engine checks** · %d of %d passed\n\n", passed, len(r.checks))
+	if slices.ContainsFunc(r.checks, func(c provenance.VerificationResult) bool { return c.Status == provenance.StatusFail }) {
+		b.WriteString("**Some checks failed.**\n\n")
+	}
 	for _, c := range r.checks {
 		if c.Status == provenance.StatusPass {
 			continue
@@ -228,9 +232,6 @@ func (r *report) table(b *strings.Builder) {
 		detail := c.Message
 		if detail == "" {
 			detail = c.Reason
-		}
-		if c.Status == provenance.StatusFail {
-			b.WriteString("**Some checks failed.**\n\n")
 		}
 		fmt.Fprintf(b, "<details><summary>%s</summary>\n\n```\n%s\n```\n</details>\n\n", inline(c.Name), limited(escapeUntrusted(detail), 4000))
 	}
