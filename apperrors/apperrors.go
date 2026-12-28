@@ -21,13 +21,18 @@ func Flatten(err error) []string {
 	if err == nil {
 		return nil
 	}
+	return appendFlattened(nil, err)
+}
+
+func appendFlattened(out []string, err error) []string {
+	if err == nil {
+		return out
+	}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		errs := joined.Unwrap()
-		out := make([]string, len(errs))
-		for i, e := range errs {
-			out[i] = e.Error()
+		for _, e := range joined.Unwrap() {
+			out = appendFlattened(out, e)
 		}
 		return out
 	}
-	return []string{err.Error()}
+	return append(out, err.Error())
 }

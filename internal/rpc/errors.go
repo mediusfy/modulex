@@ -52,6 +52,9 @@ func DefaultCode[C any](err error, canceled, deadline, internal C) C {
 // LogHiddenError records the real error server-side when an interceptor
 // replaces its text with InternalErrorMessage.
 func LogHiddenError(ctx context.Context, logger *slog.Logger, msg, targetKey, target, code string, err error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	logger.ErrorContext(ctx, msg,
 		slog.String(targetKey, target),
 		slog.String(LogKeyCode, code),

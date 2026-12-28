@@ -72,6 +72,11 @@ func TestError(t *testing.T) {
 	}
 }
 
+type sliceUnwrapError []error
+
+func (e sliceUnwrapError) Error() string   { return "slice unwrap" }
+func (e sliceUnwrapError) Unwrap() []error { return e }
+
 func TestFlatten(t *testing.T) {
 	if got := apperrors.Flatten(nil); got != nil {
 		t.Fatalf("Flatten(nil) = %v, want nil", got)
@@ -83,5 +88,17 @@ func TestFlatten(t *testing.T) {
 	got := apperrors.Flatten(joined)
 	if len(got) != 2 || got[0] != "first failure" || got[1] != "second failure" {
 		t.Fatalf("Flatten(joined) = %v, want [first failure second failure]", got)
+	}
+
+	nested := errors.Join(errors.Join(errFirst, errSecond), errors.New("third"))
+	gotNested := apperrors.Flatten(nested)
+	if len(gotNested) != 3 || gotNested[0] != "first failure" || gotNested[1] != "second failure" || gotNested[2] != "third" {
+		t.Fatalf("Flatten(nested) = %v, want [first failure second failure third]", gotNested)
+	}
+
+	withNil := sliceUnwrapError{errFirst, nil, errSecond}
+	gotWithNil := apperrors.Flatten(withNil)
+	if len(gotWithNil) != 2 || gotWithNil[0] != "first failure" || gotWithNil[1] != "second failure" {
+		t.Fatalf("Flatten(withNil) = %v, want [first failure second failure]", gotWithNil)
 	}
 }

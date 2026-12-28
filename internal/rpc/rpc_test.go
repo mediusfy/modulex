@@ -73,4 +73,9 @@ func TestDefaultCodeAndConfig(t *testing.T) {
 	LogHiddenError(t.Context(), logger, "hidden", "method", "/svc/Call", "Internal", errors.New("dsn"))
 	assert.Contains(t, buf.String(), "dsn")
 	assert.Contains(t, buf.String(), "/svc/Call")
+
+	// Nil logger falls back to slog.Default() without panicking.
+	require.NotPanics(t, func() {
+		LogHiddenError(t.Context(), nil, "hidden", "method", "/svc/Call", "Internal", errors.New("dsn"))
+	})
 }
