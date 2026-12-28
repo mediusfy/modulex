@@ -11,33 +11,23 @@ import (
 	"connectrpc.com/grpchealth"
 
 	"github.com/mediusfy/modulex/apperrors"
-	"github.com/mediusfy/modulex/internal/checkrun"
+	"github.com/mediusfy/modulex/internal/rpc"
 )
 
 // ReadinessService is the health-check service name that reports a
 // HealthChecker's readiness checks. The empty name reports its liveness
 // checks, following the health protocol's convention that an empty service
 // means the whole server.
-const ReadinessService = "readiness"
+const ReadinessService = rpc.ReadinessService
 
 // ErrUnknownService is the cause of the connect.CodeNotFound error
 // HealthService returns for a service name other than "" and
 // ReadinessService.
 const ErrUnknownService apperrors.Error = "connect: unknown health service"
 
-const (
-	defaultWatchInterval = 5 * time.Second
-	defaultCheckTimeout  = 5 * time.Second
-)
-
 // HealthChecker is the subset of modulex.Registry (which *modulex.Manager
 // implements) that HealthService reads its checks from.
-type HealthChecker interface {
-	// HealthChecks returns the currently registered liveness checks.
-	HealthChecks() map[string]func(context.Context) error
-	// ReadinessChecks returns the currently registered readiness checks.
-	ReadinessChecks() map[string]func(context.Context) error
-}
+type HealthChecker = rpc.HealthChecker
 
 // HealthService implements grpchealth.Checker and grpchealth.Watcher by
 // running a HealthChecker's registered checks on every call, so the reported
@@ -55,13 +45,9 @@ type HealthChecker interface {
 // or nil check counts as a failure. A check that is still running from an
 // earlier probe is joined instead of started again.
 type HealthService struct {
-	checker       HealthChecker
+	router        rpc.HealthRouter
 	watchInterval time.Duration
 	checkTimeout  time.Duration
-	// Liveness and readiness checks may share names, so each set has its
-	// own runner (a runner keys in-flight checks by name).
-	liveRunner  checkrun.Runner
-	readyRunner checkrun.Runner
 }
 
 // HealthServiceOption configures a HealthService.
@@ -83,16 +69,16 @@ func WithCheckTimeout(d time.Duration) HealthServiceOption {
 // NewHealthService returns a HealthService backed by checker, typically a
 // *modulex.Manager.
 func NewHealthService(checker HealthChecker, opts ...HealthServiceOption) *HealthService {
-	h := &HealthService{checker: checker, watchInterval: defaultWatchInterval, checkTimeout: defaultCheckTimeout}
+	h := &HealthService{
+		router:        rpc.HealthRouter{Checker: checker},
+		watchInterval: rpc.DefaultWatchInterval,
+		checkTimeout:  rpc.DefaultCheckTimeout,
+	}
 	for _, opt := range opts {
 		opt(h)
 	}
-	if h.watchInterval <= 0 {
-		h.watchInterval = defaultWatchInterval
-	}
-	if h.checkTimeout <= 0 {
-		h.checkTimeout = defaultCheckTimeout
-	}
+	h.watchInterval = rpc.NormalizeDuration(h.watchInterval, rpc.DefaultWatchInterval)
+	h.checkTimeout = rpc.NormalizeDuration(h.checkTimeout, rpc.DefaultCheckTimeout)
 	return h
 }
 
@@ -110,12 +96,12 @@ func NewHealthHandler(checker HealthChecker, opts ...HealthServiceOption) (strin
 
 // Check implements grpchealth.Checker.
 func (h *HealthService) Check(ctx context.Context, req *grpchealth.CheckRequest) (*grpchealth.CheckResponse, error) {
-	checks, runner, err := h.checksFor(req.Service)
-	if err != nil {
-		return nil, err
+	healthy, known := h.router.Evaluate(ctx, req.Service, h.checkTimeout)
+	if !known {
+		return nil, unknownServiceError(req.Service)
 	}
 	status := grpchealth.StatusNotServing
-	if _, healthy := runner.Run(ctx, checks, h.checkTimeout); healthy {
+	if healthy {
 		status = grpchealth.StatusServing
 	}
 	return &grpchealth.CheckResponse{Status: status}, nil
@@ -126,13 +112,10 @@ func (h *HealthService) Check(ctx context.Context, req *grpchealth.CheckRequest)
 // sends a message only when the status changes. An unknown service fails with
 // connect.CodeNotFound.
 func (h *HealthService) Watch(ctx context.Context, req *grpchealth.CheckRequest, onChange func()) (func(), error) {
-	if _, _, err := h.checksFor(req.Service); err != nil {
-		return nil, err
+	if _, _, known := h.router.ChecksFor(req.Service); !known {
+		return nil, unknownServiceError(req.Service)
 	}
-	interval := h.watchInterval
-	if interval <= 0 {
-		interval = defaultWatchInterval
-	}
+	interval := rpc.NormalizeDuration(h.watchInterval, rpc.DefaultWatchInterval)
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -159,21 +142,8 @@ func (h *HealthService) Watch(ctx context.Context, req *grpchealth.CheckRequest,
 	return stop, nil
 }
 
-func (h *HealthService) checksFor(service string) (map[string]func(context.Context) error, *checkrun.Runner, error) {
-	switch service {
-	case "":
-		if h.checker == nil {
-			return nil, &h.liveRunner, nil
-		}
-		return h.checker.HealthChecks(), &h.liveRunner, nil
-	case ReadinessService:
-		if h.checker == nil {
-			return nil, &h.readyRunner, nil
-		}
-		return h.checker.ReadinessChecks(), &h.readyRunner, nil
-	default:
-		return nil, nil, connectrpc.NewError(connectrpc.CodeNotFound, fmt.Errorf("%w %q", ErrUnknownService, service))
-	}
+func unknownServiceError(service string) error {
+	return connectrpc.NewError(connectrpc.CodeNotFound, fmt.Errorf("%w %q", ErrUnknownService, service))
 }
 
 var (

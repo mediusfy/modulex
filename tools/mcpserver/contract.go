@@ -7,6 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/contract"
 	"github.com/mediusfy/modulex/discovery"
 )
@@ -91,7 +92,7 @@ func readContract(root string) (ReadContractOut, error) {
 		return ReadContractOut{
 			Present:          true,
 			Contract:         diag.Contract,
-			ValidationErrors: unwrapErrors(diag.ValidationError),
+			ValidationErrors: apperrors.Flatten(diag.ValidationError),
 		}, nil
 	}
 

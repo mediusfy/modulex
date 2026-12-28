@@ -182,12 +182,7 @@ func (w *Worker) currentHead(ctx context.Context, req webhook.ReviewRequest) (st
 }
 
 func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, reviewedSHA, owner string) error {
-	token, err := w.Tokens.InstallationToken(ctx, req.InstallationID, req.Owner, req.Repo)
-	if err != nil {
-		return fmt.Errorf("%w: minting installation token: %w", errGitHub, err)
-	}
-
-	reviewedSHA, err = w.reanchorTarget(ctx, key, req, token, reviewedSHA, owner)
+	token, reviewedSHA, err := w.prepareReview(ctx, key, req, reviewedSHA, owner)
 	if err != nil {
 		return err
 	}
@@ -214,12 +209,38 @@ func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.R
 	defer cleanup()
 	w.populateCheckoutMeta(ctx, dir, r)
 
+	tokensUsed, err := w.runEngineAndAI(ctx, key, req, dir, reviewedSHA, r, progress)
+	if err != nil {
+		return err
+	}
+	r.finish()
+	post.final = true
+	if err := publish(ctx); err != nil {
+		return err
+	}
+	return w.complete(ctx, &post, req, tokensUsed)
+}
+
+func (w *Worker) prepareReview(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, reviewedSHA, owner string) (token, sha string, err error) {
+	token, err = w.Tokens.InstallationToken(ctx, req.InstallationID, req.Owner, req.Repo)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: minting installation token: %w", errGitHub, err)
+	}
+	sha, err = w.reanchorTarget(ctx, key, req, token, reviewedSHA, owner)
+	if err != nil {
+		return "", "", err
+	}
+	return token, sha, nil
+}
+
+func (w *Worker) runEngineAndAI(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, dir, reviewedSHA string, r *report, progress func()) (int64, error) {
 	r.state = running
 	r.stage = "Scanning for secrets and protected paths"
 	progress()
+	var err error
 	r.checks, err = w.Reviewer.Review(ctx, dir, engine.BaseRefName, "HEAD")
 	if err != nil {
-		return fmt.Errorf("%w: running engine: %w", errEngine, err)
+		return 0, fmt.Errorf("%w: running engine: %w", errEngine, err)
 	}
 	r.stage = "Preparing the review summary"
 	r.evidence = w.evidenceSnapshot(ctx, req, reviewedSHA)
@@ -230,12 +251,7 @@ func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.R
 		r.stage = "Waiting for verification"
 		w.refreshEvidence(ctx, req, r, progress)
 	}
-	r.finish()
-	post.final = true
-	if err := publish(ctx); err != nil {
-		return err
-	}
-	return w.complete(ctx, &post, req, tokensUsed)
+	return tokensUsed, nil
 }
 
 // retireInterrupted retires the progress animation on a retryable failure

@@ -9,6 +9,7 @@ import (
 	connectrpc "connectrpc.com/connect"
 
 	"github.com/mediusfy/modulex/apperrors"
+	"github.com/mediusfy/modulex/internal/rpc"
 )
 
 // Sentinel errors a client can compare against with errors.Is after
@@ -70,14 +71,10 @@ var clientSafeCodes = map[connectrpc.Code]bool{
 // errHidden is the error ServerErrorInterceptor sends in place of one that
 // maps to a code outside clientSafeCodes; callers see its text, "internal
 // error".
-const errHidden apperrors.Error = "internal error"
+const errHidden apperrors.Error = rpc.InternalErrorMessage
 
-// Log attribute keys used by ServerErrorInterceptor.
-const (
-	logKeyProcedure = "procedure"
-	logKeyCode      = "code"
-	logKeyError     = "error"
-)
+// logKeyProcedure is the structured log key for the Connect procedure name.
+const logKeyProcedure = "procedure"
 
 // ErrorMapping maps a domain error to the Connect code that best describes
 // it. A service implements one, checking its own sentinel errors with
@@ -90,45 +87,32 @@ type ErrorMapping func(err error) connectrpc.Code
 // cannot see a service's domain errors, so a service should check its own
 // first and fall back to this.
 func DefaultErrorMapping(err error) connectrpc.Code {
-	switch {
-	case errors.Is(err, context.Canceled):
-		return connectrpc.CodeCanceled
-	case errors.Is(err, context.DeadlineExceeded):
-		return connectrpc.CodeDeadlineExceeded
-	default:
-		return connectrpc.CodeInternal
-	}
-}
-
-// serverErrorConfig holds ServerErrorInterceptor's options.
-type serverErrorConfig struct {
-	exposeInternal bool
-	logger         *slog.Logger
+	return rpc.DefaultCode(err, connectrpc.CodeCanceled, connectrpc.CodeDeadlineExceeded, connectrpc.CodeInternal)
 }
 
 // ServerErrorOption configures ServerErrorInterceptor.
-type ServerErrorOption func(*serverErrorConfig)
+type ServerErrorOption func(*rpc.ServerErrorConfig)
 
 // WithExposeInternalErrors makes ServerErrorInterceptor send a handler
 // error's real text even when it maps to a code outside the client-safe set
 // (CodeInternal, CodeUnknown and the rest). Do not use it for a service
 // reachable by untrusted callers.
 func WithExposeInternalErrors() ServerErrorOption {
-	return func(c *serverErrorConfig) { c.exposeInternal = true }
+	return func(c *rpc.ServerErrorConfig) { c.ExposeInternal = true }
 }
 
 // WithServerErrorLogger sets the logger ServerErrorInterceptor uses to record
 // the real text of an error it hides from the caller. If not provided, or
 // nil, slog.Default() is used.
 func WithServerErrorLogger(logger *slog.Logger) ServerErrorOption {
-	return func(c *serverErrorConfig) { c.logger = logger }
+	return func(c *rpc.ServerErrorConfig) { c.Logger = logger }
 }
 
 // serverErrorInterceptor implements connect.Interceptor for
 // ServerErrorInterceptor.
 type serverErrorInterceptor struct {
 	mapping ErrorMapping
-	cfg     serverErrorConfig
+	cfg     rpc.ServerErrorConfig
 }
 
 // ServerErrorInterceptor returns a handler interceptor that converts the
@@ -155,14 +139,11 @@ func ServerErrorInterceptor(mapping ErrorMapping, opts ...ServerErrorOption) con
 	if mapping == nil {
 		mapping = DefaultErrorMapping
 	}
-	cfg := serverErrorConfig{}
-	for _, opt := range opts {
-		opt(&cfg)
+	rawOpts := make([]func(*rpc.ServerErrorConfig), len(opts))
+	for i, opt := range opts {
+		rawOpts[i] = opt
 	}
-	if cfg.logger == nil {
-		cfg.logger = slog.Default()
-	}
-	return &serverErrorInterceptor{mapping: mapping, cfg: cfg}
+	return &serverErrorInterceptor{mapping: mapping, cfg: rpc.NewServerErrorConfig(rawOpts...)}
 }
 
 func (i *serverErrorInterceptor) WrapUnary(next connectrpc.UnaryFunc) connectrpc.UnaryFunc {
@@ -193,13 +174,11 @@ func (i *serverErrorInterceptor) mapError(ctx context.Context, procedure string,
 		return err
 	}
 	code := i.mapping(err)
-	if i.cfg.exposeInternal || clientSafeCodes[code] {
+	if i.cfg.ExposeInternal || clientSafeCodes[code] {
 		return connectrpc.NewError(code, err)
 	}
-	i.cfg.logger.ErrorContext(ctx, "connect: handler returned an internal error",
-		slog.String(logKeyProcedure, procedure),
-		slog.String(logKeyCode, code.String()),
-		slog.Any(logKeyError, err))
+	rpc.LogHiddenError(ctx, i.cfg.Logger, "connect: handler returned an internal error",
+		logKeyProcedure, procedure, code.String(), err)
 	return connectrpc.NewError(code, errHidden)
 }
 

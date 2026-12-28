@@ -122,16 +122,47 @@ const changelogFixtureBase = `# Changelog
 // matching, an unrelated change, no protectedPaths declared, and the
 // CHANGELOG.md/go.mod exceptions — table-driven since every case shares the
 // same repo-setup shape.
-func TestCheckProtectedPaths_SingleFileScenarios(t *testing.T) {
-	tests := []struct {
-		name           string
-		file           string
-		initial        string
-		updated        string
-		protectedPaths []string
-		wantStatus     provenance.Status
-		wantMessageHas string
-	}{
+type singleFileCase struct {
+	name           string
+	file           string
+	initial        string
+	updated        string
+	protectedPaths []string
+	wantStatus     provenance.Status
+	wantMessageHas string
+}
+
+func runSingleFileCases(t *testing.T, tests []singleFileCase) {
+	t.Helper()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := newTestRepo(t)
+			writeFile(t, root, tt.file, tt.initial)
+			runGit(t, root, "add", tt.file)
+			runGit(t, root, "commit", "--quiet", "-m", "base")
+			runGit(t, root, "branch", "base")
+
+			writeFile(t, root, tt.file, tt.updated)
+			runGit(t, root, "commit", "--quiet", "-am", "update "+tt.file)
+
+			result := CheckProtectedPaths(context.Background(), root, "base", "HEAD", tt.protectedPaths)
+			assertProtectedPathResult(t, result, tt.wantStatus, tt.wantMessageHas)
+		})
+	}
+}
+
+func assertProtectedPathResult(t *testing.T, result provenance.VerificationResult, wantStatus provenance.Status, wantMessageHas string) {
+	t.Helper()
+	if result.Status != wantStatus {
+		t.Fatalf("Status = %q, want %q; Message: %s", result.Status, wantStatus, result.Message)
+	}
+	if wantMessageHas != "" && !strings.Contains(result.Message, wantMessageHas) {
+		t.Errorf("Message = %q, want it to contain %q", result.Message, wantMessageHas)
+	}
+}
+
+func TestCheckProtectedPaths_Globs(t *testing.T) {
+	runSingleFileCases(t, []singleFileCase{
 		{
 			name:           "exact match on a file with no exception fails",
 			file:           "SECURITY.md",
@@ -189,6 +220,11 @@ func TestCheckProtectedPaths_SingleFileScenarios(t *testing.T) {
 			protectedPaths: nil,
 			wantStatus:     provenance.StatusPass,
 		},
+	})
+}
+
+func TestCheckProtectedPaths_Changelog(t *testing.T) {
+	runSingleFileCases(t, []singleFileCase{
 		{
 			name:    "changelog addition within Unreleased passes",
 			file:    "CHANGELOG.md",
@@ -215,6 +251,11 @@ func TestCheckProtectedPaths_SingleFileScenarios(t *testing.T) {
 			protectedPaths: []string{"CHANGELOG.md"},
 			wantStatus:     provenance.StatusFail,
 		},
+	})
+}
+
+func TestCheckProtectedPaths_GoMod(t *testing.T) {
+	runSingleFileCases(t, []singleFileCase{
 		{
 			name:           "go.mod retract edit fails",
 			file:           "go.mod",
@@ -255,6 +296,11 @@ func TestCheckProtectedPaths_SingleFileScenarios(t *testing.T) {
 			protectedPaths: []string{"go.mod"},
 			wantStatus:     provenance.StatusFail,
 		},
+	})
+}
+
+func TestCheckProtectedPaths_InvalidGlobs(t *testing.T) {
+	runSingleFileCases(t, []singleFileCase{
 		{
 			name:           "invalid glob pattern fails naming the pattern even when no protected file changed",
 			file:           "app.go",
@@ -273,29 +319,7 @@ func TestCheckProtectedPaths_SingleFileScenarios(t *testing.T) {
 			wantStatus:     provenance.StatusFail,
 			wantMessageHas: `SECURITY.md matches protected path "SECURITY.md"`,
 		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			root := newTestRepo(t)
-			writeFile(t, root, tt.file, tt.initial)
-			runGit(t, root, "add", tt.file)
-			runGit(t, root, "commit", "--quiet", "-m", "base")
-			runGit(t, root, "branch", "base")
-
-			writeFile(t, root, tt.file, tt.updated)
-			runGit(t, root, "commit", "--quiet", "-am", "update "+tt.file)
-
-			result := CheckProtectedPaths(context.Background(), root, "base", "HEAD", tt.protectedPaths)
-
-			if result.Status != tt.wantStatus {
-				t.Fatalf("Status = %q, want %q; Message: %s", result.Status, tt.wantStatus, result.Message)
-			}
-			if tt.wantMessageHas != "" && !strings.Contains(result.Message, tt.wantMessageHas) {
-				t.Errorf("Message = %q, want it to contain %q", result.Message, tt.wantMessageHas)
-			}
-		})
-	}
+	})
 }
 
 // securityFixtureBase is long enough that a one-line edit leaves git's

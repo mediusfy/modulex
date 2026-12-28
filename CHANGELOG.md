@@ -9,11 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added `apperrors.Flatten` to share `errors.Join` error-tree flattening
+  between `agentreview` and `tools/mcpserver`.
+
 - Added `contract.Diagnostic` and `contract.Inspect` to share contract
   load/parse/validation diagnostic handling between `tools/agentcli` and
   `tools/mcpserver`.
 
 ### Changed
+
+- Extracted `internal/rpc` (`HealthRouter`, `HealthChecker`, `ReadinessService`,
+  `ServerErrorConfig`, `DefaultCode`, `LogHiddenError`) to share health-check
+  routing and server error mapping between `connect` and `grpc` without
+  changing public APIs.
+
+- Extracted `internal/textutil.TruncateUTF8` to share rune-safe string
+  truncation between `patchapply` and `services/prreview/ai`.
+
+- Simplified `services/prreview/store` (`nowOrDefault`),
+  `services/prreview/worker` (`prepareReview`, `runEngineAndAI`), and
+  `services/prreview/engine` (`newGitRunner`, `fetchAndWarm`), split oversized
+  test functions in `review/protectedpaths_test.go`, `wire_test.go`, and
+  `modulex_test.go`, and updated `TECH_DEBT.md` to archive resolved items.
 
 - Consolidated `patchapply` secret redaction onto `provenance.RedactSecrets`,
   eliminating the duplicate `secretPatterns` list and `redact()` helper.

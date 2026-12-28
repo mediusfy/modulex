@@ -1002,108 +1002,20 @@ func TestDependencyOrderOverridesRegistrationOrder(t *testing.T) {
 	}
 }
 
-func TestGraphValidationTable(t *testing.T) {
-	tests := []struct {
-		name    string
-		modules []struct {
-			name string
-			deps []string
-		}
-		wantErr   error
-		wantOrder []string
-	}{
-		{
-			name: "simple chain",
-			modules: []struct {
-				name string
-				deps []string
-			}{
-				{name: "a", deps: nil},
-				{name: "b", deps: []string{"a"}},
-				{name: "c", deps: []string{"b"}},
-			},
-			wantErr:   nil,
-			wantOrder: []string{"a", "b", "c"},
-		},
-		{
-			name: "self dependency",
-			modules: []struct {
-				name string
-				deps []string
-			}{
-				{name: "a", deps: []string{"a"}},
-			},
-			wantErr: modulex.ErrSelfDependency,
-		},
-		{
-			name: "missing dependency",
-			modules: []struct {
-				name string
-				deps []string
-			}{
-				{name: "a", deps: []string{"missing"}},
-			},
-			wantErr: modulex.ErrDependencyNotFound,
-		},
-		{
-			name: "empty dependency name",
-			modules: []struct {
-				name string
-				deps []string
-			}{
-				{name: "a", deps: []string{""}},
-			},
-			wantErr: modulex.ErrInvalidDependencyName,
-		},
-		{
-			name: "whitespace dependency name",
-			modules: []struct {
-				name string
-				deps []string
-			}{
-				{name: "a", deps: []string{"   "}},
-			},
-			wantErr: modulex.ErrInvalidDependencyName,
-		},
-		{
-			name: "two node cycle",
-			modules: []struct {
-				name string
-				deps []string
-			}{
-				{name: "a", deps: []string{"b"}},
-				{name: "b", deps: []string{"a"}},
-			},
-			wantErr: modulex.ErrCircularDependency,
-		},
-		{
-			name: "three node cycle",
-			modules: []struct {
-				name string
-				deps []string
-			}{
-				{name: "a", deps: []string{"b"}},
-				{name: "b", deps: []string{"c"}},
-				{name: "c", deps: []string{"a"}},
-			},
-			wantErr: modulex.ErrCircularDependency,
-		},
-		{
-			name: "diamond",
-			modules: []struct {
-				name string
-				deps []string
-			}{
-				{name: "a", deps: nil},
-				{name: "b", deps: []string{"a"}},
-				{name: "c", deps: []string{"a"}},
-				{name: "d", deps: []string{"b", "c"}},
-			},
-			wantErr:   nil,
-			wantOrder: []string{"a", "b", "c", "d"},
-		},
-	}
+type graphModuleSpec struct {
+	name string
+	deps []string
+}
 
+type graphValidationCase struct {
+	name      string
+	modules   []graphModuleSpec
+	wantErr   error
+	wantOrder []string
+}
+
+func runGraphValidationCases(t *testing.T, tests []graphValidationCase) {
+	t.Helper()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			manager := newTestManager(nil)
@@ -1125,11 +1037,77 @@ func TestGraphValidationTable(t *testing.T) {
 			if tt.wantErr == nil {
 				require.NoError(t, err)
 				assert.Equal(t, tt.wantOrder, order)
-			} else {
-				assert.ErrorIs(t, err, tt.wantErr)
+				return
 			}
+			assert.ErrorIs(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestGraphValidation_ValidTopologies(t *testing.T) {
+	runGraphValidationCases(t, []graphValidationCase{
+		{
+			name: "simple chain",
+			modules: []graphModuleSpec{
+				{name: "a"},
+				{name: "b", deps: []string{"a"}},
+				{name: "c", deps: []string{"b"}},
+			},
+			wantOrder: []string{"a", "b", "c"},
+		},
+		{
+			name: "diamond",
+			modules: []graphModuleSpec{
+				{name: "a"},
+				{name: "b", deps: []string{"a"}},
+				{name: "c", deps: []string{"a"}},
+				{name: "d", deps: []string{"b", "c"}},
+			},
+			wantOrder: []string{"a", "b", "c", "d"},
+		},
+	})
+}
+
+func TestGraphValidation_Errors(t *testing.T) {
+	runGraphValidationCases(t, []graphValidationCase{
+		{
+			name:    "self dependency",
+			modules: []graphModuleSpec{{name: "a", deps: []string{"a"}}},
+			wantErr: modulex.ErrSelfDependency,
+		},
+		{
+			name:    "missing dependency",
+			modules: []graphModuleSpec{{name: "a", deps: []string{"missing"}}},
+			wantErr: modulex.ErrDependencyNotFound,
+		},
+		{
+			name:    "empty dependency name",
+			modules: []graphModuleSpec{{name: "a", deps: []string{""}}},
+			wantErr: modulex.ErrInvalidDependencyName,
+		},
+		{
+			name:    "whitespace dependency name",
+			modules: []graphModuleSpec{{name: "a", deps: []string{"   "}}},
+			wantErr: modulex.ErrInvalidDependencyName,
+		},
+		{
+			name: "two node cycle",
+			modules: []graphModuleSpec{
+				{name: "a", deps: []string{"b"}},
+				{name: "b", deps: []string{"a"}},
+			},
+			wantErr: modulex.ErrCircularDependency,
+		},
+		{
+			name: "three node cycle",
+			modules: []graphModuleSpec{
+				{name: "a", deps: []string{"b"}},
+				{name: "b", deps: []string{"c"}},
+				{name: "c", deps: []string{"a"}},
+			},
+			wantErr: modulex.ErrCircularDependency,
+		},
+	})
 }
 
 // FuzzGraphValidation feeds random dependency graphs to the manager and checks
@@ -2177,15 +2155,28 @@ func TestStopModulesAfterInitFailure(t *testing.T) {
 	}
 }
 
-func TestSupervisedTaskGo(t *testing.T) {
-	sentinelErr := errors.New("task failed")
+type supervisedTaskGoCase struct {
+	name   string
+	policy modulex.PanicPolicy
+	act    func(t *testing.T, manager *modulex.Manager) (*modulex.TaskHandle, error)
+	assert func(t *testing.T, handle *modulex.TaskHandle, err error)
+}
 
-	tests := []struct {
-		name   string
-		policy modulex.PanicPolicy
-		act    func(t *testing.T, manager *modulex.Manager) (*modulex.TaskHandle, error)
-		assert func(t *testing.T, handle *modulex.TaskHandle, err error)
-	}{
+func runSupervisedTaskGoCases(t *testing.T, tests []supervisedTaskGoCase) {
+	t.Helper()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			manager := newTestManagerWithPanicPolicy(tt.policy)
+			defer func() { _ = manager.StopModules(context.Background()) }()
+			handle, err := tt.act(t, manager)
+			tt.assert(t, handle, err)
+		})
+	}
+}
+
+func TestSupervisedTaskGo_Execution(t *testing.T) {
+	sentinelErr := errors.New("task failed")
+	runSupervisedTaskGoCases(t, []supervisedTaskGoCase{
 		{
 			name: "successful task returns nil and exposes its name",
 			act: func(t *testing.T, manager *modulex.Manager) (*modulex.TaskHandle, error) {
@@ -2212,6 +2203,25 @@ func TestSupervisedTaskGo(t *testing.T) {
 				assert.ErrorIs(t, handle.Wait(), sentinelErr)
 			},
 		},
+		{
+			name: "panic is recovered and reported by default",
+			act: func(t *testing.T, manager *modulex.Manager) (*modulex.TaskHandle, error) {
+				return manager.Go(context.Background(), "panic-task", func(ctx context.Context) error {
+					panic("simulated panic")
+				})
+			},
+			assert: func(t *testing.T, handle *modulex.TaskHandle, err error) {
+				require.NoError(t, err)
+				waitErr := handle.Wait()
+				require.Error(t, waitErr)
+				assert.ErrorContains(t, waitErr, "simulated panic")
+			},
+		},
+	})
+}
+
+func TestSupervisedTaskGo_Validation(t *testing.T) {
+	runSupervisedTaskGoCases(t, []supervisedTaskGoCase{
 		{
 			name: "duplicate task name is rejected",
 			act: func(t *testing.T, manager *modulex.Manager) (*modulex.TaskHandle, error) {
@@ -2241,20 +2251,6 @@ func TestSupervisedTaskGo(t *testing.T) {
 			},
 		},
 		{
-			name: "panic is recovered and reported by default",
-			act: func(t *testing.T, manager *modulex.Manager) (*modulex.TaskHandle, error) {
-				return manager.Go(context.Background(), "panic-task", func(ctx context.Context) error {
-					panic("simulated panic")
-				})
-			},
-			assert: func(t *testing.T, handle *modulex.TaskHandle, err error) {
-				require.NoError(t, err)
-				waitErr := handle.Wait()
-				require.Error(t, waitErr)
-				assert.ErrorContains(t, waitErr, "simulated panic")
-			},
-		},
-		{
 			name: "empty task name is rejected",
 			act: func(t *testing.T, manager *modulex.Manager) (*modulex.TaskHandle, error) {
 				return manager.Go(context.Background(), "   ", func(ctx context.Context) error { return nil })
@@ -2273,158 +2269,112 @@ func TestSupervisedTaskGo(t *testing.T) {
 				assert.ErrorContains(t, err, "task function must not be nil")
 			},
 		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			manager := newTestManagerWithPanicPolicy(tt.policy)
-			defer func() { _ = manager.StopModules(context.Background()) }()
-			handle, err := tt.act(t, manager)
-			tt.assert(t, handle, err)
-		})
-	}
+	})
 }
 
-func TestSupervisedTaskShutdown(t *testing.T) {
+func startModuleWithTask(t *testing.T, manager *modulex.Manager, cfg mockModuleConfig) {
+	t.Helper()
+	require.NoError(t, manager.RegisterModule(newMockModule(t, cfg)))
+	require.NoError(t, manager.InitModules(context.Background()))
+	require.NoError(t, manager.StartModules(context.Background()))
+}
+
+func TestSupervisedTaskShutdown_CancelsAndAwaits(t *testing.T) {
+	manager := newTestManager(nil)
+	var handle *modulex.TaskHandle
+	var taskStarted, taskFinished sync.WaitGroup
+	taskStarted.Add(1)
+	taskFinished.Add(1)
+
+	startModuleWithTask(t, manager, mockModuleConfig{
+		name: "mod-a",
+		onStart: func() {
+			h, err := manager.Go(context.Background(), "blocking-task", func(ctx context.Context) error {
+				taskStarted.Done()
+				<-ctx.Done()
+				taskFinished.Done()
+				return nil
+			})
+			require.NoError(t, err)
+			handle = h
+		},
+		onStop: func() {
+			require.NotNil(t, handle)
+			assert.NoError(t, handle.Wait())
+		},
+	})
+
+	taskStarted.Wait()
+	err := manager.StopModules(context.Background())
+	taskFinished.Wait()
+	assert.NoError(t, err)
+	assert.Equal(t, modulex.StateStopped, manager.State())
+}
+
+func TestSupervisedTaskShutdown_JoinsErrors(t *testing.T) {
 	sentinelErr := errors.New("background task failed")
-
-	tests := []struct {
-		name   string
-		act    func(t *testing.T, manager *modulex.Manager) error
-		assert func(t *testing.T, manager *modulex.Manager, err error)
-	}{
-		{
-			name: "tasks are cancelled and awaited before modules stop",
-			act: func(t *testing.T, manager *modulex.Manager) error {
-				var handle *modulex.TaskHandle
-				var taskStarted, taskFinished sync.WaitGroup
-				taskStarted.Add(1)
-				taskFinished.Add(1)
-
-				mod := newMockModule(t, mockModuleConfig{
-					name: "mod-a",
-					onStart: func() {
-						h, err := manager.Go(context.Background(), "blocking-task", func(ctx context.Context) error {
-							taskStarted.Done()
-							<-ctx.Done()
-							taskFinished.Done()
-							return nil
-						})
-						require.NoError(t, err)
-						handle = h
-					},
-					onStop: func() {
-						require.NotNil(t, handle)
-						assert.NoError(t, handle.Wait())
-					},
-				})
-				require.NoError(t, manager.RegisterModule(mod))
-				require.NoError(t, manager.InitModules(context.Background()))
-				require.NoError(t, manager.StartModules(context.Background()))
-
-				taskStarted.Wait()
-				err := manager.StopModules(context.Background())
-				taskFinished.Wait()
-				return err
-			},
-			assert: func(t *testing.T, manager *modulex.Manager, err error) {
-				assert.NoError(t, err)
-				assert.Equal(t, modulex.StateStopped, manager.State())
-			},
+	manager := newTestManager(nil)
+	startModuleWithTask(t, manager, mockModuleConfig{
+		name: "mod-a",
+		onStart: func() {
+			_, err := manager.Go(context.Background(), "failing-task", func(ctx context.Context) error {
+				return sentinelErr
+			})
+			require.NoError(t, err)
 		},
-		{
-			name: "task errors are joined into StopModules error",
-			act: func(t *testing.T, manager *modulex.Manager) error {
-				mod := newMockModule(t, mockModuleConfig{
-					name: "mod-a",
-					onStart: func() {
-						_, err := manager.Go(context.Background(), "failing-task", func(ctx context.Context) error {
-							return sentinelErr
-						})
-						require.NoError(t, err)
-					},
-				})
-				require.NoError(t, manager.RegisterModule(mod))
-				require.NoError(t, manager.InitModules(context.Background()))
-				require.NoError(t, manager.StartModules(context.Background()))
-				return manager.StopModules(context.Background())
-			},
-			assert: func(t *testing.T, manager *modulex.Manager, err error) {
-				require.Error(t, err)
-				assert.ErrorIs(t, err, sentinelErr)
-				assert.ErrorContains(t, err, "failing-task")
-			},
+	})
+
+	err := manager.StopModules(context.Background())
+	require.Error(t, err)
+	assert.ErrorIs(t, err, sentinelErr)
+	assert.ErrorContains(t, err, "failing-task")
+}
+
+func TestSupervisedTaskShutdown_RejectsLateTasks(t *testing.T) {
+	manager := newTestManager(nil)
+	startModuleWithTask(t, manager, mockModuleConfig{
+		name: "mod-a",
+		onStart: func() {
+			_, err := manager.Go(context.Background(), "blocking-task", func(ctx context.Context) error {
+				<-ctx.Done()
+				return nil
+			})
+			require.NoError(t, err)
 		},
-		{
-			name: "new tasks are rejected while StopModules is in progress",
-			act: func(t *testing.T, manager *modulex.Manager) error {
-				mod := newMockModule(t, mockModuleConfig{
-					name: "mod-a",
-					onStart: func() {
-						_, err := manager.Go(context.Background(), "blocking-task", func(ctx context.Context) error {
-							<-ctx.Done()
-							return nil
-						})
-						require.NoError(t, err)
-					},
-				})
-				require.NoError(t, manager.RegisterModule(mod))
-				require.NoError(t, manager.InitModules(context.Background()))
-				require.NoError(t, manager.StartModules(context.Background()))
+	})
 
-				stopDone := make(chan error, 1)
-				go func() { stopDone <- manager.StopModules(context.Background()) }()
+	stopDone := make(chan error, 1)
+	go func() { stopDone <- manager.StopModules(context.Background()) }()
 
-				var startErr error
-				require.Eventually(t, func() bool {
-					_, startErr = manager.Go(context.Background(), "late-task", func(ctx context.Context) error {
-						return nil
-					})
-					return errors.Is(startErr, modulex.ErrRegistryLocked)
-				}, 2*time.Second, 10*time.Millisecond)
-
-				return <-stopDone
-			},
-			assert: func(t *testing.T, manager *modulex.Manager, err error) {
-				assert.NoError(t, err)
-			},
-		},
-		{
-			name: "StopModules timeout is reported when tasks ignore cancellation",
-			act: func(t *testing.T, manager *modulex.Manager) error {
-				mod := newMockModule(t, mockModuleConfig{
-					name: "mod-a",
-					onStart: func() {
-						_, err := manager.Go(context.Background(), "ignore-cancel-task", func(ctx context.Context) error {
-							<-make(chan struct{}) // never returns
-							return nil
-						})
-						require.NoError(t, err)
-					},
-				})
-				require.NoError(t, manager.RegisterModule(mod))
-				require.NoError(t, manager.InitModules(context.Background()))
-				require.NoError(t, manager.StartModules(context.Background()))
-
-				ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-				defer cancel()
-				return manager.StopModules(ctx)
-			},
-			assert: func(t *testing.T, manager *modulex.Manager, err error) {
-				require.Error(t, err)
-				assert.ErrorIs(t, err, context.DeadlineExceeded)
-				assert.ErrorContains(t, err, "timed out waiting for tasks")
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			manager := newTestManager(nil)
-			err := tt.act(t, manager)
-			tt.assert(t, manager, err)
+	require.Eventually(t, func() bool {
+		_, startErr := manager.Go(context.Background(), "late-task", func(ctx context.Context) error {
+			return nil
 		})
-	}
+		return errors.Is(startErr, modulex.ErrRegistryLocked)
+	}, 2*time.Second, 10*time.Millisecond)
+
+	assert.NoError(t, <-stopDone)
+}
+
+func TestSupervisedTaskShutdown_Timeout(t *testing.T) {
+	manager := newTestManager(nil)
+	startModuleWithTask(t, manager, mockModuleConfig{
+		name: "mod-a",
+		onStart: func() {
+			_, err := manager.Go(context.Background(), "ignore-cancel-task", func(ctx context.Context) error {
+				<-make(chan struct{}) // never returns
+				return nil
+			})
+			require.NoError(t, err)
+		},
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	err := manager.StopModules(ctx)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.ErrorContains(t, err, "timed out waiting for tasks")
 }
 
 // TestGoNeverSpawnsAfterStopModulesHasReturned races Go against StopModules

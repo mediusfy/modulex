@@ -65,10 +65,7 @@ func NewPostgres(dsn string) (*Postgres, error) {
 }
 
 func (p *Postgres) now() time.Time {
-	if p.Now != nil {
-		return p.Now()
-	}
-	return time.Now()
+	return nowOrDefault(p.Now)
 }
 
 // advisoryLockKind namespaces the two keyspaces (job keys, dedup delivery

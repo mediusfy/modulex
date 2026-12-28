@@ -13,3 +13,26 @@ type Error string
 
 // Error implements the error interface.
 func (e Error) Error() string { return string(e) }
+
+// Flatten flattens an error tree built by errors.Join into one string per
+// leaf error. For any other non-nil error it returns a single-element slice
+// containing err.Error(), and for nil it returns nil.
+func Flatten(err error) []string {
+	if err == nil {
+		return nil
+	}
+	return appendFlattened(nil, err)
+}
+
+func appendFlattened(out []string, err error) []string {
+	if err == nil {
+		return out
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range joined.Unwrap() {
+			out = appendFlattened(out, e)
+		}
+		return out
+	}
+	return append(out, err.Error())
+}

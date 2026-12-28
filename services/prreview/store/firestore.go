@@ -33,10 +33,7 @@ func (f *Firestore) Close() error {
 }
 
 func (f *Firestore) now() time.Time {
-	if f.Now != nil {
-		return f.Now()
-	}
-	return time.Now()
+	return nowOrDefault(f.Now)
 }
 
 // jobDoc is the wire form of Job.
