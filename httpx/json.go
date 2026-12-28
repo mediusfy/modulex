@@ -62,16 +62,18 @@ func WriteJSON(w http.ResponseWriter, r *http.Request, logger *slog.Logger, stat
 // DecodeJSON decodes a single JSON object from r.Body into T, enforcing a
 // maximum body size of maxBytes (when maxBytes > 0), rejecting unknown fields,
 // and rejecting empty bodies or trailing data after the first JSON value.
+const defaultMaxJSONBytes int64 = 1 << 20
+
 func DecodeJSON[T any](r *http.Request, maxBytes int64) (T, error) {
 	var zero T
 	if r == nil || r.Body == nil {
 		return zero, ErrEmptyBody
 	}
 
-	body := r.Body
-	if maxBytes > 0 {
-		body = http.MaxBytesReader(nil, r.Body, maxBytes)
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxJSONBytes
 	}
+	body := http.MaxBytesReader(nil, r.Body, maxBytes)
 
 	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()

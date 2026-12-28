@@ -121,13 +121,19 @@ func resolveOptions(name string, opts []Option) options {
 	return cfg
 }
 
-func (m *dbModule) Init(ctx context.Context, reg modulex.Registry) error {
+func (m *dbModule) Init(ctx context.Context, reg modulex.Registry) (err error) {
 	if m.openOnInit {
-		db, err := sql.Open(m.driverName, m.dsn)
-		if err != nil {
-			return fmt.Errorf("sqldb: open %q: %w", m.driverName, err)
+		db, openErr := sql.Open(m.driverName, m.dsn)
+		if openErr != nil {
+			return fmt.Errorf("sqldb: open %q: %w", m.driverName, openErr)
 		}
 		m.db = db
+		defer func() {
+			if err != nil {
+				_ = m.db.Close()
+				m.db = nil
+			}
+		}()
 	}
 	if m.db == nil {
 		return ErrNilDB

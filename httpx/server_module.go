@@ -102,11 +102,17 @@ func (m *serverModule) Init(_ context.Context, reg modulex.Registry) error {
 	return nil
 }
 
+const defaultReadHeaderTimeout = 10 * time.Second
+
 func (m *serverModule) Start(ctx context.Context) error {
+	readHeaderTimeout := m.cfg.readHeaderTimeout
+	if readHeaderTimeout <= 0 {
+		readHeaderTimeout = defaultReadHeaderTimeout
+	}
 	srv := &http.Server{
 		Addr:              m.addr,
 		Handler:           m.buildHandler(m.mgr),
-		ReadHeaderTimeout: m.cfg.readHeaderTimeout,
+		ReadHeaderTimeout: readHeaderTimeout,
 	}
 	if m.cfg.serverConfig != nil {
 		m.cfg.serverConfig(srv)
