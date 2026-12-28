@@ -90,6 +90,7 @@ private fun runChecks(service: ModulexService, title: String, checks: List<PlanC
 
 private fun recommendPlan(service: ModulexService, changedFiles: List<String>): Plan {
     val args = JsonObject()
+    service.root?.let { args.addProperty("root", it.toString()) }
     val files = JsonArray()
     changedFiles.forEach(files::add)
     args.add("changed_files", files)

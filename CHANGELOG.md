@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `editors/tool-surface.json`, the VS Code extension, and the IntelliJ plugin
+  now pass `root` to `recommend_verification`, enabling module-aware focused
+  checks (`verify.PlanForModules`) for nested modules such as `kafka/` and
+  `connect/`.
+
+- `services/prreview` now closes its Firestore or PostgreSQL store client on
+  shutdown via `Store.Close()` (`cmd/receiver` and `cmd/worker`).
+
+- `scripts/check-api-compat.sh` now includes `./apperrors` in the compatibility
+  surface, and `make vuln` now runs `govulncheck` across all `NESTED_MODULES`
+  in addition to the root module.
+
 - `kafka.EventBus` now rejects `kgo.ConsumeTopics` in `WithClientOptions`
   (`ErrConsumeTopicsOption`), marks unresolved `ReplayNew` offsets before
   allowing rebalances, bounds durable handler contexts to the poll's

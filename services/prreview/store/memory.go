@@ -27,6 +27,9 @@ func NewMemory() *Memory {
 	}
 }
 
+// Close satisfies bootstrap.Store with no resources to release.
+func (m *Memory) Close() error { return nil }
+
 func (m *Memory) Mutate(_ context.Context, key JobKey, mutate func(Job) Job) (Job, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -45,6 +45,14 @@ type Postgres struct {
 	Now func() time.Time
 }
 
+// Close closes the underlying database pool.
+func (p *Postgres) Close() error {
+	if p.DB != nil {
+		return p.DB.Close()
+	}
+	return nil
+}
+
 // NewPostgres opens a connection pool against dsn using the pgx stdlib
 // driver and returns a Postgres store wrapping it. The caller owns the
 // returned *sql.DB and must Close it on shutdown.

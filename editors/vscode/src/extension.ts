@@ -203,9 +203,11 @@ async function runChecks(
 
 async function recommendPlan(
   files: string[],
+  root?: string,
 ): Promise<RecommendVerificationResult> {
   const c = await getClient();
   return c.callTool<RecommendVerificationResult>(TOOL.recommendVerification, {
+    ...(root ? { root } : {}),
     changed_files: files,
   });
 }
@@ -222,7 +224,7 @@ async function runFocusedVerification(): Promise<void> {
     );
     return;
   }
-  const { plan } = await recommendPlan(files);
+  const { plan } = await recommendPlan(files, root);
   await runChecks("Focused verification", plan.FocusedChecks);
 }
 

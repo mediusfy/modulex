@@ -131,6 +131,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if cerr := jobsStore.Close(); cerr != nil {
+			log.WarnContext(context.WithoutCancel(ctx), "closing store", bootstrap.LogKeyError, cerr)
+		}
+	}()
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	githubREST := &githubauth.RESTCommenter{BaseURL: "https://api.github.com", HTTP: httpClient, AppID: numericAppID}
 	site := os.Getenv("PR_PIPELINE_WEB_URL")
