@@ -165,12 +165,14 @@ jobs:
         go-version: '1.26.x'
 
     - name: Get Dependencies
+      working-directory: rabbitmq
       run: go mod download
 
     - name: Run RabbitMQ Integration Tests
+      working-directory: rabbitmq
       env:
         RABBITMQ_URL: amqp://guest:guest@localhost:5672/
-      run: go test -v -race -count=1 ./rabbitmq/...
+      run: go test -v -race -count=1 ./...
 
   lint:
     name: Lint
