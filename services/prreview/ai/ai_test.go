@@ -298,8 +298,14 @@ func TestBuildPromptPreservesValidUTF8OnTruncation(t *testing.T) {
 
 func TestSSRFSafeHTTPClientBlocksLoopbackDial(t *testing.T) {
 	client := ssrfSafeHTTPClient()
-	_, err := client.Get("http://127.0.0.1:1/test")
-	if err == nil || !strings.Contains(err.Error(), "disallowed") {
-		t.Fatalf("err = %v, want disallowed SSRF error", err)
+	for _, rawURL := range []string{
+		"http://127.0.0.1:1/test",
+		"http://169.254.169.254/computeMetadata/v1/",
+		"http://[::ffff:127.0.0.1]:1/test",
+	} {
+		_, err := client.Get(rawURL)
+		if err == nil || !strings.Contains(err.Error(), "disallowed") {
+			t.Fatalf("Get(%q) err = %v, want disallowed SSRF error", rawURL, err)
+		}
 	}
 }

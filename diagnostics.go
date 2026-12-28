@@ -1,10 +1,10 @@
 package modulex
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -126,7 +126,7 @@ func normalizedDependsOn(mod Module) []string {
 		}
 		deps = append(deps, depName)
 	}
-	sort.Strings(deps)
+	slices.Sort(deps)
 	return deps
 }
 
@@ -167,7 +167,7 @@ func (m *Manager) taskDiagnostics() []TaskDiagnostic {
 		}
 		diags = append(diags, TaskDiagnostic{Name: t.Name(), Done: done, Err: errStr})
 	}
-	sort.Slice(diags, func(i, j int) bool { return diags[i].Name < diags[j].Name })
+	slices.SortFunc(diags, func(a, b TaskDiagnostic) int { return cmp.Compare(a.Name, b.Name) })
 	return diags
 }
 

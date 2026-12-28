@@ -100,10 +100,12 @@ func WithWatchInterval(d time.Duration) HealthServerOption {
 }
 
 // WithCheckTimeout overrides the per-check timeout applied when Watch or Check
-// runs health checks. The default is 5 seconds.
+// runs health checks. Non-positive durations are ignored. The default is 5 seconds.
 func WithCheckTimeout(d time.Duration) HealthServerOption {
 	return func(h *HealthServer) {
-		h.checkTimeout = d
+		if d > 0 {
+			h.checkTimeout = d
+		}
 	}
 }
 

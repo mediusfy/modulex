@@ -55,6 +55,8 @@ func (m *Memory) Seen(_ context.Context, deliveryID string, ttl time.Duration) (
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
+	// O(n) sweep on each Seen call is intentional for this small-scale
+	// in-memory test/dev store.
 	for id, exp := range m.dedup {
 		if !now.Before(exp) {
 			delete(m.dedup, id)

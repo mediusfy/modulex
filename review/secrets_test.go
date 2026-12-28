@@ -273,6 +273,29 @@ func TestScanSecrets_UsesDirRegardlessOfProcessCwd(t *testing.T) {
 	}
 }
 
+func TestParseHunkHeader(t *testing.T) {
+	tests := []struct {
+		name      string
+		line      string
+		wantLen   int
+		wantStart int
+		wantOK    bool
+	}{
+		{name: "omitted counts default to 1", line: "@@ -10 +11 @@", wantLen: 2, wantStart: 11, wantOK: true},
+		{name: "explicit counts with func context", line: "@@ -10,0 +11,2 @@ func foo() {", wantLen: 2, wantStart: 11, wantOK: true},
+		{name: "both counts explicit", line: "@@ -3,4 +8,5 @@", wantLen: 9, wantStart: 8, wantOK: true},
+		{name: "invalid header", line: "not a hunk header", wantOK: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotLen, gotStart, gotOK := parseHunkHeader(tt.line)
+			if gotOK != tt.wantOK || gotLen != tt.wantLen || gotStart != tt.wantStart {
+				t.Fatalf("parseHunkHeader(%q) = (%d, %d, %v), want (%d, %d, %v)", tt.line, gotLen, gotStart, gotOK, tt.wantLen, tt.wantStart, tt.wantOK)
+			}
+		})
+	}
+}
+
 func TestAddedLines(t *testing.T) {
 	tests := []struct {
 		name string

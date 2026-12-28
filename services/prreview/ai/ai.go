@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -164,7 +165,7 @@ func (d Dispatch) Comment(ctx context.Context, cfg Config, results []provenance.
 	}
 	client := &http.Client{Timeout: openAITimeout}
 	if d.checkBaseURL == nil {
-		client = ssrfSafeHTTPClient()
+		client = sharedSSRFClient()
 	}
 	return openAICompatibleComment(ctx, client, provider, strings.TrimRight(base, "/")+spec.pathSuffix, cfg, results, diff)
 }
@@ -388,6 +389,10 @@ func validateBaseURL(ctx context.Context, raw string) error {
 	}
 	return nil
 }
+
+// sharedSSRFClient reuses a single SSRF-hardened *http.Client (and its
+// connection pool) across production OpenAI-compatible requests.
+var sharedSSRFClient = sync.OnceValue(ssrfSafeHTTPClient)
 
 // ssrfSafeHTTPClient returns an http.Client that rejects redirects to
 // disallowed targets and verifies the resolved IP at dial time to prevent

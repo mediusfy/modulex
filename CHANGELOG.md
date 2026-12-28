@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unified JetStream durable keep-alive loops, simplified `Worker.reviewOnce`
   and `TestHandle`, and aligned remaining `logKey*` constants.
 
+- Documented repository-wide code review findings in `TECH_DEBT.md`,
+  consolidated shared helpers across `health.go`, `diagnostics.go`, `dag.go`,
+  `grpc`, `nats`, `review`, `tools/agentcli`, and `services/prreview`, and
+  expanded `e2e_test.go` to >=90% core statement coverage.
+
 ### Docs
 
 - Synced adapter READMEs (`connect/README.md`, `nats/README.md`,

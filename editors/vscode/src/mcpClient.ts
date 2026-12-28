@@ -28,6 +28,7 @@ interface ToolCallResult {
 
 const PROTOCOL_VERSION = "2024-11-05";
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
+const DEFAULT_CALL_TOOL_TIMEOUT_MS = 15 * 60_000;
 
 export class McpError extends Error {}
 
@@ -190,11 +191,19 @@ export class McpClient {
     return !this.exited;
   }
 
-  async callTool<T>(name: string, args: object): Promise<T> {
-    const raw = (await this.request("tools/call", {
-      name,
-      arguments: args,
-    })) as ToolCallResult;
+  async callTool<T>(
+    name: string,
+    args: object,
+    timeoutMs = DEFAULT_CALL_TOOL_TIMEOUT_MS,
+  ): Promise<T> {
+    const raw = (await this.request(
+      "tools/call",
+      {
+        name,
+        arguments: args,
+      },
+      timeoutMs,
+    )) as ToolCallResult;
     const text = (raw.content ?? [])
       .filter((c) => c.type === "text" && typeof c.text === "string")
       .map((c) => c.text)

@@ -262,3 +262,17 @@ func TestUnaryClientErrorInterceptorTranslatesError(t *testing.T) {
 		})
 	}
 }
+
+func TestTranslateErrorIdempotentAndPreservesStatus(t *testing.T) {
+	orig := status.Error(codes.NotFound, "widget missing")
+	once := grpcadapter.TranslateError(orig)
+	twice := grpcadapter.TranslateError(once)
+
+	assert.Same(t, once, twice, "TranslateError must not double-wrap an already translated error")
+	assert.ErrorIs(t, twice, grpcadapter.ErrNotFound)
+
+	st, ok := status.FromError(twice)
+	require.True(t, ok)
+	assert.Equal(t, codes.NotFound, st.Code())
+	assert.Equal(t, "widget missing", st.Message())
+}
