@@ -1,8 +1,7 @@
 package patchapply
 
 import (
-	"unicode/utf8"
-
+	"github.com/mediusfy/modulex/internal/textutil"
 	"github.com/mediusfy/modulex/provenance"
 )
 
@@ -38,12 +37,5 @@ func previewContent(content []byte) string {
 		return "<empty>"
 	}
 	s, _ := provenance.RedactSecrets(string(content))
-	if len(s) > maxPreviewBytes {
-		cut := maxPreviewBytes
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		s = s[:cut] + "...(truncated)"
-	}
-	return s
+	return textutil.TruncateUTF8(s, maxPreviewBytes, "...(truncated)")
 }

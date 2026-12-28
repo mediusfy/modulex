@@ -92,10 +92,18 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 		return "", nil, err
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
-	authHeader := "Authorization: Basic " +
-		basicAuth("x-access-token", token)
+	run := newGitRunner(ctx, gitPath, dir, cloneURL, token)
+	if err := fetchAndWarm(run, cloneURL, baseRef, headSHA); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return dir, cleanup, nil
+}
+
+func newGitRunner(ctx context.Context, gitPath, dir, cloneURL, token string) func(args ...string) error {
+	authHeader := "Authorization: Basic " + basicAuth("x-access-token", token)
 	gitEnv := withGitConfigEnv(os.Environ(), "http."+cloneURL+".extraheader", authHeader)
-	run := func(args ...string) error {
+	return func(args ...string) error {
 		cmd := exec.CommandContext(ctx, gitPath, append([]string{"-C", dir}, args...)...)
 		cmd.Env = gitEnv
 		out, err := cmd.CombinedOutput()
@@ -104,6 +112,9 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 		}
 		return nil
 	}
+}
+
+func fetchAndWarm(run func(args ...string) error, cloneURL, baseRef, headSHA string) error {
 	// The diff base may be a branch name (first review) or the
 	// last-reviewed commit SHA (incremental review, MOD-84); head and base
 	// are fetched separately, each through an explicit refspec into its own
@@ -136,8 +147,7 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 	}
 	for _, step := range steps {
 		if err := run(step...); err != nil {
-			cleanup()
-			return "", nil, err
+			return err
 		}
 	}
 
@@ -171,11 +181,9 @@ func (GitFetcher) Fetch(ctx context.Context, cloneURL, token, baseRef, headSHA s
 	// directory across calls.
 	warmUpArgs := []string{"diff", "--unified=0", "--no-color", BaseRefName + "...HEAD"}
 	if err := run(warmUpArgs...); err != nil {
-		cleanup()
-		return "", nil, fmt.Errorf("warming blobs for diff-time checks: %w", err)
+		return fmt.Errorf("warming blobs for diff-time checks: %w", err)
 	}
-
-	return dir, cleanup, nil
+	return nil
 }
 
 // BaseRefName is the local ref GitFetcher creates for the PR's base, which

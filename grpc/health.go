@@ -8,7 +8,7 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 
-	"github.com/mediusfy/modulex/internal/checkrun"
+	"github.com/mediusfy/modulex/internal/rpc"
 )
 
 // ReadinessService is the health-check "service" name (per the standard gRPC
@@ -16,35 +16,13 @@ import (
 // HealthChecker's readiness checks instead of its liveness checks. The empty
 // string reports liveness, matching the protocol's convention that an empty
 // service name means "the server's overall health".
-const ReadinessService = "readiness"
-
-// defaultWatchInterval bounds how often Watch re-evaluates checks while a
-// client is streaming.
-const defaultWatchInterval = 5 * time.Second
-
-// defaultCheckTimeout bounds how long any single registered check may run
-// before evaluateChecks treats it as failed, matching httpx.runChecks'
-// identically-named constant. Without it, a context-aware but slow check
-// is unbounded here: Check's ctx is the inbound RPC's own deadline (which a
-// caller may not set), and Watch's stream.Context() typically carries none
-// at all, so a hung check would otherwise block the Watch loop forever
-// instead of promptly reporting NOT_SERVING.
-//
-// Each HealthServer carries its own checkTimeout field initialised from
-// this constant, so tests can shrink it per server instead of mutating
-// package state.
-const defaultCheckTimeout = 5 * time.Second
+const ReadinessService = rpc.ReadinessService
 
 // HealthChecker is the subset of modulex.Registry (and modulex.Manager, which
 // implements the full Registry) that HealthServer needs to answer
 // health-check requests from real, currently-registered checks rather than a
 // hardcoded status.
-type HealthChecker interface {
-	// HealthChecks returns the currently registered liveness checks.
-	HealthChecks() map[string]func(context.Context) error
-	// ReadinessChecks returns the currently registered readiness checks.
-	ReadinessChecks() map[string]func(context.Context) error
-}
+type HealthChecker = rpc.HealthChecker
 
 // HealthServer implements grpc_health_v1.HealthServer by evaluating a
 // HealthChecker's registered health and readiness checks on every call,
@@ -79,13 +57,9 @@ type HealthChecker interface {
 type HealthServer struct {
 	healthpb.UnimplementedHealthServer
 
-	checker       HealthChecker
+	router        rpc.HealthRouter
 	watchInterval time.Duration
 	checkTimeout  time.Duration
-	// Liveness and readiness checks may share names, so each set has its
-	// own runner (a runner keys in-flight checks by name).
-	liveRunner  *checkrun.Runner
-	readyRunner *checkrun.Runner
 }
 
 // HealthServerOption configures a HealthServer during construction.
@@ -111,24 +85,25 @@ func WithCheckTimeout(d time.Duration) HealthServerOption {
 
 // NewHealthServer creates a HealthServer backed by checker.
 func NewHealthServer(checker HealthChecker, opts ...HealthServerOption) *HealthServer {
-	h := &HealthServer{checker: checker, watchInterval: defaultWatchInterval, checkTimeout: defaultCheckTimeout,
-		liveRunner: &checkrun.Runner{}, readyRunner: &checkrun.Runner{}}
+	h := &HealthServer{
+		router:        rpc.HealthRouter{Checker: checker},
+		watchInterval: rpc.DefaultWatchInterval,
+		checkTimeout:  rpc.DefaultCheckTimeout,
+	}
 	for _, opt := range opts {
 		opt(h)
 	}
-	if h.watchInterval <= 0 {
-		h.watchInterval = defaultWatchInterval
-	}
+	h.watchInterval = rpc.NormalizeDuration(h.watchInterval, rpc.DefaultWatchInterval)
 	return h
 }
 
 // Check implements grpc_health_v1.HealthServer.
 func (h *HealthServer) Check(ctx context.Context, req *healthpb.HealthCheckRequest) (*healthpb.HealthCheckResponse, error) {
-	checks, runner, err := h.checksFor(req.GetService())
-	if err != nil {
-		return nil, err
+	healthy, known := h.router.Evaluate(ctx, req.GetService(), h.checkTimeout)
+	if !known {
+		return nil, status.Errorf(codes.NotFound, "unknown service %q", req.GetService())
 	}
-	return &healthpb.HealthCheckResponse{Status: servingStatus(h.evaluateChecks(ctx, checks, runner))}, nil
+	return &healthpb.HealthCheckResponse{Status: servingStatus(healthy)}, nil
 }
 
 // Watch implements grpc_health_v1.HealthServer. It sends the current status
@@ -137,21 +112,17 @@ func (h *HealthServer) Check(ctx context.Context, req *healthpb.HealthCheckReque
 // context is done. Each tick re-queries the checker so checks registered after
 // Watch starts are reflected without restarting the stream.
 func (h *HealthServer) Watch(req *healthpb.HealthCheckRequest, stream healthpb.Health_WatchServer) error {
-	interval := h.watchInterval
-	if interval <= 0 {
-		interval = defaultWatchInterval
-	}
-	ticker := time.NewTicker(interval)
+	ticker := time.NewTicker(rpc.NormalizeDuration(h.watchInterval, rpc.DefaultWatchInterval))
 	defer ticker.Stop()
 
 	lastStatus := healthpb.HealthCheckResponse_SERVICE_UNKNOWN
 	for {
-		checks, runner, err := h.checksFor(req.GetService())
-		if err != nil {
-			return err
+		healthy, known := h.router.Evaluate(stream.Context(), req.GetService(), h.checkTimeout)
+		if !known {
+			return status.Errorf(codes.NotFound, "unknown service %q", req.GetService())
 		}
 
-		current := servingStatus(h.evaluateChecks(stream.Context(), checks, runner))
+		current := servingStatus(healthy)
 		if current != lastStatus {
 			if err := stream.Send(&healthpb.HealthCheckResponse{Status: current}); err != nil {
 				return err
@@ -165,33 +136,6 @@ func (h *HealthServer) Watch(req *healthpb.HealthCheckRequest, stream healthpb.H
 		case <-ticker.C:
 		}
 	}
-}
-
-func (h *HealthServer) checksFor(service string) (map[string]func(context.Context) error, *checkrun.Runner, error) {
-	switch service {
-	case ReadinessService:
-		if h.checker == nil {
-			return nil, h.readyRunner, nil
-		}
-		return h.checker.ReadinessChecks(), h.readyRunner, nil
-	case "":
-		if h.checker == nil {
-			return nil, h.liveRunner, nil
-		}
-		return h.checker.HealthChecks(), h.liveRunner, nil
-	default:
-		return nil, nil, status.Errorf(codes.NotFound, "unknown service %q", service)
-	}
-}
-
-// evaluateChecks runs every check concurrently via runner, each bounded by
-// h.checkTimeout, and reports whether all of them passed.
-func (h *HealthServer) evaluateChecks(ctx context.Context, checks map[string]func(context.Context) error, runner *checkrun.Runner) bool {
-	if runner == nil { // a HealthServer not built by NewHealthServer
-		runner = &checkrun.Runner{}
-	}
-	_, healthy := runner.Run(ctx, checks, h.checkTimeout)
-	return healthy
 }
 
 func servingStatus(healthy bool) healthpb.HealthCheckResponse_ServingStatus {

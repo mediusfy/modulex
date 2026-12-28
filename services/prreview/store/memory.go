@@ -45,10 +45,7 @@ func (m *Memory) Get(_ context.Context, key JobKey) (Job, error) {
 }
 
 func (m *Memory) now() time.Time {
-	if m.Now != nil {
-		return m.Now()
-	}
-	return time.Now()
+	return nowOrDefault(m.Now)
 }
 
 func (m *Memory) Seen(_ context.Context, deliveryID string, ttl time.Duration) (bool, error) {

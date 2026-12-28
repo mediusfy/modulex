@@ -28,12 +28,12 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
 
 	"github.com/mediusfy/modulex/apperrors"
+	"github.com/mediusfy/modulex/internal/textutil"
 	"github.com/mediusfy/modulex/provenance"
 )
 
@@ -82,13 +82,7 @@ const systemPrompt = "You are the AI commentary layer of an automated PR review 
 // diff. Used by every provider so commentary style stays consistent
 // regardless of which model answers.
 func buildPrompt(results []provenance.VerificationResult, diff string) string {
-	if len(diff) > maxDiffBytes {
-		cut := maxDiffBytes
-		for cut > 0 && !utf8.RuneStart(diff[cut]) {
-			cut--
-		}
-		diff = diff[:cut] + "\n[diff truncated for length]"
-	}
+	diff = textutil.TruncateUTF8(diff, maxDiffBytes, "\n[diff truncated for length]")
 	var summary strings.Builder
 	for _, r := range results {
 		detail := r.Message

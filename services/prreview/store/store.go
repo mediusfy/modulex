@@ -178,3 +178,10 @@ type Usage struct {
 	Reviews int64
 	Tokens  int64
 }
+
+func nowOrDefault(fn func() time.Time) time.Time {
+	if fn != nil {
+		return fn()
+	}
+	return time.Now()
+}

@@ -71,3 +71,17 @@ func TestError(t *testing.T) {
 		})
 	}
 }
+
+func TestFlatten(t *testing.T) {
+	if got := apperrors.Flatten(nil); got != nil {
+		t.Fatalf("Flatten(nil) = %v, want nil", got)
+	}
+	if got := apperrors.Flatten(errFirst); len(got) != 1 || got[0] != "first failure" {
+		t.Fatalf("Flatten(single) = %v, want [first failure]", got)
+	}
+	joined := errors.Join(errFirst, errSecond)
+	got := apperrors.Flatten(joined)
+	if len(got) != 2 || got[0] != "first failure" || got[1] != "second failure" {
+		t.Fatalf("Flatten(joined) = %v, want [first failure second failure]", got)
+	}
+}

@@ -22,12 +22,25 @@ type typedSvcValuer interface {
 
 func (s *typedSvc) Value() string { return s.value }
 
-func TestTypedServiceWiring(t *testing.T) {
-	tests := []struct {
-		name   string
-		act    func(t *testing.T, manager *modulex.Manager) error
-		assert func(t *testing.T, manager *modulex.Manager, err error)
-	}{
+type wiringCase struct {
+	name   string
+	act    func(t *testing.T, manager *modulex.Manager) error
+	assert func(t *testing.T, manager *modulex.Manager, err error)
+}
+
+func runWiringCases(t *testing.T, tests []wiringCase) {
+	t.Helper()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			manager := newTestManager(nil)
+			err := tt.act(t, manager)
+			tt.assert(t, manager, err)
+		})
+	}
+}
+
+func TestTypedServiceWiring_RoundTrip(t *testing.T) {
+	runWiringCases(t, []wiringCase{
 		{
 			name: "Provide and Resolve round-trip",
 			act: func(t *testing.T, manager *modulex.Manager) error {
@@ -36,12 +49,69 @@ func TestTypedServiceWiring(t *testing.T) {
 			},
 			assert: func(t *testing.T, manager *modulex.Manager, err error) {
 				require.NoError(t, err)
-				key := modulex.NewKey[*typedSvc]("typed.Service")
-				svc, err := modulex.Resolve(manager, key)
+				svc, err := modulex.Resolve(manager, modulex.NewKey[*typedSvc]("typed.Service"))
 				require.NoError(t, err)
 				assert.Equal(t, "hello", svc.Value())
 			},
 		},
+		{
+			name: "Provide and Resolve interface type",
+			act: func(t *testing.T, manager *modulex.Manager) error {
+				key := modulex.NewKey[typedSvcValuer]("interface.Service")
+				return modulex.Provide(manager, key, typedSvcValuer(&typedSvc{value: "iface"}))
+			},
+			assert: func(t *testing.T, manager *modulex.Manager, err error) {
+				require.NoError(t, err)
+				svc, err := modulex.Resolve(manager, modulex.NewKey[typedSvcValuer]("interface.Service"))
+				require.NoError(t, err)
+				assert.Equal(t, "iface", svc.Value())
+			},
+		},
+		{
+			name: "Provide with explicit type argument allows implicit interface conversion",
+			act: func(t *testing.T, manager *modulex.Manager) error {
+				key := modulex.NewKey[typedSvcValuer]("implicit.Service")
+				return modulex.Provide[typedSvcValuer](manager, key, &typedSvc{value: "implicit"})
+			},
+			assert: func(t *testing.T, manager *modulex.Manager, err error) {
+				require.NoError(t, err)
+				svc, err := modulex.Resolve(manager, modulex.NewKey[typedSvcValuer]("implicit.Service"))
+				require.NoError(t, err)
+				assert.Equal(t, "implicit", svc.Value())
+			},
+		},
+		{
+			name: "Resolve can retrieve services registered via legacy RegisterService",
+			act: func(t *testing.T, manager *modulex.Manager) error {
+				return manager.RegisterService("legacy.Service", &typedSvc{value: "legacy"})
+			},
+			assert: func(t *testing.T, manager *modulex.Manager, err error) {
+				require.NoError(t, err)
+				svc, err := modulex.Resolve(manager, modulex.NewKey[*typedSvc]("legacy.Service"))
+				require.NoError(t, err)
+				assert.Equal(t, "legacy", svc.Value())
+			},
+		},
+		{
+			name: "whitespace in key name is trimmed",
+			act: func(t *testing.T, manager *modulex.Manager) error {
+				return modulex.Provide(manager, modulex.NewKey[*typedSvc]("  trimmed.Service  "), &typedSvc{value: "trimmed"})
+			},
+			assert: func(t *testing.T, manager *modulex.Manager, err error) {
+				require.NoError(t, err)
+				svc, err := modulex.Resolve(manager, modulex.NewKey[*typedSvc]("trimmed.Service"))
+				require.NoError(t, err)
+				assert.Equal(t, "trimmed", svc.Value())
+				svc2, err := modulex.Resolve(manager, modulex.NewKey[*typedSvc]("  trimmed.Service  "))
+				require.NoError(t, err)
+				assert.Equal(t, "trimmed", svc2.Value())
+			},
+		},
+	})
+}
+
+func TestTypedServiceWiring_Errors(t *testing.T) {
+	runWiringCases(t, []wiringCase{
 		{
 			name: "Resolve missing service returns not found",
 			act: func(t *testing.T, manager *modulex.Manager) error {
@@ -97,45 +167,6 @@ func TestTypedServiceWiring(t *testing.T) {
 			},
 		},
 		{
-			name: "Provide and Resolve interface type",
-			act: func(t *testing.T, manager *modulex.Manager) error {
-				key := modulex.NewKey[typedSvcValuer]("interface.Service")
-				return modulex.Provide(manager, key, typedSvcValuer(&typedSvc{value: "iface"}))
-			},
-			assert: func(t *testing.T, manager *modulex.Manager, err error) {
-				require.NoError(t, err)
-				key := modulex.NewKey[typedSvcValuer]("interface.Service")
-				svc, err := modulex.Resolve(manager, key)
-				require.NoError(t, err)
-				assert.Equal(t, "iface", svc.Value())
-			},
-		},
-		{
-			name: "Provide with explicit type argument allows implicit interface conversion",
-			act: func(t *testing.T, manager *modulex.Manager) error {
-				key := modulex.NewKey[typedSvcValuer]("implicit.Service")
-				return modulex.Provide[typedSvcValuer](manager, key, &typedSvc{value: "implicit"})
-			},
-			assert: func(t *testing.T, manager *modulex.Manager, err error) {
-				require.NoError(t, err)
-				svc, err := modulex.Resolve(manager, modulex.NewKey[typedSvcValuer]("implicit.Service"))
-				require.NoError(t, err)
-				assert.Equal(t, "implicit", svc.Value())
-			},
-		},
-		{
-			name: "Resolve can retrieve services registered via legacy RegisterService",
-			act: func(t *testing.T, manager *modulex.Manager) error {
-				return manager.RegisterService("legacy.Service", &typedSvc{value: "legacy"})
-			},
-			assert: func(t *testing.T, manager *modulex.Manager, err error) {
-				require.NoError(t, err)
-				svc, err := modulex.Resolve(manager, modulex.NewKey[*typedSvc]("legacy.Service"))
-				require.NoError(t, err)
-				assert.Equal(t, "legacy", svc.Value())
-			},
-		},
-		{
 			name: "Provide is rejected after registry is locked",
 			act: func(t *testing.T, manager *modulex.Manager) error {
 				mod := mocks.NewMockModule(t)
@@ -152,30 +183,5 @@ func TestTypedServiceWiring(t *testing.T) {
 				assert.ErrorIs(t, err, modulex.ErrRegistryLocked)
 			},
 		},
-		{
-			name: "whitespace in key name is trimmed",
-			act: func(t *testing.T, manager *modulex.Manager) error {
-				return modulex.Provide(manager, modulex.NewKey[*typedSvc]("  trimmed.Service  "), &typedSvc{value: "trimmed"})
-			},
-			assert: func(t *testing.T, manager *modulex.Manager, err error) {
-				require.NoError(t, err)
-				// Resolve using the trimmed name directly.
-				svc, err := modulex.Resolve(manager, modulex.NewKey[*typedSvc]("trimmed.Service"))
-				require.NoError(t, err)
-				assert.Equal(t, "trimmed", svc.Value())
-				// Resolve using whitespace also works because NewKey trims.
-				svc2, err := modulex.Resolve(manager, modulex.NewKey[*typedSvc]("  trimmed.Service  "))
-				require.NoError(t, err)
-				assert.Equal(t, "trimmed", svc2.Value())
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			manager := newTestManager(nil)
-			err := tt.act(t, manager)
-			tt.assert(t, manager, err)
-		})
-	}
+	})
 }

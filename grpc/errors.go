@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/mediusfy/modulex/apperrors"
+	"github.com/mediusfy/modulex/internal/rpc"
 )
 
 // Sentinel errors a client can compare against with errors.Is after calling
@@ -71,14 +72,7 @@ type ErrorMapping func(err error) codes.Code
 // exactly where a wrapped driver/library error (a DSN, a hostname, a file
 // path, a SQL fragment) most often ends up — and this interceptor's
 // callers are frequently unauthenticated RPC clients.
-const genericInternalErrorMessage = "internal error"
-
-// Log attribute keys used by UnaryServerErrorInterceptor.
-const (
-	logKeyMethod = "method"
-	logKeyCode   = "code"
-	logKeyError  = "error"
-)
+const logKeyMethod = "method"
 
 // clientSafeStatusCodes are status codes whose associated error message is
 // safe to send back to an RPC caller verbatim, because they correspond to
@@ -97,24 +91,18 @@ var clientSafeStatusCodes = map[codes.Code]bool{
 	codes.Canceled:         true,
 }
 
-// serverErrorInterceptorConfig holds the server error interceptors' options.
-type serverErrorInterceptorConfig struct {
-	exposeInternal bool
-	logger         *slog.Logger
-}
-
 // ServerErrorInterceptorOption configures UnaryServerErrorInterceptor and
 // StreamServerErrorInterceptor.
-type ServerErrorInterceptorOption func(*serverErrorInterceptorConfig)
+type ServerErrorInterceptorOption func(*rpc.ServerErrorConfig)
 
 // WithExposeInternalErrors makes the server error interceptors send the
 // handler error's real message to the RPC caller even when it maps to
-// codes.Internal or codes.Unknown, instead of genericInternalErrorMessage.
+// codes.Internal or codes.Unknown, instead of rpc.InternalErrorMessage.
 // Do not enable this for a service exposed to untrusted or unauthenticated
 // callers: those two codes are exactly where a wrapped driver/library
 // error (DSNs, hostnames, file paths, SQL fragments) most often ends up.
 func WithExposeInternalErrors() ServerErrorInterceptorOption {
-	return func(c *serverErrorInterceptorConfig) { c.exposeInternal = true }
+	return func(c *rpc.ServerErrorConfig) { c.ExposeInternal = true }
 }
 
 // WithServerErrorLogger sets the logger the server error interceptors use to
@@ -122,7 +110,7 @@ func WithExposeInternalErrors() ServerErrorInterceptorOption {
 // codes.Unknown and is therefore not sent to the caller. If not provided,
 // or nil, slog.Default() is used.
 func WithServerErrorLogger(logger *slog.Logger) ServerErrorInterceptorOption {
-	return func(c *serverErrorInterceptorConfig) { c.logger = logger }
+	return func(c *rpc.ServerErrorConfig) { c.Logger = logger }
 }
 
 // DefaultErrorMapping is a conservative, domain-agnostic fallback: it maps
@@ -134,14 +122,7 @@ func WithServerErrorLogger(logger *slog.Logger) ServerErrorInterceptorOption {
 // example's grpcErrorMapping in
 // examples/deployment/notification/grpc_module.go.
 func DefaultErrorMapping(err error) codes.Code {
-	switch {
-	case errors.Is(err, context.Canceled):
-		return codes.Canceled
-	case errors.Is(err, context.DeadlineExceeded):
-		return codes.DeadlineExceeded
-	default:
-		return codes.Internal
-	}
+	return rpc.DefaultCode(err, codes.Canceled, codes.DeadlineExceeded, codes.Internal)
 }
 
 // UnaryServerErrorInterceptor converts a non-nil error returned by a unary
@@ -195,13 +176,11 @@ func newServerErrorMapper(mapping ErrorMapping, opts []ServerErrorInterceptorOpt
 	if mapping == nil {
 		mapping = DefaultErrorMapping
 	}
-	cfg := &serverErrorInterceptorConfig{logger: slog.Default()}
-	for _, opt := range opts {
-		opt(cfg)
+	rawOpts := make([]func(*rpc.ServerErrorConfig), len(opts))
+	for i, opt := range opts {
+		rawOpts[i] = opt
 	}
-	if cfg.logger == nil {
-		cfg.logger = slog.Default()
-	}
+	cfg := rpc.NewServerErrorConfig(rawOpts...)
 	return func(ctx context.Context, method string, err error) error {
 		if err == nil {
 			return nil
@@ -212,12 +191,10 @@ func newServerErrorMapper(mapping ErrorMapping, opts []ServerErrorInterceptorOpt
 
 		code := mapping(err)
 		msg := err.Error()
-		if !cfg.exposeInternal && !clientSafeStatusCodes[code] {
-			cfg.logger.ErrorContext(ctx, "grpc: handler returned an internal error",
-				slog.String(logKeyMethod, method),
-				slog.String(logKeyCode, code.String()),
-				slog.Any(logKeyError, err))
-			msg = genericInternalErrorMessage
+		if !cfg.ExposeInternal && !clientSafeStatusCodes[code] {
+			rpc.LogHiddenError(ctx, cfg.Logger, "grpc: handler returned an internal error",
+				logKeyMethod, method, code.String(), err)
+			msg = rpc.InternalErrorMessage
 		}
 		return status.Error(code, msg)
 	}

@@ -94,26 +94,9 @@ func Envelope(ctx context.Context, repo discovery.Repository, agentName, tool st
 	env.Redact()
 	if err := env.Validate(); err != nil {
 		return provenance.Envelope{}, fmt.Errorf("%w: %s", ErrInvalidHandoff,
-			strings.Join(flattenErrors(err), "; "))
+			strings.Join(apperrors.Flatten(err), "; "))
 	}
 	return env, nil
-}
-
-// flattenErrors flattens an error tree built by errors.Join (as
-// provenance.Envelope.Validate returns) into one string per leaf error, so
-// Envelope's validation failure reads as a single "; "-joined line instead of
-// errors.Join's multi-line message. Falling back to a single-element slice
-// for any other error shape keeps this safe on an arbitrary error.
-func flattenErrors(err error) []string {
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		errs := joined.Unwrap()
-		out := make([]string, len(errs))
-		for i, e := range errs {
-			out[i] = e.Error()
-		}
-		return out
-	}
-	return []string{err.Error()}
 }
 
 // gitRevParse runs `git -C root rev-parse args...` via an argv slice (never a
