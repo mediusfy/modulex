@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Wired optional `modulex.Tracer` spans through `services/prreview/receiver`
+  (`receiver.handle`) and `services/prreview/worker` (`worker.Handle`,
+  `worker.reviewOnce`, `worker.runEngineAndAI`) using nil-safe
+  `services/prreview/internal/traceutil` helpers, attaching safe request
+  metadata and recording errors on failure.
+
 - Added `apperrors.Flatten` to share `errors.Join` error-tree flattening
   between `agentreview` and `tools/mcpserver`.
 

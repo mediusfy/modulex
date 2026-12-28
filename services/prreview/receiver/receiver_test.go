@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/services/prreview/queue"
 	"github.com/mediusfy/modulex/services/prreview/ratelimit"
 	"github.com/mediusfy/modulex/services/prreview/store"
@@ -267,4 +268,93 @@ func TestHandlerForgetsDedupAfterCanceledEnqueue(t *testing.T) {
 	if code := send(context.Background()); code != http.StatusAccepted {
 		t.Fatalf("redelivery: code = %d, want %d (dedup record should have been forgotten)", code, http.StatusAccepted)
 	}
+}
+
+type recordedSpan struct {
+	name  string
+	attrs map[string]any
+	errs  []error
+	ended bool
+}
+
+func (s *recordedSpan) End() { s.ended = true }
+func (s *recordedSpan) RecordError(err error) {
+	if err != nil {
+		s.errs = append(s.errs, err)
+	}
+}
+func (s *recordedSpan) SetAttributes(attrs map[string]any) {
+	for k, v := range attrs {
+		s.attrs[k] = v
+	}
+}
+
+type recordedTracer struct {
+	spans []*recordedSpan
+}
+
+func (t *recordedTracer) Start(ctx context.Context, name string, attrs map[string]any) (context.Context, modulex.Span) {
+	cp := make(map[string]any, len(attrs))
+	for k, v := range attrs {
+		cp[k] = v
+	}
+	s := &recordedSpan{name: name, attrs: cp}
+	t.spans = append(t.spans, s)
+	return ctx, s
+}
+
+func (t *recordedTracer) SpanContextFromContext(context.Context) modulex.SpanContext { return nil }
+func (t *recordedTracer) ContextWithSpanContext(ctx context.Context, _ modulex.SpanContext) context.Context {
+	return ctx
+}
+
+func TestHandlerTracing(t *testing.T) {
+	t.Run("records span and safe attributes on accepted delivery", func(t *testing.T) {
+		tracer := &recordedTracer{}
+		h, _ := newHandler(100)
+		h.Tracer = tracer
+
+		w := do(h, request{event: "pull_request", delivery: "d-trace", body: prPayload})
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("code = %d, want %d", w.Code, http.StatusAccepted)
+		}
+		if len(tracer.spans) != 1 {
+			t.Fatalf("got %d spans, want 1", len(tracer.spans))
+		}
+		sp := tracer.spans[0]
+		if sp.name != "receiver.handle" {
+			t.Fatalf("span name = %q, want receiver.handle", sp.name)
+		}
+		if !sp.ended {
+			t.Fatal("expected span to be ended")
+		}
+		if len(sp.errs) != 0 {
+			t.Fatalf("unexpected span errors: %v", sp.errs)
+		}
+		if sp.attrs["delivery_id"] != "d-trace" || sp.attrs["owner"] != "mediusfy" ||
+			sp.attrs["repo"] != "modulex" || sp.attrs["pr_number"] != 7 {
+			t.Fatalf("unexpected span attrs: %+v", sp.attrs)
+		}
+	})
+
+	t.Run("records error and ends span on failure", func(t *testing.T) {
+		tracer := &recordedTracer{}
+		h, _ := newHandler(100)
+		h.Tracer = tracer
+
+		w := do(h, request{event: "pull_request", delivery: "d-bad", body: prPayload, signature: "sha256=deadbeef"})
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("code = %d, want %d", w.Code, http.StatusUnauthorized)
+		}
+		if len(tracer.spans) != 1 {
+			t.Fatalf("got %d spans, want 1", len(tracer.spans))
+		}
+		sp := tracer.spans[0]
+		if !sp.ended {
+			t.Fatal("expected span to be ended")
+		}
+		if len(sp.errs) != 1 {
+			t.Fatalf("got %d span errors, want 1", len(sp.errs))
+		}
+	})
 }

@@ -15,8 +15,10 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/services/prreview/internal/disposition"
+	"github.com/mediusfy/modulex/services/prreview/internal/traceutil"
 	"github.com/mediusfy/modulex/services/prreview/ratelimit"
 	"github.com/mediusfy/modulex/services/prreview/webhook"
 )
@@ -62,6 +64,7 @@ type Handler struct {
 	Queue    Enqueuer
 	Limiter  *ratelimit.Limiter
 	Log      *slog.Logger
+	Tracer   modulex.Tracer
 }
 
 // Request errors the receiver reports. They are logged; the caller sees
@@ -94,7 +97,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // has passed the HMAC check, so nothing from an unverified request is
 // logged.
 func (h *Handler) handle(r *http.Request) (status int, deliveryID string, err error) {
-	ctx := r.Context()
+	ctx, span := traceutil.Start(r.Context(), h.Tracer, "receiver.handle", nil)
+	defer func() {
+		traceutil.RecordError(span, err)
+		span.End()
+	}()
 	if r.Method != http.MethodPost {
 		return 0, "", disposition.Mark(ErrMethodNotAllowed, disposition.MethodNotAllowed)
 	}
@@ -112,6 +119,7 @@ func (h *Handler) handle(r *http.Request) (status int, deliveryID string, err er
 	if deliveryID == "" {
 		return 0, "", disposition.Mark(ErrMissingDelivery, disposition.Reject)
 	}
+	span.SetAttributes(map[string]any{"delivery_id": deliveryID})
 	req, err := webhook.ParsePullRequestEvent(r.Header.Get("X-GitHub-Event"), deliveryID, body)
 	if errors.Is(err, webhook.ErrIgnore) {
 		return http.StatusOK, deliveryID, nil // acked, deliberately not reviewed
@@ -119,6 +127,11 @@ func (h *Handler) handle(r *http.Request) (status int, deliveryID string, err er
 	if err != nil {
 		return 0, deliveryID, disposition.Mark(ErrUnparseable, disposition.Reject)
 	}
+	span.SetAttributes(map[string]any{
+		"owner":     req.Owner,
+		"repo":      req.Repo,
+		"pr_number": req.PRNumber,
+	})
 
 	// GitHub redelivers on non-2xx and on its own schedule; that is made
 	// idempotent below. Dedup keys on a hash of the raw, HMAC-verified

@@ -21,10 +21,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/services/prreview/ai"
 	"github.com/mediusfy/modulex/services/prreview/engine"
+	"github.com/mediusfy/modulex/services/prreview/internal/traceutil"
 	"github.com/mediusfy/modulex/services/prreview/store"
 	"github.com/mediusfy/modulex/services/prreview/webhook"
 )
@@ -77,6 +79,7 @@ type Worker struct {
 	Tenants  TenantResolver
 	LeaseTTL time.Duration
 	Log      *slog.Logger
+	Tracer   modulex.Tracer
 	Now      func() time.Time
 	// NewOwner mints the lease fencing token; overridable in tests.
 	NewOwner func() string
@@ -102,7 +105,17 @@ func (w *Worker) newOwner() string {
 }
 
 // Handle processes one review task.
-func (w *Worker) Handle(ctx context.Context, req webhook.ReviewRequest) error {
+func (w *Worker) Handle(ctx context.Context, req webhook.ReviewRequest) (err error) {
+	ctx, span := traceutil.Start(ctx, w.Tracer, "worker.Handle", map[string]any{
+		"delivery_id": req.DeliveryID,
+		"owner":       req.Owner,
+		"repo":        req.Repo,
+		"pr_number":   req.PRNumber,
+	})
+	defer func() {
+		traceutil.RecordError(span, err)
+		span.End()
+	}()
 	return w.handle(ctx, req, true)
 }
 
@@ -181,7 +194,17 @@ func (w *Worker) currentHead(ctx context.Context, req webhook.ReviewRequest) (st
 	return w.PRs.PRHead(ctx, token, req.Owner, req.Repo, req.PRNumber)
 }
 
-func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, reviewedSHA, owner string) error {
+func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, reviewedSHA, owner string) (err error) {
+	ctx, span := traceutil.Start(ctx, w.Tracer, "worker.reviewOnce", map[string]any{
+		"delivery_id": req.DeliveryID,
+		"owner":       key.Owner,
+		"repo":        key.Repo,
+		"pr_number":   key.PRNumber,
+	})
+	defer func() {
+		traceutil.RecordError(span, err)
+		span.End()
+	}()
 	token, reviewedSHA, err := w.prepareReview(ctx, key, req, reviewedSHA, owner)
 	if err != nil {
 		return err
@@ -233,11 +256,20 @@ func (w *Worker) prepareReview(ctx context.Context, key store.JobKey, req webhoo
 	return token, sha, nil
 }
 
-func (w *Worker) runEngineAndAI(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, dir, reviewedSHA string, r *report, progress func()) (int64, error) {
+func (w *Worker) runEngineAndAI(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, dir, reviewedSHA string, r *report, progress func()) (tokensUsed int64, err error) {
+	ctx, span := traceutil.Start(ctx, w.Tracer, "worker.runEngineAndAI", map[string]any{
+		"delivery_id": req.DeliveryID,
+		"owner":       key.Owner,
+		"repo":        key.Repo,
+		"pr_number":   key.PRNumber,
+	})
+	defer func() {
+		traceutil.RecordError(span, err)
+		span.End()
+	}()
 	r.state = running
 	r.stage = "Scanning for secrets and protected paths"
 	progress()
-	var err error
 	r.checks, err = w.Reviewer.Review(ctx, dir, engine.BaseRefName, "HEAD")
 	if err != nil {
 		return 0, fmt.Errorf("%w: running engine: %w", errEngine, err)
@@ -245,7 +277,6 @@ func (w *Worker) runEngineAndAI(ctx context.Context, key store.JobKey, req webho
 	r.stage = "Preparing the review summary"
 	r.evidence = w.evidenceSnapshot(ctx, req, reviewedSHA)
 	progress()
-	var tokensUsed int64
 	r.commentary, tokensUsed, r.model = w.aiCommentary(ctx, key, req, dir, r.checks)
 	if r.evidence.pending() {
 		r.stage = "Waiting for verification"
