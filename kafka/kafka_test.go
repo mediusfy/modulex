@@ -830,3 +830,38 @@ func TestSubscribeDurableFullProducerBufferDoesNotBlockRebalance(t *testing.T) {
 		t.Fatal("the first member held the rebalance")
 	}
 }
+
+func TestNewEventBusRejectsConsumeTopicsOption(t *testing.T) {
+	_, err := kafka.NewEventBus([]string{"localhost:9092"}, kafka.WithClientOptions(kgo.ConsumeTopics("orders")))
+	require.ErrorIs(t, err, kafka.ErrConsumeTopicsOption)
+}
+
+func TestSubscribeDurableHandlerBoundedByBatchBudget(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	createTopic(t, seeds, topic)
+
+	eb := newBus(t, seeds, kafka.WithBatchBudget(100*time.Millisecond), kafka.WithDurableRetryBackoff(20*time.Millisecond))
+	require.NoError(t, eb.Publish(context.Background(), topic, []byte("slow")))
+
+	cancelled := make(chan struct{})
+	var once sync.Once
+	var acked atomic.Bool
+	require.NoError(t, eb.SubscribeDurable(context.Background(), topic, func(ctx context.Context, _ modulex.DurableMessage) modulex.AckDecision {
+		select {
+		case <-ctx.Done():
+			once.Do(func() { close(cancelled) })
+			return modulex.Nack
+		case <-time.After(5 * time.Second):
+			acked.Store(true)
+			return modulex.Ack
+		}
+	}, modulex.WithConsumerName("budget-bound"), modulex.WithReplayPolicy(modulex.ReplayAll)))
+
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler context was not cancelled when batch budget elapsed")
+	}
+	require.False(t, acked.Load())
+}

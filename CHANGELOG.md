@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `kafka.EventBus` now rejects `kgo.ConsumeTopics` in `WithClientOptions`
+  (`ErrConsumeTopicsOption`), marks unresolved `ReplayNew` offsets before
+  allowing rebalances, bounds durable handler contexts to the poll's
+  rebalance budget, and drains completed async dead-letter writes without
+  waiting for the retry sleep window.
+
 ### Added
 
 - `rabbitmq.EventBus` now implements `modulex.DurableConsumer` when built
