@@ -110,6 +110,10 @@ build:
 
 vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+	@for dir in $(NESTED_MODULES); do \
+		echo "--- vuln $$dir ---"; \
+		(cd "$$dir" && go run golang.org/x/vuln/cmd/govulncheck@latest ./...) || exit 1; \
+	done
 
 check-consumer-boundary:
 	./scripts/check-consumer-boundary.sh

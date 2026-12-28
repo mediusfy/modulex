@@ -51,7 +51,7 @@ git worktree add --detach "$worktree_dir" "$latest_tag" --quiet
 # Public packages that make up the compatibility surface. Examples, tools,
 # and mocks are not part of the published API and are excluded.
 packages=(
-    . ./agentdocs ./agentreview ./app ./approval ./chi ./contract ./discovery
+    . ./agentdocs ./agentreview ./app ./apperrors ./approval ./chi ./contract ./discovery
     ./grpc ./httpx ./modtest ./nats ./otel ./patchapply ./provenance
     ./rabbitmq ./review ./semindex ./verify ./watermill ./workerpool
 )

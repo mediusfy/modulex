@@ -41,6 +41,12 @@
       "title": "Recommend verification",
       "input": [
         {
+          "name": "root",
+          "type": "string",
+          "required": false,
+          "description": "optional repository root; when set, discovers Go modules on disk and uses verify.PlanForModules"
+        },
+        {
           "name": "changed_files",
           "type": "string[]",
           "required": false,

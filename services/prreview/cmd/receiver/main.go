@@ -63,6 +63,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = dedup.Close() }()
 	enqueuer, closeEnqueuer, err := newEnqueuer(ctx, log)
 	if err != nil {
 		return err

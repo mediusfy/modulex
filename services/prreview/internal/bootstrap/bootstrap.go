@@ -64,6 +64,8 @@ type Store interface {
 	// Add and Total are the worker's per-installation usage ledger (MOD-87).
 	Add(ctx context.Context, installationID, reviews, tokens int64) error
 	Total(ctx context.Context, installationID int64) (store.Usage, error)
+	// Close releases the underlying Firestore client or Postgres pool.
+	Close() error
 }
 
 // RequireEnv returns the named environment variable, or an error wrapping
