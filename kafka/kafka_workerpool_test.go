@@ -175,6 +175,53 @@ func TestEventBus_SubscribeWithOptions_CloseDrainsAcceptedWork(t *testing.T) {
 	require.True(t, finished.Load())
 }
 
+func TestEventBus_SubscribeWithOptions_CloseTimeoutKeepsTrackingUntilWorkerExits(t *testing.T) {
+	seeds := newCluster(t)
+	topic := topicName(t)
+	createTopic(t, seeds, topic)
+
+	eb, err := kafka.NewEventBus(seeds)
+	require.NoError(t, err)
+
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	release := make(chan struct{})
+	var exited atomic.Bool
+
+	require.NoError(t, eb.SubscribeWithOptions(context.Background(), topic, func(ctx context.Context, _ []byte) error {
+		close(started)
+		<-ctx.Done()
+		close(cancelled)
+		<-release
+		exited.Store(true)
+		return nil
+	}, workerpool.Options{Workers: 1, QueueCapacity: 1}))
+
+	require.NoError(t, eb.Publish(context.Background(), topic, []byte("slow")))
+	<-started
+
+	shortCtx, shortCancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer shortCancel()
+	require.ErrorIs(t, eb.Close(shortCtx), context.DeadlineExceeded)
+	<-cancelled
+	require.False(t, exited.Load())
+
+	secondClose := make(chan error, 1)
+	go func() {
+		secondClose <- eb.Close(context.Background())
+	}()
+
+	select {
+	case err := <-secondClose:
+		t.Fatalf("second Close returned before worker exited: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(release)
+	require.NoError(t, <-secondClose)
+	require.True(t, exited.Load())
+}
+
 func TestEventBus_SubscribeWithOptions_ContextCancelStopsPool(t *testing.T) {
 	seeds := newCluster(t)
 	topic := topicName(t)

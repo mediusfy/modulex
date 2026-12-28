@@ -343,9 +343,11 @@ func (e *EventBus) subscribeBroadcast(ctx context.Context, topic string, handler
 	return e.start(ctx, cl, attrs, func(loopCtx, handlerCtx context.Context) {
 		e.broadcastLoop(loopCtx, handlerCtx, cl, handler, processor)
 		if processor != nil {
-			// handlerCtx outlives loopCtx and is cancelled only once Close's
-			// ctx expires, so accepted handlers finish before Close returns.
-			_ = processor.Close(handlerCtx)
+			// Close cancelling its ctx cancels handlerCtx so stuck handlers
+			// unwind, while WithoutCancel keeps this goroutine (and e.wg)
+			// waiting until the pool's workers actually exit so a follow-up
+			// Close does not return while handlers are still running.
+			_ = processor.Close(context.WithoutCancel(handlerCtx))
 		}
 	}, nil)
 }
