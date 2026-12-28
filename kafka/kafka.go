@@ -22,6 +22,7 @@ import (
 	"github.com/mediusfy/modulex/internal/busshutdown"
 	"github.com/mediusfy/modulex/internal/handlerpanic"
 	"github.com/mediusfy/modulex/internal/subscope"
+	"github.com/mediusfy/modulex/workerpool"
 )
 
 // Errors returned by the EventBus.
@@ -292,6 +293,42 @@ func (e *EventBus) PublishWithKey(ctx context.Context, topic string, key, payloa
 // Handler errors and panics are logged; the message is not redelivered.
 // Messages are handled one at a time, in partition order.
 func (e *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.EventHandler) error {
+	return e.subscribeBroadcast(ctx, topic, handler, nil)
+}
+
+// SubscribeWithOptions is Subscribe with opt-in bounded concurrent
+// processing: up to options.Workers handlers run at once for this
+// subscription, and up to options.QueueCapacity messages wait for a free
+// worker. Processing order is not guaranteed when Workers is greater than
+// one.
+//
+// Broadcast subscriptions have no consumer group or committed offsets, so the
+// pool changes only where handlers run, not delivery semantics: handler
+// errors and panics are logged as with Subscribe. When the pool is full,
+// the poll loop waits for room before submitting further records.
+//
+// When the subscription ends (ctx is cancelled or Close is called), messages
+// already accepted by the pool still run; Close waits for them, bounded by
+// its ctx.
+func (e *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handler modulex.EventHandler, options workerpool.Options) error {
+	if err := e.checkSubscribe(topic, handler == nil); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	processor, err := workerpool.New(options)
+	if err != nil {
+		return fmt.Errorf("kafka: invalid worker options for %q: %w", topic, err)
+	}
+	if err := e.subscribeBroadcast(ctx, topic, handler, processor); err != nil {
+		_ = processor.Close(context.WithoutCancel(ctx))
+		return err
+	}
+	return nil
+}
+
+func (e *EventBus) subscribeBroadcast(ctx context.Context, topic string, handler modulex.EventHandler, processor *workerpool.Processor) error {
 	if err := e.checkSubscribe(topic, handler == nil); err != nil {
 		return err
 	}
@@ -304,7 +341,12 @@ func (e *EventBus) Subscribe(ctx context.Context, topic string, handler modulex.
 	}
 	attrs := []slog.Attr{slog.String(logKeyTopic, topic)}
 	return e.start(ctx, cl, attrs, func(loopCtx, handlerCtx context.Context) {
-		e.broadcastLoop(loopCtx, handlerCtx, cl, handler)
+		e.broadcastLoop(loopCtx, handlerCtx, cl, handler, processor)
+		if processor != nil {
+			// handlerCtx outlives loopCtx and is cancelled only once Close's
+			// ctx expires, so accepted handlers finish before Close returns.
+			_ = processor.Close(handlerCtx)
+		}
 	}, nil)
 }
 
@@ -501,7 +543,7 @@ func (e *EventBus) poll(ctx context.Context, cl *kgo.Client, attrs ...any) (kgo.
 	return fetches, true
 }
 
-func (e *EventBus) broadcastLoop(ctx, handlerCtx context.Context, cl *kgo.Client, handler modulex.EventHandler) {
+func (e *EventBus) broadcastLoop(ctx, handlerCtx context.Context, cl *kgo.Client, handler modulex.EventHandler, processor *workerpool.Processor) {
 	for {
 		fetches, ok := e.poll(ctx, cl)
 		if !ok {
@@ -514,17 +556,30 @@ func (e *EventBus) broadcastLoop(ctx, handlerCtx context.Context, cl *kgo.Client
 			if ctx.Err() != nil {
 				return
 			}
-			msgCtx := recordContext(handlerCtx, rec)
-			err := handlerpanic.Recover(func() error { return handler(msgCtx, rec.Value) })
-			if err != nil {
-				e.logger.ErrorContext(msgCtx, "handler error",
-					slog.String(logKeyTopic, rec.Topic),
-					slog.Int(logKeyPartition, int(rec.Partition)),
-					slog.Int64(logKeyOffset, rec.Offset),
-					slog.Any(logKeyError, err),
-				)
+			if processor == nil {
+				e.handleBroadcastRecord(handlerCtx, rec, handler)
+				continue
+			}
+			if _, err := processor.Submit(ctx, func(context.Context) error {
+				e.handleBroadcastRecord(handlerCtx, rec, handler)
+				return nil
+			}); err != nil {
+				return
 			}
 		}
+	}
+}
+
+func (e *EventBus) handleBroadcastRecord(handlerCtx context.Context, rec *kgo.Record, handler modulex.EventHandler) {
+	msgCtx := recordContext(handlerCtx, rec)
+	err := handlerpanic.Recover(func() error { return handler(msgCtx, rec.Value) })
+	if err != nil {
+		e.logger.ErrorContext(msgCtx, "handler error",
+			slog.String(logKeyTopic, rec.Topic),
+			slog.Int(logKeyPartition, int(rec.Partition)),
+			slog.Int64(logKeyOffset, rec.Offset),
+			slog.Any(logKeyError, err),
+		)
 	}
 }
 

@@ -59,6 +59,9 @@ subscription's group (`NewEventBus` returns `ErrConsumerGroupOption`).
 - `Subscribe` is broadcast: every subscriber receives every message published
   after it subscribed. No consumer group, no committed offsets, and handler
   errors are only logged.
+- `SubscribeWithOptions` is `Subscribe` with a bounded `workerpool`: up to
+  `Workers` handlers run at once and up to `QueueCapacity` messages wait for a
+  free worker; `Close` waits for accepted handlers.
 - `SubscribeDurable` joins the consumer group named by `WithConsumerName`:
   - `Ack` marks the offset; marked offsets are committed in the background, on
     rebalance and on `Close` (at-least-once).

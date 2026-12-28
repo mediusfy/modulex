@@ -20,7 +20,10 @@ func TestRecommendVerification(t *testing.T) {
 		{
 			name: "empty changed files still returns full gates",
 			run: func(t *testing.T) {
-				out := recommendVerification(nil)
+				out, err := recommendVerification(context.Background(), "", nil)
+				if err != nil {
+					t.Fatalf("recommendVerification() error = %v", err)
+				}
 				if len(out.Plan.FocusedChecks) != 0 {
 					t.Errorf("FocusedChecks = %v, want empty for no changed files", out.Plan.FocusedChecks)
 				}
@@ -32,9 +35,41 @@ func TestRecommendVerification(t *testing.T) {
 		{
 			name: "a changed go file recommends a focused check",
 			run: func(t *testing.T) {
-				out := recommendVerification([]string{"httpx/httpx.go"})
+				out, err := recommendVerification(context.Background(), "", []string{"httpx/httpx.go"})
+				if err != nil {
+					t.Fatalf("recommendVerification() error = %v", err)
+				}
 				if len(out.Plan.FocusedChecks) == 0 {
 					t.Error("FocusedChecks is empty, want at least a test/vet check for httpx/httpx.go")
+				}
+			},
+		},
+		{
+			name: "root discovers custom nested modules for PlanForModules",
+			run: func(t *testing.T) {
+				root := t.TempDir()
+				if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/root\n\ngo 1.26.0\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				pluginDir := filepath.Join(root, "plugins", "alpha")
+				if err := os.MkdirAll(pluginDir, 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(pluginDir, "go.mod"), []byte("module example.com/alpha\n\ngo 1.26.0\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				out, err := recommendVerification(context.Background(), root, []string{"plugins/alpha/alpha.go"})
+				if err != nil {
+					t.Fatalf("recommendVerification() error = %v", err)
+				}
+				var found bool
+				for _, c := range out.Plan.FocusedChecks {
+					if c.Command == "go -C plugins/alpha test ./..." {
+						found = true
+					}
+				}
+				if !found {
+					t.Errorf("FocusedChecks = %+v, want go -C plugins/alpha test ./...", out.Plan.FocusedChecks)
 				}
 			},
 		},

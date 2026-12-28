@@ -310,6 +310,10 @@ func TestPlanFor_NestedModulePathsUseModuleLocalCommands(t *testing.T) {
 		{name: "services go file", path: "services/prreview/worker/worker.go", wantDir: "services/prreview"},
 		{name: "services go.mod", path: "services/prreview/go.mod", wantDir: "services/prreview"},
 		{name: "services Dockerfile", path: "services/prreview/Dockerfile", wantDir: "services/prreview"},
+		{name: "kafka go file", path: "kafka/kafka.go", wantDir: "kafka"},
+		{name: "kafka go.mod", path: "kafka/go.mod", wantDir: "kafka"},
+		{name: "connect go file", path: "connect/errors.go", wantDir: "connect"},
+		{name: "connect go.mod", path: "connect/go.mod", wantDir: "connect"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

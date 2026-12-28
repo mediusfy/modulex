@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -13,6 +14,10 @@ import (
 
 // RecommendVerificationIn is recommend_verification's input.
 type RecommendVerificationIn struct {
+	// Root is an optional repository root. When non-empty, Go modules are
+	// discovered on disk and planned via verify.PlanForModules instead of
+	// verify.PlanFor's fixed path convention.
+	Root string `json:"root,omitempty" jsonschema:"optional repository root; when set, discovers Go modules on disk and uses verify.PlanForModules instead of the fixed path convention"`
 	// ChangedFiles are paths (relative to the repository root) that
 	// changed, e.g. from `git diff --name-only`.
 	ChangedFiles []string `json:"changed_files,omitempty" jsonschema:"paths (relative to the repository root) that changed, e.g. from git diff --name-only"`
@@ -23,14 +28,23 @@ type RecommendVerificationOut struct {
 	Plan verify.Plan `json:"plan"`
 }
 
-// recommendVerification wraps verify.PlanFor. Pure path-shape mapping, no
-// I/O — this call can never fail.
-func recommendVerification(changedFiles []string) RecommendVerificationOut {
-	return RecommendVerificationOut{Plan: verify.PlanFor(changedFiles)}
+// recommendVerification plans checks for changedFiles. When root is empty it
+// uses verify.PlanFor (pure path-shape mapping); when root is non-empty it
+// discovers the repository's Go modules and uses verify.PlanForModules.
+func recommendVerification(ctx context.Context, root string, changedFiles []string) (RecommendVerificationOut, error) {
+	if root == "" {
+		return RecommendVerificationOut{Plan: verify.PlanFor(changedFiles)}, nil
+	}
+	repo, err := discovery.DiscoverContext(ctx, root)
+	if err != nil {
+		return RecommendVerificationOut{}, fmt.Errorf("recommend_verification: %w", err)
+	}
+	return RecommendVerificationOut{Plan: verify.PlanForModules(changedFiles, repo.Modules)}, nil
 }
 
-func recommendVerificationHandler(_ context.Context, _ *mcp.CallToolRequest, in RecommendVerificationIn) (*mcp.CallToolResult, RecommendVerificationOut, error) {
-	return nil, recommendVerification(in.ChangedFiles), nil
+func recommendVerificationHandler(ctx context.Context, _ *mcp.CallToolRequest, in RecommendVerificationIn) (*mcp.CallToolResult, RecommendVerificationOut, error) {
+	out, err := recommendVerification(ctx, in.Root, in.ChangedFiles)
+	return nil, out, err
 }
 
 // CheckSpecIn mirrors verify.CheckSpec field-for-field, as the typed input

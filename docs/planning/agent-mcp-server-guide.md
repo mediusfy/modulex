@@ -54,7 +54,7 @@ created by `modulex agent approve` (see the
 |---|---|---|---|
 | `discover_repository` | `root` | `repository` (`discovery.Repository`) | `discovery.Discover` |
 | `read_contract` | `root` | `present`, `contract`, `validation_errors` | read `<root>/modulex.agent.yaml` + `yaml.Unmarshal` + `contract.Contract.Validate` |
-| `recommend_verification` | `changed_files` | `plan` (`verify.Plan`) | `verify.PlanFor` |
+| `recommend_verification` | `changed_files`, `root` (optional) | `plan` (`verify.Plan`) | `verify.PlanFor` (or `discovery.Discover` + `verify.PlanForModules` when `root` is set) |
 | `run_verification` | `root`, `checks`, `allow_network` | `results` (`[]provenance.VerificationResult`), `approval_status` (`map[string]provenance.Status`) | `discovery.Discover` (tools) + `verify.Run` + `approval.Broker.DryRunCheck` |
 | `review_diff` | `root`, `base_ref`, `head_ref`, `allow_network` | `results` (`[]provenance.VerificationResult`) | `discovery.Discover` (tools) + `review.Review` |
 | `create_handoff` | `root`, `agent_name`, `verification` | `envelope` (`provenance.Envelope`) | `discovery.Discover` + `git rev-parse` + `provenance.Envelope.Redact`/`Validate` |
