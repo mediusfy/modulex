@@ -48,6 +48,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	cloudtasks "cloud.google.com/go/cloudtasks/apiv2"
@@ -113,6 +114,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	numericAppID, err := strconv.ParseInt(appID, 10, 64)
+	if err != nil {
+		return fmt.Errorf("GITHUB_APP_ID must be numeric: %w", err)
+	}
 
 	// The lease must outlive the longest possible task attempt (Cloud Run
 	// timeout 900s < Cloud Tasks DispatchDeadline 15m), or a retry could
@@ -127,7 +132,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	httpClient := &http.Client{Timeout: 30 * time.Second}
-	githubREST := &githubauth.RESTCommenter{BaseURL: "https://api.github.com", HTTP: httpClient}
+	githubREST := &githubauth.RESTCommenter{BaseURL: "https://api.github.com", HTTP: httpClient, AppID: numericAppID}
 	site := os.Getenv("PR_PIPELINE_WEB_URL")
 	evidence := os.Getenv("MODULEX_VERIFICATION_ORIGIN")
 	if !worker.ValidOrigin(site) || !worker.ValidOrigin(evidence) {
