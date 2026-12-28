@@ -22,15 +22,15 @@ trap 'rm -rf "$(dirname "$bin")"' EXIT
 
 (cd "$repo_root/tools/modboundary" && go build -o "$bin" ./cmd/modboundary)
 
-cd "$repo_root"
-"$bin" -root=github.com/mediusfy/modulex/examples/deployment ./examples/deployment/...
+cd "$repo_root/examples/deployment"
+"$bin" -root=github.com/mediusfy/modulex/examples/deployment ./...
 
 # Run the database boundary check if any SQL migration files exist under
-# examples, at any depth (globstar enables recursive "**" above).
-if ls examples/**/migrations/*.sql 2>/dev/null; then
+# examples/deployment, at any depth (globstar enables recursive "**" above).
+if ls ./**/migrations/*.sql 2>/dev/null; then
 	"$bin" -root=github.com/mediusfy/modulex/examples/deployment \
 	       -dbschema="**/migrations/*.sql" \
-	       ./examples/deployment/...
+	       ./...
 fi
 
 echo "ok: examples/deployment respects the module and database boundary"

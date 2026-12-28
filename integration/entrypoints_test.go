@@ -543,7 +543,7 @@ var entryPoints = []entryPoint{
 		wantExit: 0, wantOutput: []string{"hello from modulex/app"},
 	},
 	{
-		name: "hexagonal/serves-incident-api-and-shuts-down", moduleDir: ".", pkg: "./examples/hexagonal", mode: modeServe,
+		name: "hexagonal/serves-incident-api-and-shuts-down", moduleDir: "examples/hexagonal", pkg: ".", mode: modeServe,
 		setup: hexagonalSetup, wantExit: 0, wantOutput: []string{"teardown complete"},
 	},
 	{
@@ -555,32 +555,32 @@ var entryPoints = []entryPoint{
 		setup: argsOnly(nil), wantExit: 0, wantOutput: []string{"hello from an external consumer"},
 	},
 
-	// examples/deployment (root module)
+	// examples/deployment (module examples/deployment)
 	{
-		name: "monolith/serves-notify-and-shuts-down", moduleDir: ".", pkg: "./examples/deployment/monolith", mode: modeServe,
+		name: "monolith/serves-notify-and-shuts-down", moduleDir: "examples/deployment", pkg: "./monolith", mode: modeServe,
 		setup: monolithSetup, wantExit: 0,
 	},
 	{
-		name: "notification-server/serves-notify-and-shuts-down", moduleDir: ".", pkg: "./examples/deployment/remote/notification-server", mode: modeServe,
+		name: "notification-server/serves-notify-and-shuts-down", moduleDir: "examples/deployment", pkg: "./remote/notification-server", mode: modeServe,
 		setup: notificationServerSetup, wantExit: 0,
 	},
 	{
-		name: "notification-grpc-server/serves-grpc-and-shuts-down", moduleDir: ".", pkg: "./examples/deployment/remote/notification-grpc-server", mode: modeServe,
+		name: "notification-grpc-server/serves-grpc-and-shuts-down", moduleDir: "examples/deployment", pkg: "./remote/notification-grpc-server", mode: modeServe,
 		setup: grpcServerSetup, wantExit: 0,
 	},
-	failRow("notification-grpc-server/unbindable-address-exits-1", ".", "./examples/deployment/remote/notification-grpc-server", 1, "",
+	failRow("notification-grpc-server/unbindable-address-exits-1", "examples/deployment", "./remote/notification-grpc-server", 1, "",
 		argsOnly([]string{"GRPC_ADDR=256.256.256.256:1"})),
 	{
-		name: "consumer/sends-notification-to-remote-http-service", moduleDir: ".", pkg: "./examples/deployment/remote/consumer", mode: modeRun,
+		name: "consumer/sends-notification-to-remote-http-service", moduleDir: "examples/deployment", pkg: "./remote/consumer", mode: modeRun,
 		setup: httpConsumerSetup, wantExit: 0,
 	},
-	failRow("consumer/missing-notification-url-exits-1", ".", "./examples/deployment/remote/consumer", 1, "",
+	failRow("consumer/missing-notification-url-exits-1", "examples/deployment", "./remote/consumer", 1, "",
 		argsOnly(nil)),
 	{
-		name: "grpc-consumer/sends-notification-to-remote-grpc-service", moduleDir: ".", pkg: "./examples/deployment/remote/grpc-consumer", mode: modeRun,
+		name: "grpc-consumer/sends-notification-to-remote-grpc-service", moduleDir: "examples/deployment", pkg: "./remote/grpc-consumer", mode: modeRun,
 		setup: grpcConsumerSetup, wantExit: 0,
 	},
-	failRow("grpc-consumer/missing-notification-target-exits-1", ".", "./examples/deployment/remote/grpc-consumer", 1, "",
+	failRow("grpc-consumer/missing-notification-target-exits-1", "examples/deployment", "./remote/grpc-consumer", 1, "",
 		argsOnly(nil)),
 
 	// services/prreview (module services/prreview)

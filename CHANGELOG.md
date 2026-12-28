@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Split `nats/`, `rabbitmq/`, `watermill/`, and `grpc/` (along with
+  `examples/hexagonal/`, `examples/deployment/`, and `integration/`) into
+  nested Go modules (`github.com/mediusfy/modulex/{nats,rabbitmq,watermill,grpc}`),
+  removing `nats-server/v2`, `nats.go`, `amqp091-go`, `watermill`, and direct
+  `google.golang.org/grpc` dependencies from the root `go.mod`.
+
 - Extracted shared `internal/poolsub` and `internal/verifygate` helpers,
   unified JetStream durable keep-alive loops, simplified `Worker.reviewOnce`
   and `TestHandle`, and aligned remaining `logKey*` constants.

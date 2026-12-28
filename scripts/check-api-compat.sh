@@ -48,12 +48,13 @@ GOBIN="$apidiff_bindir" go install "$apidiff_version"
 worktree_dir="$(mktemp -d)"
 git worktree add --detach "$worktree_dir" "$latest_tag" --quiet
 
-# Public packages that make up the compatibility surface. Examples, tools,
-# and mocks are not part of the published API and are excluded.
+# Public packages in the root module that make up the compatibility surface.
+# Examples, tools, mocks, and nested adapter modules (kafka, connect, nats,
+# rabbitmq, watermill, grpc) are excluded.
 packages=(
     . ./agentdocs ./agentreview ./app ./apperrors ./approval ./chi ./contract ./discovery
-    ./grpc ./httpx ./modtest ./nats ./otel ./patchapply ./provenance
-    ./rabbitmq ./review ./semindex ./verify ./watermill ./workerpool
+    ./httpx ./modtest ./otel ./patchapply ./provenance
+    ./review ./semindex ./verify ./workerpool
 )
 
 found_incompatible=0

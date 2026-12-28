@@ -15,6 +15,7 @@ import (
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.uber.org/goleak"
 
+	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/watermill"
 )
 
@@ -419,5 +420,40 @@ func TestEventBus_CloseWithManyConcurrentSubscriptions(t *testing.T) {
 			// the EventBus is left in a consistent state after the concurrent close.
 			require.Error(t, bus.Publish(ctx, "test.topic.0", []byte("after close")))
 		})
+	}
+}
+
+func TestWatermillEventBusIntegration(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(t *testing.T)
+	}{
+		{name: "watermill event bus integration", run: func(t *testing.T) {
+			eb := watermill.NewEventBus(10, false, false)
+			defer func() { _ = eb.Close(context.Background()) }()
+
+			manager, err := modulex.NewManager(modulex.WithEventBus(eb))
+			require.NoError(t, err)
+
+			var wg sync.WaitGroup
+			wg.Add(1)
+
+			var received []byte
+			err = manager.EventBus().Subscribe(context.Background(), "watermill.topic", func(ctx context.Context, payload []byte) error {
+				received = payload
+				wg.Done()
+				return nil
+			})
+			require.NoError(t, err)
+
+			err = manager.EventBus().Publish(context.Background(), "watermill.topic", []byte("watermill-data"))
+			require.NoError(t, err)
+
+			wg.Wait()
+			assert.Equal(t, []byte("watermill-data"), received)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, tt.run)
 	}
 }

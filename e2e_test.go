@@ -2,8 +2,8 @@ package modulex_test
 
 // This file exercises modulex end-to-end the way a real service would wire
 // it: a Manager with OpenTelemetry tracing, a Chi router, an httpx-served
-// HTTP server exposing a business route plus health/readiness checks, a
-// watermill-backed EventBus, and a supervised background task — composed by
+// HTTP server exposing a business route plus health/readiness checks, an
+// in-memory EventBus, and a supervised background task — composed by
 // one Module and driven through the full Init -> Start -> exercise -> Stop
 // lifecycle. Unlike example_test.go's single-concern Examples, this test
 // asserts that every adapter package actually cooperates through the public
@@ -29,7 +29,6 @@ import (
 	modulexchi "github.com/mediusfy/modulex/chi"
 	"github.com/mediusfy/modulex/httpx"
 	modulexotel "github.com/mediusfy/modulex/otel"
-	"github.com/mediusfy/modulex/watermill"
 )
 
 // e2eModule wires a business HTTP route, a health check, a readiness check,
@@ -100,7 +99,7 @@ func TestEndToEnd_FullStackLifecycle(t *testing.T) {
 				tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sr))
 				logger := slog.New(slog.DiscardHandler)
 
-				eventBus := watermill.NewEventBus(0, false, false)
+				eventBus := NewInMemoryEventBus()
 
 				manager, err := modulex.NewManager(
 					modulex.WithLogger(logger),

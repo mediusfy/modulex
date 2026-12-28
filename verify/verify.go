@@ -72,8 +72,10 @@
 //
 //   - PlanFor recognizes nested Go modules by a hardcoded convention
 //     (every direct child of tools/ or services/, plus
-//     examples/external-consumer, kafka, and connect), mapped to that module's
-//     own checks run from its root via `go -C <dir>` (see nestedModuleDir). A
+//     examples/external-consumer, examples/hexagonal, examples/deployment,
+//     kafka, connect, nats, rabbitmq, watermill, grpc, and integration),
+//     mapped to that module's own checks run from its root via `go -C <dir>`
+//     (see nestedModuleDir). A
 //     new nested module outside that convention falls back to root-module
 //     mapping. PlanForModules takes the modules discovery.Discover found on
 //     disk instead and has no such gap; `modulex agent verify` uses it.
@@ -397,8 +399,10 @@ func (p planner) focusedChecksForFile(path string) []CheckSpec {
 // Go module path belongs to, or "" when path is part of the root module.
 // The repository's nested-module convention is fixed: every direct child of
 // tools/ or services/ is its own Go module, as are
-// examples/external-consumer, kafka, and connect (each has its own go.mod
-// plus a replace directive toward the root). A root-module `./tools/...` or
+// examples/external-consumer, examples/hexagonal, examples/deployment,
+// kafka, connect, nats, rabbitmq, watermill, grpc, and integration (each has
+// its own go.mod plus a replace directive toward the root). A root-module
+// `./tools/...` or
 // `./services/...` package pattern therefore matches nothing — go exits
 // nonzero with "matched no packages" — so checks for these paths must run
 // from the nested module's own root via `go -C`. PlanFor stays a pure path
@@ -412,7 +416,18 @@ func nestedModuleDir(path string) string {
 			}
 		}
 	}
-	for _, dir := range []string{"examples/external-consumer", "kafka", "connect"} {
+	for _, dir := range []string{
+		"examples/external-consumer",
+		"examples/hexagonal",
+		"examples/deployment",
+		"kafka",
+		"connect",
+		"nats",
+		"rabbitmq",
+		"watermill",
+		"grpc",
+		"integration",
+	} {
 		if strings.HasPrefix(path, dir+"/") {
 			return dir
 		}
