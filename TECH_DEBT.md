@@ -19,7 +19,7 @@ These were left out on purpose when the rest of the audit was fixed. Each needs 
 
 ### Wave 4
 
-- **`services/prreview` OpenTelemetry tracing**: Wired `modulex.Tracer` spans (`receiver.handle`, `worker.Handle`, `worker.reviewOnce`, `worker.runEngineAndAI`) via nil-safe `services/prreview/internal/traceutil` with safe metadata attributes (`delivery_id`, `owner`, `repo`, `pr_number`), error recording, and unit tests in `receiver` and `worker`.
+- **`services/prreview` OpenTelemetry tracing**: Wired opt-in `modulex.Tracer` spans (`receiver.handle`, `worker.Handle`, `worker.reviewOnce`, `worker.runEngineAndAI`) via nil-safe `services/prreview/internal/traceutil` with safe metadata attributes (`delivery_id`, `owner`, `repo`, `pr_number`), error recording, and unit tests in `receiver` and `worker`. (Shipped binaries still leave `Tracer` nil until concrete OTel wiring is added.)
 
 ### Wave 3
 

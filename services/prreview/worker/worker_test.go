@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/services/prreview/ai"
+	"github.com/mediusfy/modulex/services/prreview/internal/tracetest"
 	"github.com/mediusfy/modulex/services/prreview/queue"
 	"github.com/mediusfy/modulex/services/prreview/store"
 	"github.com/mediusfy/modulex/services/prreview/tenants"
@@ -572,77 +572,33 @@ func TestHandleReconcilesExistingMarkedComment(t *testing.T) {
 	})
 }
 
-type recordedSpan struct {
-	name  string
-	attrs map[string]any
-	errs  []error
-	ended bool
-}
-
-func (s *recordedSpan) End() { s.ended = true }
-func (s *recordedSpan) RecordError(err error) {
-	if err != nil {
-		s.errs = append(s.errs, err)
-	}
-}
-func (s *recordedSpan) SetAttributes(attrs map[string]any) {
-	for k, v := range attrs {
-		s.attrs[k] = v
-	}
-}
-
-type recordedTracer struct {
-	spans []*recordedSpan
-}
-
-func (t *recordedTracer) Start(ctx context.Context, name string, attrs map[string]any) (context.Context, modulex.Span) {
-	cp := make(map[string]any, len(attrs))
-	for k, v := range attrs {
-		cp[k] = v
-	}
-	s := &recordedSpan{name: name, attrs: cp}
-	t.spans = append(t.spans, s)
-	return ctx, s
-}
-
-func (t *recordedTracer) SpanContextFromContext(context.Context) modulex.SpanContext { return nil }
-func (t *recordedTracer) ContextWithSpanContext(ctx context.Context, _ modulex.SpanContext) context.Context {
-	return ctx
-}
-
 func TestWorkerTracing(t *testing.T) {
 	wantNames := []string{"worker.Handle", "worker.reviewOnce", "worker.runEngineAndAI"}
+	wantAttrs := map[string]any{
+		"delivery_id": "d1",
+		"owner":       "mediusfy",
+		"repo":        "demo",
+		"pr_number":   7,
+	}
 
 	t.Run("starts and ends spans with safe attributes on success", func(t *testing.T) {
-		tracer := &recordedTracer{}
+		tracer := &tracetest.Tracer{}
 		f := newFixture("")
 		f.w.Tracer = tracer
 
 		if err := f.w.Handle(context.Background(), req()); err != nil {
 			t.Fatalf("Handle() error = %v", err)
 		}
-		if len(tracer.spans) != len(wantNames) {
-			t.Fatalf("got %d spans, want %d", len(tracer.spans), len(wantNames))
+		if len(tracer.Spans) != len(wantNames) {
+			t.Fatalf("got %d spans, want %d", len(tracer.Spans), len(wantNames))
 		}
-		for i, sp := range tracer.spans {
-			if sp.name != wantNames[i] {
-				t.Errorf("span[%d].name = %q, want %q", i, sp.name, wantNames[i])
-			}
-			if !sp.ended {
-				t.Errorf("span[%d] (%s) was not ended", i, sp.name)
-			}
-			if len(sp.errs) != 0 {
-				t.Errorf("span[%d] (%s) recorded unexpected errors: %v", i, sp.name, sp.errs)
-			}
-			if sp.attrs["delivery_id"] != "d1" || sp.attrs["owner"] != "mediusfy" ||
-				sp.attrs["repo"] != "demo" || sp.attrs["pr_number"] != 7 {
-				t.Errorf("span[%d] (%s) unexpected attrs: %+v", i, sp.name, sp.attrs)
-			}
+		for i, sp := range tracer.Spans {
+			tracetest.AssertSpan(t, sp, wantNames[i], 0, wantAttrs)
 		}
 	})
 
 	t.Run("records error and ends all spans on engine failure", func(t *testing.T) {
-		tracer := &recordedTracer{}
+		tracer := &tracetest.Tracer{}
 		f := newFixture("")
 		f.w.Tracer = tracer
 		f.reviewer.err = errors.New("engine boom")
@@ -650,19 +606,11 @@ func TestWorkerTracing(t *testing.T) {
 		if err := f.w.Handle(context.Background(), req()); err == nil {
 			t.Fatal("Handle() error = nil, want error")
 		}
-		if len(tracer.spans) != len(wantNames) {
-			t.Fatalf("got %d spans, want %d", len(tracer.spans), len(wantNames))
+		if len(tracer.Spans) != len(wantNames) {
+			t.Fatalf("got %d spans, want %d", len(tracer.Spans), len(wantNames))
 		}
-		for i, sp := range tracer.spans {
-			if sp.name != wantNames[i] {
-				t.Errorf("span[%d].name = %q, want %q", i, sp.name, wantNames[i])
-			}
-			if !sp.ended {
-				t.Errorf("span[%d] (%s) was not ended", i, sp.name)
-			}
-			if len(sp.errs) != 1 {
-				t.Errorf("span[%d] (%s) recorded %d errors, want 1", i, sp.name, len(sp.errs))
-			}
+		for i, sp := range tracer.Spans {
+			tracetest.AssertSpan(t, sp, wantNames[i], 1, nil)
 		}
 	})
 }
