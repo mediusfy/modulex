@@ -32,6 +32,7 @@ let output: vscode.OutputChannel;
 // lastResults feeds create_handoff's verification field, so a handoff made
 // after a review/verification run records what actually ran.
 let lastResults: VerificationResult[] = [];
+let resultsPanel: vscode.WebviewPanel | undefined;
 
 function workspaceRoot(): string | undefined {
   return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -113,13 +114,21 @@ function showResults(title: string, results: VerificationResult[]): void {
   lastResults = results;
   output.appendLine(summaryLine(title, results));
   output.appendLine(JSON.stringify(results, null, 2));
-  const panel = vscode.window.createWebviewPanel(
-    "modulexResults",
-    title,
-    vscode.ViewColumn.Beside,
-    {},
-  );
-  panel.webview.html = resultsHtml(title, results);
+  if (!resultsPanel) {
+    resultsPanel = vscode.window.createWebviewPanel(
+      "modulexResults",
+      title,
+      vscode.ViewColumn.Beside,
+      {},
+    );
+    resultsPanel.onDidDispose(() => {
+      resultsPanel = undefined;
+    });
+  } else {
+    resultsPanel.title = title;
+    resultsPanel.reveal(vscode.ViewColumn.Beside, true);
+  }
+  resultsPanel.webview.html = resultsHtml(title, results);
   const summary = summaryLine(title, results);
   if (results.some((r) => r.status === "fail")) {
     void vscode.window.showWarningMessage(summary);
@@ -143,17 +152,25 @@ function allowNetwork(): boolean {
 }
 
 async function changedFiles(root: string): Promise<string[]> {
-  const { stdout } = await execFileAsync("git", ["status", "--porcelain"], {
-    cwd: root,
-  });
-  return stdout
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .map((line) => line.slice(3).trim())
-    .map((p) => {
-      const renameArrow = p.indexOf(" -> ");
-      return renameArrow === -1 ? p : p.slice(renameArrow + 4);
-    });
+  const { stdout } = await execFileAsync(
+    "git",
+    ["status", "--porcelain", "-z"],
+    { cwd: root },
+  );
+  const tokens = stdout.split("\0");
+  const files: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const entry = tokens[i];
+    if (entry.length < 4) {
+      continue;
+    }
+    const status = entry.slice(0, 2);
+    files.push(entry.slice(3));
+    if (status.includes("R") || status.includes("C")) {
+      i++; // -z puts the original path in the next NUL-delimited token
+    }
+  }
+  return files;
 }
 
 async function reviewDiff(): Promise<void> {

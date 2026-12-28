@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mediusfy/modulex/examples/scaffolded-sample"
+	scaffoldedsample "github.com/mediusfy/modulex/examples/scaffolded-sample"
 	"github.com/mediusfy/modulex/modtest"
 )
 

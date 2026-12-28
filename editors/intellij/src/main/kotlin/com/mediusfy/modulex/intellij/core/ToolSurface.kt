@@ -30,6 +30,9 @@ data class VerificationResult(
 object VerificationStatus {
     const val PASS = "pass"
     const val FAIL = "fail"
+    const val SKIPPED = "skipped"
+    const val UNAVAILABLE = "unavailable"
+    const val APPROVAL_REQUIRED = "approval_required"
 }
 
 // verify.CheckSpec has no json tags, so recommend_verification's plan uses

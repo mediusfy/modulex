@@ -1,6 +1,9 @@
 package patchapply
 
-import "regexp"
+import (
+	"regexp"
+	"unicode/utf8"
+)
 
 // secretPatterns is a best-effort, pattern-based set of regexes for
 // secret-shaped strings. This list intentionally mirrors
@@ -83,7 +86,11 @@ func previewContent(content []byte) string {
 	}
 	s := redact(string(content))
 	if len(s) > maxPreviewBytes {
-		s = s[:maxPreviewBytes] + "...(truncated)"
+		cut := maxPreviewBytes
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut] + "...(truncated)"
 	}
 	return s
 }

@@ -142,7 +142,7 @@ class ModulexService(private val project: Project) : Disposable {
         }
     }
 
-    /** git status --porcelain, mapped to changed paths (rename → new path). */
+    /** git status --porcelain -z, mapped to changed paths (rename → new path). */
     fun changedFiles(projectRoot: File): List<String> {
         // redirectErrorStream merges stderr into the same stream this reads
         // to completion before waitFor(): with two separate pipes, a
@@ -150,7 +150,7 @@ class ModulexService(private val project: Project) : Disposable {
         // its own OS pipe buffer (e.g. verbose git hook/warning output)
         // would deadlock the child against this call forever.
         val process =
-            ProcessBuilder("git", "status", "--porcelain")
+            ProcessBuilder("git", "status", "--porcelain", "-z")
                 .directory(projectRoot)
                 .redirectErrorStream(true)
                 .start()
@@ -158,11 +158,21 @@ class ModulexService(private val project: Project) : Disposable {
         if (process.waitFor() != 0) {
             throw IllegalStateException("git status failed: $out")
         }
-        return out.lineSequence()
-            .filter { it.isNotBlank() }
-            .map { it.drop(3).trim() }
-            .map { path -> path.substringAfter(" -> ", path) }
-            .toList()
+        val tokens = out.split('\u0000')
+        val files = mutableListOf<String>()
+        var i = 0
+        while (i < tokens.size) {
+            val entry = tokens[i]
+            if (entry.length >= 4) {
+                val status = entry.substring(0, 2)
+                files.add(entry.substring(3))
+                if ('R' in status || 'C' in status) {
+                    i++ // -z puts the original path in the next NUL-delimited token
+                }
+            }
+            i++
+        }
+        return files
     }
 
     override fun dispose() {

@@ -71,7 +71,12 @@ class McpClient(private val transport: McpTransport) {
                     throw McpException("modulex MCP server failed to start: ${e.message}")
                 }
             val client = McpClient(ProcessTransport(process, onServerLog))
-            client.initialize()
+            try {
+                client.initialize()
+            } catch (e: Exception) {
+                client.dispose()
+                throw e
+            }
             return client
         }
     }
@@ -133,7 +138,14 @@ class McpClient(private val transport: McpTransport) {
                     } catch (_: Exception) {
                         continue // not JSON-RPC; ignore, matching the VSCode client
                     }
-                if (msg.get("id")?.takeIf { it.isJsonPrimitive }?.asInt != id) {
+                val idElement = msg.get("id")
+                val msgId =
+                    if (idElement != null && idElement.isJsonPrimitive && idElement.asJsonPrimitive.isNumber) {
+                        idElement.asInt
+                    } else {
+                        null
+                    }
+                if (msgId != id) {
                     continue
                 }
                 msg.getAsJsonObject("error")?.let {

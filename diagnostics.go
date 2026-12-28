@@ -2,6 +2,8 @@ package modulex
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,34 +35,11 @@ func (m *Manager) ModuleContract() ModuleContract {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	names := make([]string, 0, len(m.modules))
-	for name := range m.modules {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(m.modules))
 
 	entries := make([]ModuleContractEntry, 0, len(names))
 	for _, name := range names {
-		mod := m.modules[name]
-		// Normalize DependsOn the same way sortModules/ExportDAG do (see
-		// modulex.go): trim whitespace and skip empty entries, so that two
-		// module graphs which behave identically but differ only in
-		// incidental whitespace or an empty DependsOn entry produce
-		// byte-identical ModuleContract output. Unlike sortModules (which
-		// sorts raw, pre-trim values for its own, unrelated tie-break
-		// purposes), the normalized values are sorted here, since
-		// ModuleContract's own documented guarantee is a whitespace-
-		// insensitive deterministic ordering for diffing.
-		rawDeps := mod.DependsOn()
-		var deps []string
-		for _, dep := range rawDeps {
-			depName := strings.TrimSpace(dep)
-			if depName == "" {
-				continue
-			}
-			deps = append(deps, depName)
-		}
-		sort.Strings(deps)
+		deps := normalizedDependsOn(m.modules[name])
 		if deps == nil {
 			deps = []string{}
 		}
@@ -135,18 +114,32 @@ func (m *Manager) Diagnostics() Diagnostics {
 	}
 }
 
+// normalizedDependsOn returns the trimmed, non-empty, alphabetically sorted
+// dependency names declared by mod.
+func normalizedDependsOn(mod Module) []string {
+	rawDeps := mod.DependsOn()
+	var deps []string
+	for _, dep := range rawDeps {
+		depName := strings.TrimSpace(dep)
+		if depName == "" {
+			continue
+		}
+		deps = append(deps, depName)
+	}
+	sort.Strings(deps)
+	return deps
+}
+
 // serviceNames returns the sorted names of registered services. It
 // deliberately never returns the service values themselves.
 func (m *Manager) serviceNames() []string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	names := make([]string, 0, len(m.services))
-	for name := range m.services {
-		names = append(names, name)
+	if len(m.services) == 0 {
+		return []string{}
 	}
-	sort.Strings(names)
-	return names
+	return slices.Sorted(maps.Keys(m.services))
 }
 
 // taskDiagnostics returns a sorted snapshot of the currently supervised
@@ -182,10 +175,8 @@ func (m *Manager) taskDiagnostics() []TaskDiagnostic {
 // HealthChecks/ReadinessChecks) into a sorted slice of names, discarding the
 // function values so diagnostics never expose check bodies.
 func sortedCheckNames(checks map[string]func(ctx context.Context) error) []string {
-	names := make([]string, 0, len(checks))
-	for name := range checks {
-		names = append(names, name)
+	if len(checks) == 0 {
+		return []string{}
 	}
-	sort.Strings(names)
-	return names
+	return slices.Sorted(maps.Keys(checks))
 }

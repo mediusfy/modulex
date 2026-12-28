@@ -19,11 +19,14 @@ import (
 	"embed"
 	"fmt"
 	"go/format"
+	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/template"
 	"unicode"
+	"unicode/utf8"
 )
 
 // scaffoldError is a constant-string error, so the sentinels below cannot
@@ -292,17 +295,20 @@ func deriveNames(raw string) (derivedNames, error) {
 
 	kebab := strings.Join(lowerWords, "-")
 	pkg := strings.Join(lowerWords, "")
-	if unicode.IsDigit(rune(pkg[0])) {
+	firstPkgRune, _ := utf8.DecodeRuneInString(pkg)
+	if unicode.IsDigit(firstPkgRune) || token.IsKeyword(pkg) {
 		pkg = "m" + pkg
 	}
 
 	var typeBuilder strings.Builder
 	for _, w := range lowerWords {
-		typeBuilder.WriteString(strings.ToUpper(w[:1]))
-		typeBuilder.WriteString(w[1:])
+		r, size := utf8.DecodeRuneInString(w)
+		typeBuilder.WriteRune(unicode.ToUpper(r))
+		typeBuilder.WriteString(w[size:])
 	}
 	typeName := typeBuilder.String()
-	if unicode.IsDigit(rune(typeName[0])) {
+	firstTypeRune, _ := utf8.DecodeRuneInString(typeName)
+	if unicode.IsDigit(firstTypeRune) {
 		typeName = "M" + typeName
 	}
 
@@ -386,10 +392,23 @@ func detectModuleImport(targetDir string) (string, error) {
 // "module ..." directive.
 func parseModuleDirective(data []byte) (string, error) {
 	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "module ") {
-			return strings.TrimSpace(strings.TrimPrefix(line, "module")), nil
+		if idx := strings.Index(line, "//"); idx >= 0 {
+			line = line[:idx]
 		}
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "module") {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(line, "module"))
+		if rest == "" {
+			continue
+		}
+		if strings.HasPrefix(rest, `"`) {
+			if unquoted, err := strconv.Unquote(rest); err == nil {
+				return unquoted, nil
+			}
+		}
+		return rest, nil
 	}
 	return "", fmt.Errorf("%w: no module directive found", ErrNoModule)
 }

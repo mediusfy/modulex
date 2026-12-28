@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
@@ -81,7 +82,11 @@ const systemPrompt = "You are the AI commentary layer of an automated PR review 
 // regardless of which model answers.
 func buildPrompt(results []provenance.VerificationResult, diff string) string {
 	if len(diff) > maxDiffBytes {
-		diff = diff[:maxDiffBytes] + "\n[diff truncated for length]"
+		cut := maxDiffBytes
+		for cut > 0 && !utf8.RuneStart(diff[cut]) {
+			cut--
+		}
+		diff = diff[:cut] + "\n[diff truncated for length]"
 	}
 	var summary strings.Builder
 	for _, r := range results {
@@ -157,7 +162,11 @@ func (d Dispatch) Comment(ctx context.Context, cfg Config, results []provenance.
 		// rejected.
 		return "", 0, fmt.Errorf("%s base_url rejected: %w", provider, err)
 	}
-	return openAICompatibleComment(ctx, provider, strings.TrimRight(base, "/")+spec.pathSuffix, cfg, results, diff)
+	client := &http.Client{Timeout: openAITimeout}
+	if d.checkBaseURL == nil {
+		client = ssrfSafeHTTPClient()
+	}
+	return openAICompatibleComment(ctx, client, provider, strings.TrimRight(base, "/")+spec.pathSuffix, cfg, results, diff)
 }
 
 // anthropicComment is the production path over the official Go SDK.
@@ -234,7 +243,7 @@ const openAITimeout = 30 * time.Second
 // openAICompatibleComment calls any OpenAI chat-completions-compatible
 // endpoint: OpenAI itself, DeepSeek, and Ollama's OpenAI-compatibility
 // layer all use this identical wire format.
-func openAICompatibleComment(ctx context.Context, provider, url string, cfg Config, results []provenance.VerificationResult, diff string) (string, int64, error) {
+func openAICompatibleComment(ctx context.Context, client *http.Client, provider, url string, cfg Config, results []provenance.VerificationResult, diff string) (string, int64, error) {
 	if err := checkOpenAIConfig(provider, cfg); err != nil {
 		return "", 0, err
 	}
@@ -242,9 +251,7 @@ func openAICompatibleComment(ctx context.Context, provider, url string, cfg Conf
 	if err != nil {
 		return "", 0, err
 	}
-	// A Client per call is cheap: connections are pooled by the shared
-	// http.DefaultTransport, not by the Client.
-	resp, err := (&http.Client{Timeout: openAITimeout}).Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", 0, fmt.Errorf("%s commentary: %w", provider, err)
 	}
@@ -380,6 +387,55 @@ func validateBaseURL(ctx context.Context, raw string) error {
 		}
 	}
 	return nil
+}
+
+// ssrfSafeHTTPClient returns an http.Client that rejects redirects to
+// disallowed targets and verifies the resolved IP at dial time to prevent
+// DNS-rebinding SSRF after validateBaseURL.
+func ssrfSafeHTTPClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		if ip := net.ParseIP(host); ip != nil {
+			if isDisallowedSSRFTarget(ip) {
+				return nil, fmt.Errorf("%w: dialed address %s is disallowed", ErrDisallowedBaseURL, ip)
+			}
+			return dialer.DialContext(ctx, network, addr)
+		}
+		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range addrs {
+			if isDisallowedSSRFTarget(a.IP) {
+				return nil, fmt.Errorf("%w: host %q resolved to disallowed address %s", ErrDisallowedBaseURL, host, a.IP)
+			}
+		}
+		for _, a := range addrs {
+			conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(a.IP.String(), port))
+			if derr == nil {
+				return conn, nil
+			}
+			err = derr
+		}
+		return nil, err
+	}
+	return &http.Client{
+		Timeout:   openAITimeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return fmt.Errorf("%w: redirects are not allowed", ErrDisallowedBaseURL)
+		},
+	}
 }
 
 // isDisallowedSSRFTarget reports whether ip falls in a range validateBaseURL

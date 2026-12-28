@@ -101,7 +101,7 @@ func (v *verification) pending() bool {
 }
 
 func (v *verification) status() string {
-	if len(v.Scenarios) == 0 {
+	if v == nil || len(v.Scenarios) == 0 {
 		return "unavailable"
 	}
 	state := "pass"
@@ -176,7 +176,7 @@ func (w *Worker) refreshEvidence(ctx context.Context, req webhook.ReviewRequest,
 		if !next.pending() {
 			return
 		}
-		if !slices.Equal(before.Scenarios, next.Scenarios) {
+		if before == nil || !slices.Equal(before.Scenarios, next.Scenarios) {
 			progress()
 		}
 	}

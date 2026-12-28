@@ -240,6 +240,26 @@ func TestGenerateFailsWithoutModuleOverrideOrGoMod(t *testing.T) {
 	}
 }
 
+func TestGenerateHandlesGoKeywordNameAndQuotedGoModComment(t *testing.T) {
+	dir := t.TempDir()
+	goMod := "module \"example.com/my-repo\" // inline comment\n\ngo 1.26.0\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outDir := filepath.Join(dir, "type")
+	result, err := scaffold.Generate(scaffold.Config{Name: "type", OutDir: outDir})
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	moduleGo := readFile(t, filepath.Join(result.TargetDir, "module.go"))
+	if !strings.Contains(moduleGo, "\npackage mtype\n") {
+		t.Fatalf("expected non-keyword package name mtype, got:\n%s", moduleGo)
+	}
+	if !strings.Contains(moduleGo, `"example.com/my-repo/type/type/adapters"`) {
+		t.Fatalf("expected clean unquoted import path without comment, got:\n%s", moduleGo)
+	}
+}
+
 func TestGenerateRefusesNonEmptyTargetWithoutForce(t *testing.T) {
 	tests := []struct {
 		name    string

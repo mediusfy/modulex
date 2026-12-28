@@ -27,6 +27,7 @@ interface ToolCallResult {
 }
 
 const PROTOCOL_VERSION = "2024-11-05";
+const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 
 export class McpError extends Error {}
 
@@ -54,13 +55,18 @@ export class McpClient {
     });
     const client = new McpClient(proc, log);
     client.wire();
-    await client.request("initialize", {
-      protocolVersion: PROTOCOL_VERSION,
-      capabilities: {},
-      clientInfo: { name: "modulex-vscode", version: "0.1.0" },
-    });
-    client.notify("notifications/initialized", {});
-    return client;
+    try {
+      await client.request("initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: "modulex-vscode", version: "0.1.0" },
+      });
+      client.notify("notifications/initialized", {});
+      return client;
+    } catch (err) {
+      client.dispose();
+      throw err;
+    }
   }
 
   private wire(): void {
@@ -139,14 +145,38 @@ export class McpClient {
     this.proc.stdin.write(`${JSON.stringify(msg)}\n`);
   }
 
-  private request(method: string, params: object): Promise<unknown> {
+  private request(
+    method: string,
+    params: object,
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+  ): Promise<unknown> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (this.pending.delete(id)) {
+          reject(
+            new McpError(
+              `modulex MCP request "${method}" timed out after ${timeoutMs}ms`,
+            ),
+          );
+        }
+      }, timeoutMs);
+      this.pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      });
       try {
         this.write({ jsonrpc: "2.0", id, method, params });
       } catch (err) {
-        this.pending.delete(id);
+        if (this.pending.delete(id)) {
+          clearTimeout(timer);
+        }
         reject(err instanceof Error ? err : new McpError(String(err)));
       }
     });
