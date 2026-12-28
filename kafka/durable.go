@@ -161,7 +161,7 @@ func (e *EventBus) handleFetches(ctx, budgetCtx, handlerCtx context.Context, sub
 	}
 	if budgetCtx.Err() != nil && ctx.Err() == nil {
 		e.logger.WarnContext(ctx, "durable poll ran out of time; rewinding unresolved partitions so rebalances can proceed",
-			slog.String(logKeyGroup, sub.group), slog.Int("partitions", countPartitions(res.rewind)))
+			slog.String(logKeyGroup, sub.group), slog.Int(logKeyPartitions, countPartitions(res.rewind)))
 	}
 	return res
 }
@@ -347,7 +347,7 @@ func (e *EventBus) runDurable(ctx context.Context, handler modulex.DurableHandle
 		return decision
 	default:
 		e.logger.ErrorContext(ctx, "durable handler returned an unknown decision, treating as nack",
-			slog.Int("decision", int(decision)))
+			slog.Int(logKeyDecision, int(decision)))
 		return modulex.Nack
 	}
 }

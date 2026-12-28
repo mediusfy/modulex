@@ -17,6 +17,7 @@ import (
 	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/internal/busshutdown"
 	"github.com/mediusfy/modulex/internal/handlerpanic"
+	"github.com/mediusfy/modulex/internal/poolsub"
 	"github.com/mediusfy/modulex/internal/subscope"
 	"github.com/mediusfy/modulex/workerpool"
 )
@@ -405,23 +406,12 @@ func (r *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handl
 	if handler == nil {
 		return fmt.Errorf("failed to subscribe to queue %q: %w", topic, modulex.ErrHandlerNil)
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	if err := r.checkClosed(); err != nil {
 		return fmt.Errorf("failed to subscribe to queue %q: %w", topic, err)
 	}
-	processor, err := workerpool.New(options)
-	if err != nil {
-		return fmt.Errorf("failed to subscribe to queue %q: invalid worker options: %w", topic, err)
-	}
-	if err := r.subscribe(ctx, topic, handler, processor, options.Workers+options.QueueCapacity); err != nil {
-		// Nothing was ever submitted, so Close returns at once; WithoutCancel
-		// keeps ctx's values without letting its cancellation cut that short.
-		_ = processor.Close(context.WithoutCancel(ctx))
-		return err
-	}
-	return nil
+	return poolsub.Subscribe(ctx, options, fmt.Sprintf("failed to subscribe to queue %q", topic), func(processor *workerpool.Processor) error {
+		return r.subscribe(ctx, topic, handler, processor, options.Workers+options.QueueCapacity)
+	})
 }
 
 // subscribe declares topic and starts consuming it. prefetch configures the

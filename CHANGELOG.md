@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Extracted shared `internal/poolsub` and `internal/verifygate` helpers,
+  unified JetStream durable keep-alive loops, simplified `Worker.reviewOnce`
+  and `TestHandle`, and aligned remaining `logKey*` constants.
+
 ### Docs
 
 - Synced adapter READMEs (`connect/README.md`, `nats/README.md`,

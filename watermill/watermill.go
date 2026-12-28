@@ -17,6 +17,7 @@ import (
 	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/internal/busshutdown"
 	"github.com/mediusfy/modulex/internal/handlerpanic"
+	"github.com/mediusfy/modulex/internal/poolsub"
 	"github.com/mediusfy/modulex/internal/subscope"
 	"github.com/mediusfy/modulex/workerpool"
 )
@@ -111,20 +112,9 @@ func (w *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handl
 	if handler == nil {
 		return fmt.Errorf("watermill subscription failed: %w", modulex.ErrHandlerNil)
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	processor, err := workerpool.New(options)
-	if err != nil {
-		return fmt.Errorf("watermill subscription failed: invalid worker options: %w", err)
-	}
-	if err := w.subscribe(ctx, topic, handler, processor); err != nil {
-		// Nothing was ever submitted, so Close returns at once; WithoutCancel
-		// keeps ctx's values without letting its cancellation cut that short.
-		_ = processor.Close(context.WithoutCancel(ctx))
-		return err
-	}
-	return nil
+	return poolsub.Subscribe(ctx, options, "watermill subscription failed", func(processor *workerpool.Processor) error {
+		return w.subscribe(ctx, topic, handler, processor)
+	})
 }
 
 func (w *EventBus) subscribe(ctx context.Context, topic string, handler modulex.EventHandler, processor *workerpool.Processor) error {
