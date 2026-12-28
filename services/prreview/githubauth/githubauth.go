@@ -312,7 +312,10 @@ func (c *RESTCommenter) fetchCommentPage(ctx context.Context, token, pageURL str
 		return nil, "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, "", fmt.Errorf("reading comments response: %w", err)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("listing comments: %w %d: %s", ErrGitHubStatus, resp.StatusCode, respBody)
 	}
