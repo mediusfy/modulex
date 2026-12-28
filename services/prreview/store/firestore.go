@@ -145,7 +145,7 @@ func (f *Firestore) Forget(ctx context.Context, deliveryID string) error {
 	return nil
 }
 
-func (f *Firestore) Add(ctx context.Context, installationID int64, reviews, tokens int64) error {
+func (f *Firestore) Add(ctx context.Context, installationID, reviews, tokens int64) error {
 	ref := f.Client.Collection("installations").Doc(fmt.Sprintf("%d", installationID))
 	_, err := ref.Set(ctx, map[string]any{
 		"reviews": firestore.Increment(reviews),

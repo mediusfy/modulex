@@ -350,9 +350,19 @@ func (c *Contract) Validate() error {
 		errs = append(errs, fmt.Errorf("schema_version %w", ErrRequired))
 	}
 
+	errs = append(errs, c.validateProjects()...)
+	errs = append(errs, c.validateCommands()...)
+	errs = append(errs, c.validateProtectedPaths()...)
+	errs = append(errs, c.validateSecrets()...)
+
+	return errors.Join(errs...)
+}
+
+func (c *Contract) validateProjects() []error {
 	if len(c.Projects) == 0 {
-		errs = append(errs, fmt.Errorf("projects: at least one project %w", ErrRequired))
+		return []error{fmt.Errorf("projects: at least one project %w", ErrRequired)}
 	}
+	var errs []error
 	for i, p := range c.Projects {
 		if strings.TrimSpace(p.Name) == "" {
 			errs = append(errs, fmt.Errorf("projects[%d]: name %w", i, ErrRequired))
@@ -361,7 +371,11 @@ func (c *Contract) Validate() error {
 			errs = append(errs, fmt.Errorf("projects[%d] (%q): path %w", i, p.Name, ErrRequired))
 		}
 	}
+	return errs
+}
 
+func (c *Contract) validateCommands() []error {
+	var errs []error
 	for i, cmd := range c.Commands {
 		if !validCommandClasses[cmd.Class] {
 			errs = append(errs, fmt.Errorf(
@@ -370,17 +384,22 @@ func (c *Contract) Validate() error {
 			))
 		}
 	}
+	return errs
+}
 
-	// review.CheckProtectedPaths independently fails closed (reports a
-	// StatusFail naming the bad pattern) on a malformed protected_paths
-	// glob, but catching a typo here too lets contract validation reject it
-	// at authoring time rather than at the first affected diff review.
-	//
-	// The count and length caps are defense in depth for #181: the matcher
-	// itself is now linear (doublestar), so no single pattern is
-	// pathological any more, but protected_paths is tenant-controlled input
-	// that review workers evaluate once per changed file. Bounding the list
-	// keeps that product bounded even if a future matcher regresses.
+// validateProtectedPaths validates protected_paths globs and bounds.
+// review.CheckProtectedPaths independently fails closed (reports a
+// StatusFail naming the bad pattern) on a malformed protected_paths
+// glob, but catching a typo here too lets contract validation reject it
+// at authoring time rather than at the first affected diff review.
+//
+// The count and length caps are defense in depth for #181: the matcher
+// itself is now linear (doublestar), so no single pattern is
+// pathological any more, but protected_paths is tenant-controlled input
+// that review workers evaluate once per changed file. Bounding the list
+// keeps that product bounded even if a future matcher regresses.
+func (c *Contract) validateProtectedPaths() []error {
+	var errs []error
 	if n := len(c.ProtectedPaths); n > MaxProtectedPaths {
 		errs = append(errs, fmt.Errorf("protected_paths: %d patterns %w of %d", n, ErrLimitExceeded, MaxProtectedPaths))
 	}
@@ -396,8 +415,5 @@ func (c *Contract) Validate() error {
 			errs = append(errs, fmt.Errorf("protected_paths[%d] (%q): invalid glob pattern: %w", i, p, path.ErrBadPattern))
 		}
 	}
-
-	errs = append(errs, c.validateSecrets()...)
-
-	return errors.Join(errs...)
+	return errs
 }

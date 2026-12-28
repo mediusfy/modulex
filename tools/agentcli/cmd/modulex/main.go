@@ -180,12 +180,19 @@ func runCheck(args []string) {
 	singlechecker.Main(modboundary.Analyzer)
 }
 
+const (
+	flagBaseDesc         = "required: base git ref to diff from, e.g. origin/main"
+	flagHeadDesc         = "head git ref to diff to"
+	flagAllowNetwork     = "allow-network"
+	flagAllowNetworkDesc = "allow networked checks to run"
+)
+
 func runReview(args []string) {
 	fs := flag.NewFlagSet("modulex agent review", flag.ExitOnError)
 	root := fs.String("root", ".", "repository root to review")
-	base := fs.String("base", "", "required: base git ref to diff from, e.g. origin/main")
-	head := fs.String("head", "HEAD", "head git ref to diff to")
-	allowNetwork := fs.Bool("allow-network", false, "allow networked checks to run")
+	base := fs.String("base", "", flagBaseDesc)
+	head := fs.String("head", "HEAD", flagHeadDesc)
+	allowNetwork := fs.Bool(flagAllowNetwork, false, flagAllowNetworkDesc)
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
@@ -211,9 +218,9 @@ func runHandoff(args []string) {
 	fs := flag.NewFlagSet("modulex agent handoff", flag.ExitOnError)
 	root := fs.String("root", ".", "repository root to describe")
 	agent := fs.String("agent", "modulex", "name of the agent producing this handoff")
-	base := fs.String("base", "", "required: base git ref to diff from, e.g. origin/main")
-	head := fs.String("head", "HEAD", "head git ref to diff to")
-	allowNetwork := fs.Bool("allow-network", false, "allow networked checks to run")
+	base := fs.String("base", "", flagBaseDesc)
+	head := fs.String("head", "HEAD", flagHeadDesc)
+	allowNetwork := fs.Bool(flagAllowNetwork, false, flagAllowNetworkDesc)
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
@@ -304,9 +311,9 @@ func runGenerate(args []string) {
 func runVerify(args []string) {
 	fs := flag.NewFlagSet("modulex agent verify", flag.ExitOnError)
 	root := fs.String("root", ".", "repository root to verify")
-	base := fs.String("base", "", "required: base git ref to diff from, e.g. origin/main")
-	head := fs.String("head", "HEAD", "head git ref to diff to")
-	allowNetwork := fs.Bool("allow-network", false, "allow networked checks to run")
+	base := fs.String("base", "", flagBaseDesc)
+	head := fs.String("head", "HEAD", flagHeadDesc)
+	allowNetwork := fs.Bool(flagAllowNetwork, false, flagAllowNetworkDesc)
 	full := fs.Bool("full", false, "also run the repository's full gates, not just the focused checks the diff recommends")
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)

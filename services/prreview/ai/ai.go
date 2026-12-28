@@ -409,36 +409,7 @@ func ssrfSafeHTTPClient() *http.Client {
 		transport = &http.Transport{}
 	}
 	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
-		if ip := net.ParseIP(host); ip != nil {
-			if isDisallowedSSRFTarget(ip) {
-				return nil, fmt.Errorf("%w: dialed address %s is disallowed", ErrDisallowedBaseURL, ip)
-			}
-			return dialer.DialContext(ctx, network, addr)
-		}
-		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-		if len(addrs) == 0 {
-			return nil, fmt.Errorf("%w: host %q resolved to no addresses", ErrDisallowedBaseURL, host)
-		}
-		for _, a := range addrs {
-			if isDisallowedSSRFTarget(a.IP) {
-				return nil, fmt.Errorf("%w: host %q resolved to disallowed address %s", ErrDisallowedBaseURL, host, a.IP)
-			}
-		}
-		for _, a := range addrs {
-			conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(a.IP.String(), port))
-			if derr == nil {
-				return conn, nil
-			}
-			err = derr
-		}
-		return nil, err
+		return ssrfDialContext(ctx, dialer, network, addr)
 	}
 	return &http.Client{
 		Timeout:   openAITimeout,
@@ -447,6 +418,39 @@ func ssrfSafeHTTPClient() *http.Client {
 			return fmt.Errorf("%w: redirects are not allowed", ErrDisallowedBaseURL)
 		},
 	}
+}
+
+func ssrfDialContext(ctx context.Context, dialer *net.Dialer, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if isDisallowedSSRFTarget(ip) {
+			return nil, fmt.Errorf("%w: dialed address %s is disallowed", ErrDisallowedBaseURL, ip)
+		}
+		return dialer.DialContext(ctx, network, addr)
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	if len(addrs) == 0 {
+		return nil, fmt.Errorf("%w: host %q resolved to no addresses", ErrDisallowedBaseURL, host)
+	}
+	for _, a := range addrs {
+		if isDisallowedSSRFTarget(a.IP) {
+			return nil, fmt.Errorf("%w: host %q resolved to disallowed address %s", ErrDisallowedBaseURL, host, a.IP)
+		}
+	}
+	for _, a := range addrs {
+		conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(a.IP.String(), port))
+		if derr == nil {
+			return conn, nil
+		}
+		err = derr
+	}
+	return nil, err
 }
 
 // isDisallowedSSRFTarget reports whether ip falls in a range validateBaseURL

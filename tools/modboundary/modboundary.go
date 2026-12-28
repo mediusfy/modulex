@@ -198,6 +198,22 @@ func checkTableReferences(pass *analysis.Pass, schemaTables map[string]string, c
 	if len(schemaTables) == 0 {
 		return
 	}
+	matchers := buildTableMatchers(schemaTables, currentModule)
+	if len(matchers) == 0 {
+		return
+	}
+
+	for _, file := range pass.Files {
+		for _, group := range file.Comments {
+			for _, comment := range group.List {
+				checkSQLTableRef(pass, comment.Text, comment.Pos(), matchers, currentModule)
+			}
+		}
+		scanLiteralsForTableRefs(pass, file, matchers, currentModule)
+	}
+}
+
+func buildTableMatchers(schemaTables map[string]string, currentModule string) map[string]tableMatcher {
 	matchers := make(map[string]tableMatcher, len(schemaTables))
 	for table, owner := range schemaTables {
 		if owner == currentModule {
@@ -213,35 +229,26 @@ func checkTableReferences(pass *analysis.Pass, schemaTables map[string]string, c
 			re:    re,
 		}
 	}
-	if len(matchers) == 0 {
-		return
-	}
+	return matchers
+}
 
-	for _, file := range pass.Files {
-		for _, group := range file.Comments {
-			for _, comment := range group.List {
-				checkSQLTableRef(pass, comment.Text, comment.Pos(), matchers, currentModule)
-			}
-		}
-	}
-	// Also check basic string literals for table names.
-	// This is best-effort: we look at the AST for string literal tokens.
-	// A full dataflow analysis would be needed for variables, but scanning
-	// literals catches the common case of inline SQL.
-	for _, file := range pass.Files {
-		ast.Inspect(file, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			val, err := strconv.Unquote(lit.Value)
-			if err != nil {
-				return true
-			}
-			checkSQLTableRef(pass, val, lit.Pos(), matchers, currentModule)
+// scanLiteralsForTableRefs checks basic string literals for table names.
+// This is best-effort: we look at the AST for string literal tokens.
+// A full dataflow analysis would be needed for variables, but scanning
+// literals catches the common case of inline SQL.
+func scanLiteralsForTableRefs(pass *analysis.Pass, file *ast.File, matchers map[string]tableMatcher, currentModule string) {
+	ast.Inspect(file, func(n ast.Node) bool {
+		lit, ok := n.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
 			return true
-		})
-	}
+		}
+		val, err := strconv.Unquote(lit.Value)
+		if err != nil {
+			return true
+		}
+		checkSQLTableRef(pass, val, lit.Pos(), matchers, currentModule)
+		return true
+	})
 }
 
 // checkSQLTableRef reports a diagnostic if val contains a reference to a table
@@ -299,6 +306,11 @@ func isLikelySQLReference(lower, table string) bool {
 // "*/migrations/*.sql" resolving to precisely the same matches it always
 // has, for full backward compatibility with any caller already using this
 // flag as documented.
+type globPiece struct {
+	text         string
+	isDoubleStar bool
+}
+
 func globToRegexp(pattern string) (*regexp.Regexp, error) {
 	segments := strings.Split(filepath.ToSlash(pattern), "/")
 
@@ -306,35 +318,9 @@ func globToRegexp(pattern string) (*regexp.Regexp, error) {
 	// has to decide what separator (a literal "/", or nothing — a "**"
 	// group supplies its own trailing "/" when it matches at least one
 	// segment) belongs between two adjacent translated pieces.
-	type piece struct {
-		text         string
-		isDoubleStar bool
-	}
-	pieces := make([]piece, len(segments))
+	pieces := make([]globPiece, len(segments))
 	for i, seg := range segments {
-		if seg == "**" {
-			// A trailing "**" matches any remaining path (including files with no
-			// trailing slash). An interior "**" matches zero or more path
-			// segments, each followed by "/".
-			if i == len(segments)-1 {
-				pieces[i] = piece{text: `.*`, isDoubleStar: true}
-			} else {
-				pieces[i] = piece{text: `(?:.+/)?`, isDoubleStar: true}
-			}
-			continue
-		}
-		var b strings.Builder
-		for _, r := range seg {
-			switch r {
-			case '*':
-				b.WriteString(`[^/]*`)
-			case '?':
-				b.WriteString(`[^/]`)
-			default:
-				b.WriteString(regexp.QuoteMeta(string(r)))
-			}
-		}
-		pieces[i] = piece{text: b.String()}
+		pieces[i] = translateGlobSegment(seg, i == len(segments)-1)
 	}
 
 	var out strings.Builder
@@ -351,6 +337,30 @@ func globToRegexp(pattern string) (*regexp.Regexp, error) {
 	}
 	out.WriteString("$")
 	return regexp.Compile(out.String())
+}
+
+func translateGlobSegment(seg string, isLast bool) globPiece {
+	if seg == "**" {
+		// A trailing "**" matches any remaining path (including files with no
+		// trailing slash). An interior "**" matches zero or more path
+		// segments, each followed by "/".
+		if isLast {
+			return globPiece{text: `.*`, isDoubleStar: true}
+		}
+		return globPiece{text: `(?:.+/)?`, isDoubleStar: true}
+	}
+	var b strings.Builder
+	for _, r := range seg {
+		switch r {
+		case '*':
+			b.WriteString(`[^/]*`)
+		case '?':
+			b.WriteString(`[^/]`)
+		default:
+			b.WriteString(regexp.QuoteMeta(string(r)))
+		}
+	}
+	return globPiece{text: b.String()}
 }
 
 // loadSchemaTables scans SQL migration files matching dbschemaGlob under the

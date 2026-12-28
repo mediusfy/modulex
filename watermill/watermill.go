@@ -40,7 +40,7 @@ type subscription struct {
 }
 
 // NewEventBus creates a configured in-memory Channel PubSub.
-func NewEventBus(bufferSize int64, persistent bool, debug bool) *EventBus {
+func NewEventBus(bufferSize int64, persistent, debug bool) *EventBus {
 	logger := watermill.NewStdLogger(debug, debug)
 
 	pubSub := gochannel.NewGoChannel(

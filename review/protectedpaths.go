@@ -241,18 +241,8 @@ func CheckProtectedPaths(ctx context.Context, dir, baseRef, headRef string, prot
 				Reason:   fmt.Sprintf("protected-paths scan interrupted after %d of %d changed files: %v", i, len(changed), err),
 			}
 		}
-		for _, pattern := range validPatterns {
-			if matched, _ := matchProtectedPath(pattern, file); !matched {
-				continue
-			}
-			if file == "CHANGELOG.md" && changelogEditIsWithinUnreleased(ctx, dir, baseRef, headRef) {
-				break
-			}
-			if file == "go.mod" && goModEditTouchesOnlyNonRetractLines(ctx, dir, baseRef, headRef) {
-				break
-			}
-			hits = append(hits, fmt.Sprintf("%s matches protected path %q", file, pattern))
-			break
+		if hit := firstProtectedMatch(ctx, dir, baseRef, headRef, validPatterns, file); hit != "" {
+			hits = append(hits, hit)
 		}
 	}
 
@@ -275,6 +265,22 @@ func CheckProtectedPaths(ctx context.Context, dir, baseRef, headRef string, prot
 		Message: fmt.Sprintf("%d protected-paths problem(s) (a protected-path change requires explicit human approval, see docs/planning/agent-safety-policy.md):\n%s",
 			len(problems), strings.Join(problems, "\n")),
 	}
+}
+
+func firstProtectedMatch(ctx context.Context, dir, baseRef, headRef string, validPatterns []string, file string) string {
+	for _, pattern := range validPatterns {
+		if matched, _ := matchProtectedPath(pattern, file); !matched {
+			continue
+		}
+		if file == "CHANGELOG.md" && changelogEditIsWithinUnreleased(ctx, dir, baseRef, headRef) {
+			return ""
+		}
+		if file == "go.mod" && goModEditTouchesOnlyNonRetractLines(ctx, dir, baseRef, headRef) {
+			return ""
+		}
+		return fmt.Sprintf("%s matches protected path %q", file, pattern)
+	}
+	return ""
 }
 
 // partitionGlobs splits patterns into those that compile as matchProtectedPath

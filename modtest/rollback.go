@@ -56,6 +56,8 @@ func (f *failingModule) Start(ctx context.Context) error {
 	return nil
 }
 
+const errFmtRegisterModule = "modtest: RegisterModule(%q): %v"
+
 // AssertRollbackOnInitFailure registers modUnderTest alongside a
 // harness-provided module that depends on it and always fails Init, drives
 // InitModules on a fresh *modulex.Manager, and asserts:
@@ -83,10 +85,10 @@ func AssertRollbackOnInitFailure(t TB, modUnderTest modulex.Module) {
 		t.Fatalf("modtest: NewManager: %v", err)
 	}
 	if err := mgr.RegisterModule(wrapped); err != nil {
-		t.Fatalf("modtest: RegisterModule(%q): %v", modUnderTest.Name(), err)
+		t.Fatalf(errFmtRegisterModule, modUnderTest.Name(), err)
 	}
 	if err := mgr.RegisterModule(failer); err != nil {
-		t.Fatalf("modtest: RegisterModule(%q): %v", failer.Name(), err)
+		t.Fatalf(errFmtRegisterModule, failer.Name(), err)
 	}
 
 	err = mgr.InitModules(context.Background())
@@ -130,10 +132,10 @@ func AssertRollbackOnStartFailure(t TB, modUnderTest modulex.Module) {
 		t.Fatalf("modtest: NewManager: %v", err)
 	}
 	if err := mgr.RegisterModule(wrapped); err != nil {
-		t.Fatalf("modtest: RegisterModule(%q): %v", modUnderTest.Name(), err)
+		t.Fatalf(errFmtRegisterModule, modUnderTest.Name(), err)
 	}
 	if err := mgr.RegisterModule(failer); err != nil {
-		t.Fatalf("modtest: RegisterModule(%q): %v", failer.Name(), err)
+		t.Fatalf(errFmtRegisterModule, failer.Name(), err)
 	}
 
 	ctx := context.Background()
@@ -163,7 +165,7 @@ func assertStoppedIfStopper(t TB, mod modulex.Module, rec *OrderRecorder) {
 		t.Logf("modtest: module %q does not implement modulex.Stopper; nothing to verify for rollback cleanup", mod.Name())
 		return
 	}
-	if idx := rec.Index(mod.Name(), PhaseStop.String()); idx == -1 {
+	if rec.Index(mod.Name(), PhaseStop.String()) == -1 {
 		t.Errorf("modtest: module %q implements modulex.Stopper but its Stop was not called during rollback", mod.Name())
 	}
 }

@@ -162,7 +162,31 @@ func (n *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 	}
 
 	subCtx, cancel := context.WithCancel(ctx)
-	sub, err := n.conn.Subscribe(topic, func(msg *nats.Msg) {
+	sub, err := n.conn.Subscribe(topic, n.buildSubscribeCallback(subCtx, topic, handler, processor))
+	if err != nil {
+		cancel()
+		return fmt.Errorf("failed to subscribe to %s: %w", topic, err)
+	}
+
+	n.subs = append(n.subs, sub)
+	n.cancels = append(n.cancels, cancel)
+	if processor != nil {
+		n.processors = append(n.processors, processor)
+	}
+
+	// The subscription lives until Close or until ctx ends. Unsubscribe
+	// when ctx ends, rather than keep delivering messages to handlers whose
+	// context is already cancelled, and say so in the log.
+	subscope.WarnIfBounded(ctx, n.logger, slog.String(logKeyTopic, topic))
+	stop := n.watchSubscribeContext(ctx, topic, sub, processor)
+	// Close unregisters the callback, so a closed bus is not kept reachable
+	// by a long-lived ctx (stop's bool result is not needed).
+	n.cancels = append(n.cancels, func() { stop() })
+	return nil
+}
+
+func (n *EventBus) buildSubscribeCallback(subCtx context.Context, topic string, handler modulex.EventHandler, processor *workerpool.Processor) nats.MsgHandler {
+	return func(msg *nats.Msg) {
 		// Every invocation of the handler is tracked via handlersWG,
 		// guarded by the same subsMu that Close takes before setting
 		// closing and starting its wait, so that: (1) a message delivered
@@ -185,23 +209,11 @@ func (n *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 			return
 		}
 		n.submit(subCtx, topic, handler, msg, processor)
-	})
-	if err != nil {
-		cancel()
-		return fmt.Errorf("failed to subscribe to %s: %w", topic, err)
 	}
+}
 
-	n.subs = append(n.subs, sub)
-	n.cancels = append(n.cancels, cancel)
-	if processor != nil {
-		n.processors = append(n.processors, processor)
-	}
-
-	// The subscription lives until Close or until ctx ends. Unsubscribe
-	// when ctx ends, rather than keep delivering messages to handlers whose
-	// context is already cancelled, and say so in the log.
-	subscope.WarnIfBounded(ctx, n.logger, slog.String(logKeyTopic, topic))
-	stop := context.AfterFunc(ctx, func() {
+func (n *EventBus) watchSubscribeContext(ctx context.Context, topic string, sub *nats.Subscription, processor *workerpool.Processor) func() bool {
+	return context.AfterFunc(ctx, func() {
 		n.subsMu.Lock()
 		closed := n.closing || n.closed
 		if !closed {
@@ -218,10 +230,6 @@ func (n *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 			}
 		}
 	})
-	// Close unregisters the callback, so a closed bus is not kept reachable
-	// by a long-lived ctx (stop's bool result is not needed).
-	n.cancels = append(n.cancels, func() { stop() })
-	return nil
 }
 
 // handle runs handler for msg and logs its error or panic.

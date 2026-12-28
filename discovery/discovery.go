@@ -443,27 +443,30 @@ func dirHasMainFunc(dir string) (bool, error) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
-		path := filepath.Join(dir, e.Name())
-		f, err := parser.ParseFile(fset, path, nil, 0)
-		if err != nil {
-			// Skip files that fail to parse rather than aborting all of
-			// discovery over one malformed file.
-			continue
-		}
-		if f.Name == nil || f.Name.Name != "main" {
-			continue
-		}
-		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil {
-				continue
-			}
-			if fn.Name.Name == "main" {
-				return true, nil
-			}
+		if fileHasMainFunc(fset, filepath.Join(dir, e.Name())) {
+			return true, nil
 		}
 	}
 	return false, nil
+}
+
+func fileHasMainFunc(fset *token.FileSet, path string) bool {
+	f, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		// Skip files that fail to parse rather than aborting all of
+		// discovery over one malformed file.
+		return false
+	}
+	if f.Name == nil || f.Name.Name != "main" {
+		return false
+	}
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && fn.Recv == nil && fn.Name.Name == "main" {
+			return true
+		}
+	}
+	return false
 }
 
 // discoverInstructionFiles walks root looking for well-known
