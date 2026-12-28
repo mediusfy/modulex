@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
-
 	"github.com/mediusfy/modulex/approval"
 	"github.com/mediusfy/modulex/discovery"
 	"github.com/mediusfy/modulex/provenance"
@@ -18,19 +16,30 @@ func TestRun(t *testing.T) {
 		root := t.TempDir()
 		store := approval.NewFileStore(approval.DefaultStorePath(root))
 		broker := approval.NewBroker()
-		_, err := broker.Grant(approval.Scope{Action: "fmt-write"}, "tester", time.Minute)
-		require.NoError(t, err)
-		require.NoError(t, store.Save(broker))
+		if _, err := broker.Grant(approval.Scope{Action: "fmt-write"}, "tester", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(broker); err != nil {
+			t.Fatal(err)
+		}
 
 		specs := []verify.CheckSpec{
 			{Name: "fmt-write", Command: "gofmt -s -w .", Category: provenance.VerificationFocused},
 			{Name: "vet-check", Command: "go vet ./...", Category: provenance.VerificationFocused, RequiredTool: "go"},
 		}
-		results, approvalStatus := Run(context.Background(), root, specs, []discovery.ToolStatus(nil), false)
-		require.Len(t, results, 2)
-		require.Equal(t, provenance.StatusApprovalRequired, results[0].Status)
-		require.Equal(t, provenance.StatusPass, approvalStatus["fmt-write"])
-		require.Equal(t, provenance.StatusUnavailable, results[1].Status)
+		results, approvalStatus := Run(context.Background(), root, specs, nil, false)
+		if len(results) != 2 {
+			t.Fatalf("len(results) = %d, want 2", len(results))
+		}
+		if results[0].Status != provenance.StatusApprovalRequired {
+			t.Fatalf("results[0].Status = %q, want %q", results[0].Status, provenance.StatusApprovalRequired)
+		}
+		if approvalStatus["fmt-write"] != provenance.StatusPass {
+			t.Fatalf("approvalStatus[fmt-write] = %q, want %q", approvalStatus["fmt-write"], provenance.StatusPass)
+		}
+		if results[1].Status != provenance.StatusUnavailable {
+			t.Fatalf("results[1].Status = %q, want %q", results[1].Status, provenance.StatusUnavailable)
+		}
 	})
 
 	t.Run("returns nil approvalStatus when no checks are gated", func(t *testing.T) {
@@ -39,8 +48,14 @@ func TestRun(t *testing.T) {
 			{Name: "vet-check", Command: "go vet ./...", Category: provenance.VerificationFocused, RequiredTool: "go"},
 		}
 		results, approvalStatus := Run(context.Background(), root, specs, []discovery.ToolStatus(nil), false)
-		require.Len(t, results, 1)
-		require.Equal(t, provenance.StatusUnavailable, results[0].Status)
-		require.Nil(t, approvalStatus)
+		if len(results) != 1 {
+			t.Fatalf("len(results) = %d, want 1", len(results))
+		}
+		if results[0].Status != provenance.StatusUnavailable {
+			t.Fatalf("results[0].Status = %q, want %q", results[0].Status, provenance.StatusUnavailable)
+		}
+		if approvalStatus != nil {
+			t.Fatalf("approvalStatus = %v, want nil", approvalStatus)
+		}
 	})
 }

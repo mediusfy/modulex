@@ -3,9 +3,8 @@ package poolsub
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 
 	"github.com/mediusfy/modulex/workerpool"
 )
@@ -19,7 +18,9 @@ func TestSubscribe(t *testing.T) {
 			t.Fatal("register should not be called")
 			return nil
 		})
-		require.ErrorIs(t, err, context.Canceled)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
 	})
 
 	t.Run("invalid worker options wraps ErrInvalidOptions", func(t *testing.T) {
@@ -27,8 +28,12 @@ func TestSubscribe(t *testing.T) {
 			t.Fatal("register should not be called")
 			return nil
 		})
-		require.ErrorIs(t, err, workerpool.ErrInvalidOptions)
-		require.ErrorContains(t, err, "test-sub: invalid worker options:")
+		if !errors.Is(err, workerpool.ErrInvalidOptions) {
+			t.Fatalf("err = %v, want ErrInvalidOptions", err)
+		}
+		if !strings.Contains(err.Error(), "test-sub: invalid worker options:") {
+			t.Fatalf("err = %q, want prefix", err.Error())
+		}
 	})
 
 	t.Run("register failure closes processor and returns error", func(t *testing.T) {
@@ -38,10 +43,15 @@ func TestSubscribe(t *testing.T) {
 			gotProc = p
 			return wantErr
 		})
-		require.ErrorIs(t, err, wantErr)
-		require.NotNil(t, gotProc)
-		_, submitErr := gotProc.Submit(context.Background(), func(context.Context) error { return nil })
-		require.ErrorIs(t, submitErr, workerpool.ErrClosed)
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("err = %v, want %v", err, wantErr)
+		}
+		if gotProc == nil {
+			t.Fatal("gotProc = nil")
+		}
+		if _, submitErr := gotProc.Submit(context.Background(), func(context.Context) error { return nil }); !errors.Is(submitErr, workerpool.ErrClosed) {
+			t.Fatalf("submitErr = %v, want ErrClosed", submitErr)
+		}
 	})
 
 	t.Run("register success leaves processor open", func(t *testing.T) {
@@ -50,12 +60,20 @@ func TestSubscribe(t *testing.T) {
 			gotProc = p
 			return nil
 		})
-		require.NoError(t, err)
-		require.NotNil(t, gotProc)
+		if err != nil {
+			t.Fatalf("err = %v, want nil", err)
+		}
+		if gotProc == nil {
+			t.Fatal("gotProc = nil")
+		}
 		t.Cleanup(func() { _ = gotProc.Close(context.Background()) })
 
 		h, submitErr := gotProc.Submit(context.Background(), func(context.Context) error { return nil })
-		require.NoError(t, submitErr)
-		require.NoError(t, h.Wait(context.Background()))
+		if submitErr != nil {
+			t.Fatalf("submitErr = %v, want nil", submitErr)
+		}
+		if waitErr := h.Wait(context.Background()); waitErr != nil {
+			t.Fatalf("waitErr = %v, want nil", waitErr)
+		}
 	})
 }
