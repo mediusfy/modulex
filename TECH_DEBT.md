@@ -6,10 +6,6 @@
 
 GitHub writes and job-store transactions cannot commit atomically. The worker limits writes to the lease deadline, retains a newly created ID during a transient store outage, checks delivery before metering, and reconciles App-owned comments marked with `<!-- modulex-prreview:comment -->` via `CommentFinder.FindComment` when `CommentID` is absent. A server accepting a stale edit after client cancellation can still leave a stale note until the next push or takeover.
 
-### services/prreview — OpenTelemetry tracing
-
-OpenTelemetry tracing spans are not yet wired through `services/prreview`.
-
 ### Go standards audit (Dec 2026) — intentional deferrals
 
 These were left out on purpose when the rest of the audit was fixed. Each needs a decision or is mechanical churn with little payoff.
@@ -20,6 +16,10 @@ These were left out on purpose when the rest of the audit was fixed. Each needs 
 - **External `_test` packages** (`testpackage` flags 32 in root). Both styles are in use; pick one before enforcing either.
 
 ## Resolved
+
+### Wave 4
+
+- **`services/prreview` OpenTelemetry tracing**: Wired opt-in `modulex.Tracer` spans (`receiver.handle`, `worker.Handle`, `worker.reviewOnce`, `worker.runEngineAndAI`) via nil-safe `services/prreview/internal/traceutil` with safe metadata attributes (`delivery_id`, `owner`, `repo`, `pr_number`), error recording, and unit tests in `receiver` and `worker`. (Shipped binaries still leave `Tracer` nil until concrete OTel wiring is added.)
 
 ### Wave 3
 

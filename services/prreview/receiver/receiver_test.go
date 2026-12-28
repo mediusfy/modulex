@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mediusfy/modulex/services/prreview/internal/tracetest"
 	"github.com/mediusfy/modulex/services/prreview/queue"
 	"github.com/mediusfy/modulex/services/prreview/ratelimit"
 	"github.com/mediusfy/modulex/services/prreview/store"
@@ -267,4 +268,41 @@ func TestHandlerForgetsDedupAfterCanceledEnqueue(t *testing.T) {
 	if code := send(context.Background()); code != http.StatusAccepted {
 		t.Fatalf("redelivery: code = %d, want %d (dedup record should have been forgotten)", code, http.StatusAccepted)
 	}
+}
+
+func TestHandlerTracing(t *testing.T) {
+	t.Run("records span and safe attributes on accepted delivery", func(t *testing.T) {
+		tracer := &tracetest.Tracer{}
+		h, _ := newHandler(100)
+		h.Tracer = tracer
+
+		w := do(h, request{event: "pull_request", delivery: "d-trace", body: prPayload})
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("code = %d, want %d", w.Code, http.StatusAccepted)
+		}
+		if len(tracer.Spans) != 1 {
+			t.Fatalf("got %d spans, want 1", len(tracer.Spans))
+		}
+		tracetest.AssertSpan(t, tracer.Spans[0], "receiver.handle", 0, map[string]any{
+			"delivery_id": "d-trace",
+			"owner":       "mediusfy",
+			"repo":        "modulex",
+			"pr_number":   7,
+		})
+	})
+
+	t.Run("records error and ends span on failure", func(t *testing.T) {
+		tracer := &tracetest.Tracer{}
+		h, _ := newHandler(100)
+		h.Tracer = tracer
+
+		w := do(h, request{event: "pull_request", delivery: "d-bad", body: prPayload, signature: "sha256=deadbeef"})
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("code = %d, want %d", w.Code, http.StatusUnauthorized)
+		}
+		if len(tracer.Spans) != 1 {
+			t.Fatalf("got %d spans, want 1", len(tracer.Spans))
+		}
+		tracetest.AssertSpan(t, tracer.Spans[0], "receiver.handle", 1, nil)
+	})
 }

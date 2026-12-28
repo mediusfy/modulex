@@ -11,6 +11,7 @@ import (
 
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/services/prreview/ai"
+	"github.com/mediusfy/modulex/services/prreview/internal/tracetest"
 	"github.com/mediusfy/modulex/services/prreview/queue"
 	"github.com/mediusfy/modulex/services/prreview/store"
 	"github.com/mediusfy/modulex/services/prreview/tenants"
@@ -567,6 +568,49 @@ func TestHandleReconcilesExistingMarkedComment(t *testing.T) {
 		}
 		if len(f.comments.created) != 1 {
 			t.Fatalf("created %d comments, want 1", len(f.comments.created))
+		}
+	})
+}
+
+func TestWorkerTracing(t *testing.T) {
+	wantNames := []string{"worker.Handle", "worker.reviewOnce", "worker.runEngineAndAI"}
+	wantAttrs := map[string]any{
+		"delivery_id": "d1",
+		"owner":       "mediusfy",
+		"repo":        "demo",
+		"pr_number":   7,
+	}
+
+	t.Run("starts and ends spans with safe attributes on success", func(t *testing.T) {
+		tracer := &tracetest.Tracer{}
+		f := newFixture("")
+		f.w.Tracer = tracer
+
+		if err := f.w.Handle(context.Background(), req()); err != nil {
+			t.Fatalf("Handle() error = %v", err)
+		}
+		if len(tracer.Spans) != len(wantNames) {
+			t.Fatalf("got %d spans, want %d", len(tracer.Spans), len(wantNames))
+		}
+		for i, sp := range tracer.Spans {
+			tracetest.AssertSpan(t, sp, wantNames[i], 0, wantAttrs)
+		}
+	})
+
+	t.Run("records error and ends all spans on engine failure", func(t *testing.T) {
+		tracer := &tracetest.Tracer{}
+		f := newFixture("")
+		f.w.Tracer = tracer
+		f.reviewer.err = errors.New("engine boom")
+
+		if err := f.w.Handle(context.Background(), req()); err == nil {
+			t.Fatal("Handle() error = nil, want error")
+		}
+		if len(tracer.Spans) != len(wantNames) {
+			t.Fatalf("got %d spans, want %d", len(tracer.Spans), len(wantNames))
+		}
+		for i, sp := range tracer.Spans {
+			tracetest.AssertSpan(t, sp, wantNames[i], 1, nil)
 		}
 	})
 }
