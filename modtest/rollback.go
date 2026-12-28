@@ -56,6 +56,8 @@ func (f *failingModule) Start(ctx context.Context) error {
 	return nil
 }
 
+const errFmtRegisterModule = "modtest: RegisterModule(%q): %v"
+
 // AssertRollbackOnInitFailure registers modUnderTest alongside a
 // harness-provided module that depends on it and always fails Init, drives
 // InitModules on a fresh *modulex.Manager, and asserts:
@@ -73,8 +75,6 @@ func (f *failingModule) Start(ctx context.Context) error {
 // beyond the standard modulex.Module/Stopper interfaces.
 func AssertRollbackOnInitFailure(t TB, modUnderTest modulex.Module) {
 	t.Helper()
-
-	const errFmtRegisterModule = "modtest: RegisterModule(%q): %v"
 
 	rec := NewOrderRecorder()
 	wrapped := Wrap(modUnderTest, rec)
@@ -122,8 +122,6 @@ func AssertRollbackOnInitFailure(t TB, modUnderTest modulex.Module) {
 // beyond the standard modulex.Module/Starter/Stopper interfaces.
 func AssertRollbackOnStartFailure(t TB, modUnderTest modulex.Module) {
 	t.Helper()
-
-	const errFmtRegisterModule = "modtest: RegisterModule(%q): %v"
 
 	rec := NewOrderRecorder()
 	wrapped := Wrap(modUnderTest, rec)

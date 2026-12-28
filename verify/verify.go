@@ -304,6 +304,8 @@ func (p planner) plan(changedFiles []string) Plan {
 	}
 }
 
+const examplesPrefix = "examples/"
+
 // focusedChecksForFile returns the focused checks recommended for one
 // changed path, or nil if this path contributes none on its own (either
 // because it is a case documented below as intentionally focused-check-free,
@@ -327,8 +329,6 @@ func (p planner) focusedChecksForFile(path string) []CheckSpec {
 	if !isPathSafeForCommand(path) {
 		return fallbackToFullGates(path)
 	}
-
-	const examplesPrefix = "examples/"
 
 	switch {
 	case isWorkflowFile(path):
@@ -477,7 +477,6 @@ func (p planner) focusedChecksForExample(path string) []CheckSpec {
 	if nested := p.nestedModuleDir(path); nested != "" {
 		return append(checks, nestedModuleChecks(path, nested)...)
 	}
-	const examplesPrefix = "examples/"
 	rest := strings.TrimPrefix(path, examplesPrefix)
 	if dir := topLevelSegment(rest); dir != "" {
 		examplePath := examplesPrefix + dir

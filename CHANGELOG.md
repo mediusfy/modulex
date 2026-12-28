@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Resolved Wave 5 production Go SonarCloud findings by extracting helpers to
+  reduce cognitive complexity (`nats`, `services/prreview/{ai,worker}`,
+  `tools/modboundary`, `contract`, `review`, `discovery`), replacing
+  8-parameter functions with parameter structs (`services/prreview/githubauth`,
+  `rabbitmq`), grouping consecutive same-type parameters (`nats/jetstream`,
+  `watermill`, `services/prreview/store`), deduplicating flag/prefix/error
+  literals (`tools/agentcli/cmd/modulex`, `modtest`, `verify`), and updating
+  `TECH_DEBT.md`.
+
 - Extracted `internal/rpc` (`HealthRouter`, `HealthChecker`, `ReadinessService`,
   `ServerErrorConfig`, `DefaultCode`, `LogHiddenError`) to share health-check
   routing and server error mapping between `connect` and `grpc` without
