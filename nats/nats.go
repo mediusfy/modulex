@@ -14,6 +14,7 @@ import (
 	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/internal/busshutdown"
 	"github.com/mediusfy/modulex/internal/handlerpanic"
+	"github.com/mediusfy/modulex/internal/poolsub"
 	"github.com/mediusfy/modulex/internal/subscope"
 	"github.com/mediusfy/modulex/workerpool"
 )
@@ -137,20 +138,9 @@ func (n *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handl
 	if handler == nil {
 		return fmt.Errorf("failed to subscribe to %s: %w", topic, modulex.ErrHandlerNil)
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	processor, err := workerpool.New(options)
-	if err != nil {
-		return fmt.Errorf("failed to subscribe to %s: invalid worker options: %w", topic, err)
-	}
-	if err := n.subscribe(ctx, topic, handler, processor); err != nil {
-		// Nothing was ever submitted, so Close returns at once; WithoutCancel
-		// keeps ctx's values without letting its cancellation cut that short.
-		_ = processor.Close(context.WithoutCancel(ctx))
-		return err
-	}
-	return nil
+	return poolsub.Subscribe(ctx, options, fmt.Sprintf("failed to subscribe to %s", topic), func(processor *workerpool.Processor) error {
+		return n.subscribe(ctx, topic, handler, processor)
+	})
 }
 
 // subscribe registers the NATS subscription. A nil processor runs handler on

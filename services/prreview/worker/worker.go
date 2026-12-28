@@ -197,34 +197,15 @@ func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.R
 		}
 	}
 	progress()
-	// On a retryable failure, retire the animation while this lease is still ours.
-	defer func() {
-		if r.state != queued && r.state != running {
-			return
-		}
-		r.state = blocked
-		r.stage = "Review interrupted. Waiting for a retry."
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if err := publish(cleanup); err != nil {
-			w.Log.WarnContext(cleanup, "unable to close progress note", logKeyError, err)
-		}
-	}()
+	defer w.retireInterrupted(ctx, r, publish)
+
 	dir, cleanup, err := w.Fetcher.Fetch(ctx, req.CloneURL, token, req.BaseRef, reviewedSHA)
 	if err != nil {
 		return fmt.Errorf("fetching checkout: %w", err)
 	}
 	defer cleanup()
-	r.files, err = changedFiles(ctx, dir)
-	if err != nil {
-		w.Log.WarnContext(ctx, "file count unavailable", logKeyError, err)
-	}
-	if r.files != nil {
-		r.change, err = changeType(ctx, dir)
-		if err != nil {
-			w.Log.WarnContext(ctx, "change type unavailable", logKeyError, err)
-		}
-	}
+	w.populateCheckoutMeta(ctx, dir, r)
+
 	r.state = running
 	r.stage = "Scanning for secrets and protected paths"
 	progress()
@@ -247,6 +228,34 @@ func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.R
 		return err
 	}
 	return w.complete(ctx, &post, req, tokensUsed)
+}
+
+// retireInterrupted retires the progress animation on a retryable failure
+// while this lease is still ours.
+func (w *Worker) retireInterrupted(ctx context.Context, r *report, publish func(context.Context) error) {
+	if r.state != queued && r.state != running {
+		return
+	}
+	r.state = blocked
+	r.stage = "Review interrupted. Waiting for a retry."
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := publish(cleanup); err != nil {
+		w.Log.WarnContext(cleanup, "unable to close progress note", logKeyError, err)
+	}
+}
+
+func (w *Worker) populateCheckoutMeta(ctx context.Context, dir string, r *report) {
+	var err error
+	r.files, err = changedFiles(ctx, dir)
+	if err != nil {
+		w.Log.WarnContext(ctx, "file count unavailable", logKeyError, err)
+		return
+	}
+	r.change, err = changeType(ctx, dir)
+	if err != nil {
+		w.Log.WarnContext(ctx, "change type unavailable", logKeyError, err)
+	}
 }
 
 // reanchorTarget re-anchors on GitHub's answer for the PR head: the lease

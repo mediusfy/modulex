@@ -19,6 +19,7 @@ import (
 	"github.com/mediusfy/modulex/approval"
 	"github.com/mediusfy/modulex/contract"
 	"github.com/mediusfy/modulex/discovery"
+	"github.com/mediusfy/modulex/internal/verifygate"
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/review"
 	"github.com/mediusfy/modulex/verify"
@@ -271,39 +272,11 @@ func Verify(ctx context.Context, root, baseRef, headRef string, allowNetwork, fu
 		}
 	}
 
-	broker, err := approval.NewFileStore(approval.DefaultStorePath(repo.Root)).Load()
-	if err != nil {
-		// Approval status is an enrichment, not a hard dependency —
-		// mirroring run_verification's fallback for a corrupt store.
-		broker = approval.NewBroker()
-	}
-
-	results := make([]provenance.VerificationResult, len(specs))
-	var runnable []verify.CheckSpec
-	var runnableIdx []int
-	for i, s := range specs {
-		class, reason := discovery.ClassifyCommand(s.Command)
-		if class == provenance.ClassMutating || class == provenance.ClassDestructive || class == provenance.ClassApprovalRequired {
-			r := provenance.VerificationResult{
-				Name:     s.Name,
-				Category: s.Category,
-				Status:   provenance.StatusApprovalRequired,
-				Reason:   reason,
-			}
-			if broker.DryRunCheck(approval.Scope{Action: s.Name}) == provenance.StatusPass {
-				r.Reason += "; an approval grant exists for this check"
-			}
-			results[i] = r
-			continue
+	results, approvalStatus := verifygate.Run(ctx, repo.Root, specs, repo.Tools, allowNetwork)
+	for i := range results {
+		if results[i].Status == provenance.StatusApprovalRequired && approvalStatus[results[i].Name] == provenance.StatusPass {
+			results[i].Reason += "; an approval grant exists for this check"
 		}
-		if s.Dir == "" {
-			s.Dir = repo.Root
-		}
-		runnable = append(runnable, s)
-		runnableIdx = append(runnableIdx, i)
-	}
-	for i, r := range verify.Run(ctx, runnable, repo.Tools, allowNetwork) {
-		results[runnableIdx[i]] = r
 	}
 	return results, nil
 }

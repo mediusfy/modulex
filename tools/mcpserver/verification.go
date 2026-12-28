@@ -6,8 +6,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/mediusfy/modulex/approval"
 	"github.com/mediusfy/modulex/discovery"
+	"github.com/mediusfy/modulex/internal/verifygate"
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/verify"
 )
@@ -138,39 +138,11 @@ func runVerification(ctx context.Context, root string, checksIn []CheckSpecIn, a
 		return RunVerificationOut{}, err
 	}
 	resolvedRoot := resolveRoot(root)
-
-	broker, err := approval.NewFileStore(approval.DefaultStorePath(resolvedRoot)).Load()
-	if err != nil {
-		broker = approval.NewBroker()
-	}
-
-	results := make([]provenance.VerificationResult, len(checksIn))
-	var approvalStatus map[string]provenance.Status
-	var runnable []verify.CheckSpec
-	var runnableIdx []int
+	specs := make([]verify.CheckSpec, len(checksIn))
 	for i, c := range checksIn {
-		class, reason := discovery.ClassifyCommand(c.Command)
-		if class == provenance.ClassMutating || class == provenance.ClassDestructive || class == provenance.ClassApprovalRequired {
-			results[i] = provenance.VerificationResult{
-				Name:     c.Name,
-				Category: c.Category,
-				Status:   provenance.StatusApprovalRequired,
-				Reason:   reason,
-			}
-			if approvalStatus == nil {
-				approvalStatus = make(map[string]provenance.Status, len(checksIn))
-			}
-			approvalStatus[c.Name] = broker.DryRunCheck(approval.Scope{Action: c.Name})
-			continue
-		}
-		runnable = append(runnable, toCheckSpec(c, resolvedRoot))
-		runnableIdx = append(runnableIdx, i)
+		specs[i] = toCheckSpec(c, resolvedRoot)
 	}
-
-	for i, r := range verify.Run(ctx, runnable, tools, allowNetwork) {
-		results[runnableIdx[i]] = r
-	}
-
+	results, approvalStatus := verifygate.Run(ctx, resolvedRoot, specs, tools, allowNetwork)
 	return RunVerificationOut{Results: results, ApprovalStatus: approvalStatus}, nil
 }
 

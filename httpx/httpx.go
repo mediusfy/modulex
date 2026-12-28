@@ -150,7 +150,7 @@ func writeJSON(w http.ResponseWriter, r *http.Request, code int, body checkRespo
 	w.Header().Set(contentTypeHeader, contentTypeJSON)
 	w.WriteHeader(code)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
-		cfg.logger.WarnContext(r.Context(), "writing check response failed", "error", err)
+		cfg.logger.WarnContext(r.Context(), "writing check response failed", logKeyError, err)
 	}
 }
 

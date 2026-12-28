@@ -150,171 +150,144 @@ func key() store.JobKey {
 	return store.JobKey{InstallationID: 42, Owner: "mediusfy", Repo: "demo", PRNumber: 7}
 }
 
-func TestHandle(t *testing.T) {
-	ctx := context.Background()
-	tests := []struct {
-		name    string
-		prepare func(f *fixture)
-		request func() webhook.ReviewRequest
-		wantErr bool
-		verify  func(t *testing.T, f *fixture)
-	}{
-		{
-			name: "fresh PR posts a comment and records usage",
-			verify: func(t *testing.T, f *fixture) {
-				if len(f.comments.created) != 1 || len(f.comments.updated) != 3 {
-					t.Fatalf("created %d updated %d, want 1/3", len(f.comments.created), len(f.comments.updated))
-				}
-				body := f.comments.history[3]
-				for _, want := range []string{"check-secrets", "AI commentary", "looks solid", "sha-1"} {
-					if !strings.Contains(body, want) {
-						t.Fatalf("comment missing %q:\n%s", want, body)
-					}
-				}
-				job, _ := f.mem.Get(ctx, key())
-				if job.Status != store.StatusIdle || job.LastReviewedSHA != "sha-1" || job.CommentID == 0 {
-					t.Fatalf("job not completed: %+v", job)
-				}
-				usage, _ := f.mem.Total(ctx, 42)
-				if usage.Reviews != 1 || usage.Tokens != 250 {
-					t.Fatalf("usage %+v, want 1 review / 250 tokens", usage)
-				}
-				want := ai.Config{APIKey: "key-42", Model: "claude-opus-5"}
-				if f.comm.gotConfig != want {
-					t.Fatalf("commentary got config %+v, want %+v", f.comm.gotConfig, want)
-				}
-			},
-		},
-		{
-			name: "second review updates the existing comment",
-			prepare: func(f *fixture) {
-				_, _ = f.mem.Mutate(ctx, key(), func(j store.Job) store.Job {
-					j.LastReviewedSHA = "sha-0"
-					j.CommentID = 555
-					return j
-				})
-			},
-			verify: func(t *testing.T, f *fixture) {
-				if fmt.Sprint(f.comments.updated) != "[555 555 555 555]" {
-					t.Fatalf("updated %v, want four edits of 555", f.comments.updated)
-				}
-				// M14 regression: gating must always see the full PR
-				// base...head range, never an incremental diff from the
-				// last-reviewed SHA — an incremental diff can miss a
-				// secret introduced by an earlier, already-reviewed push
-				// that a later unrelated push doesn't touch.
-				if f.fetcher.baseRefs[0] != "main" {
-					t.Fatalf("fetch base %q, want main (full range, not the last-reviewed SHA)", f.fetcher.baseRefs[0])
-				}
-			},
-		},
-		{
-			name: "AI failure degrades to an engine-only comment",
-			prepare: func(f *fixture) {
-				f.comm.err = errors.New("model outage")
-			},
-			verify: func(t *testing.T, f *fixture) {
-				if len(f.comments.created) != 1 {
-					t.Fatalf("created %d comments, want 1", len(f.comments.created))
-				}
-				if strings.Contains(f.comments.history[3], "AI commentary") {
-					t.Fatal("comment contains AI section despite failure")
-				}
-			},
-		},
-		{
-			name: "no AI key means commentary is never called",
-			prepare: func(f *fixture) {
-				f.w.Tenants = tenants.Static{42: {}}
-			},
-			verify: func(t *testing.T, f *fixture) {
-				if f.comm.calls != 0 {
-					t.Fatalf("commentary called %d times, want 0", f.comm.calls)
-				}
-				if len(f.comments.created) != 1 {
-					t.Fatalf("created %d comments, want 1", len(f.comments.created))
-				}
-			},
-		},
-		{
-			name: "superseded review withholds results and enqueues one follow-up",
-			prepare: func(f *fixture) {
-				f.reviewer.during = func() {
-					// A new delivery advances the target while the lease is
-					// held: AcquireDecision on a running job.
-					_, _ = f.mem.Mutate(ctx, key(), func(j store.Job) store.Job {
-						j2, _ := store.AcquireDecision(j, time.Now(), "sha-2", 10*time.Minute, "other-delivery")
-						return j2
-					})
-				}
-			},
-			verify: func(t *testing.T, f *fixture) {
-				if last := f.comments.history[len(f.comments.history)-1]; !strings.Contains(last, "sha-2") || strings.Contains(last, "AI commentary") {
-					t.Fatalf("superseded review: %s", last)
-				}
-				tasks := f.q.Tasks()
-				if len(tasks) != 1 || tasks[0].HeadSHA != "sha-2" {
-					t.Fatalf("follow-ups %+v, want one for sha-2", tasks)
-				}
-				usage, _ := f.mem.Total(ctx, 42)
-				if usage.Reviews != 0 {
-					t.Fatalf("superseded review recorded usage: %+v", usage)
-				}
-			},
-		},
-		{
-			name: "unexpired running lease skips without side effects",
-			prepare: func(f *fixture) {
-				_, _ = f.mem.Mutate(ctx, key(), func(j store.Job) store.Job {
-					j.Status = store.StatusRunning
-					j.TargetSHA = "sha-0"
-					j.LeaseExpiry = time.Now().Add(5 * time.Minute)
-					return j
-				})
-			},
-			verify: func(t *testing.T, f *fixture) {
-				if len(f.comments.created) != 0 || len(f.q.Tasks()) != 0 {
-					t.Fatal("skip path had side effects")
-				}
-				job, _ := f.mem.Get(ctx, key())
-				if job.TargetSHA != "sha-1" {
-					t.Fatalf("target %q, want advanced to sha-1", job.TargetSHA)
-				}
-			},
-		},
-		{
-			name: "engine failure returns an error and releases the lease",
-			prepare: func(f *fixture) {
-				f.reviewer.err = errors.New("engine exploded")
-			},
-			wantErr: true,
-			verify: func(t *testing.T, f *fixture) {
-				job, _ := f.mem.Get(ctx, key())
-				if job.Status != store.StatusIdle {
-					t.Fatalf("lease not released after failure: %+v", job)
-				}
-				if len(f.comments.created) != 1 || !strings.Contains(f.comments.history[2], "Review interrupted") {
-					t.Fatal("failed review did not retire progress")
-				}
-			},
-		},
+func mustHandle(t *testing.T, f *fixture) {
+	t.Helper()
+	if err := f.w.Handle(context.Background(), req()); err != nil {
+		t.Fatalf("Handle() error = %v", err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newFixture("key-42")
-			if tt.prepare != nil {
-				tt.prepare(f)
-			}
-			r := req()
-			if tt.request != nil {
-				r = tt.request()
-			}
-			err := f.w.Handle(ctx, r)
-			if tt.wantErr != (err != nil) {
-				t.Fatalf("Handle error = %v, wantErr %v", err, tt.wantErr)
-			}
-			tt.verify(t, f)
+}
+
+func TestHandle_FreshPR(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture("key-42")
+	mustHandle(t, f)
+
+	if len(f.comments.created) != 1 || len(f.comments.updated) != 3 {
+		t.Fatalf("created %d updated %d, want 1/3", len(f.comments.created), len(f.comments.updated))
+	}
+	body := f.comments.history[3]
+	for _, want := range []string{"check-secrets", "AI commentary", "looks solid", "sha-1"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("comment missing %q:\n%s", want, body)
+		}
+	}
+	job, _ := f.mem.Get(ctx, key())
+	if job.Status != store.StatusIdle || job.LastReviewedSHA != "sha-1" || job.CommentID == 0 {
+		t.Fatalf("job not completed: %+v", job)
+	}
+	usage, _ := f.mem.Total(ctx, 42)
+	if usage.Reviews != 1 || usage.Tokens != 250 {
+		t.Fatalf("usage %+v, want 1 review / 250 tokens", usage)
+	}
+	want := ai.Config{APIKey: "key-42", Model: "claude-opus-5"}
+	if f.comm.gotConfig != want {
+		t.Fatalf("commentary got config %+v, want %+v", f.comm.gotConfig, want)
+	}
+}
+
+func TestHandle_SecondReviewUpdatesExistingComment(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture("key-42")
+	_, _ = f.mem.Mutate(ctx, key(), func(j store.Job) store.Job {
+		j.LastReviewedSHA = "sha-0"
+		j.CommentID = 555
+		return j
+	})
+	mustHandle(t, f)
+
+	if fmt.Sprint(f.comments.updated) != "[555 555 555 555]" {
+		t.Fatalf("updated %v, want four edits of 555", f.comments.updated)
+	}
+	// M14 regression: gating must always see the full PR base...head range,
+	// never an incremental diff from the last-reviewed SHA.
+	if f.fetcher.baseRefs[0] != "main" {
+		t.Fatalf("fetch base %q, want main (full range, not the last-reviewed SHA)", f.fetcher.baseRefs[0])
+	}
+}
+
+func TestHandle_AIFailureDegradesToEngineOnly(t *testing.T) {
+	f := newFixture("key-42")
+	f.comm.err = errors.New("model outage")
+	mustHandle(t, f)
+
+	if len(f.comments.created) != 1 {
+		t.Fatalf("created %d comments, want 1", len(f.comments.created))
+	}
+	if strings.Contains(f.comments.history[3], "AI commentary") {
+		t.Fatal("comment contains AI section despite failure")
+	}
+}
+
+func TestHandle_NoAIKeySkipsCommentary(t *testing.T) {
+	f := newFixture("key-42")
+	f.w.Tenants = tenants.Static{42: {}}
+	mustHandle(t, f)
+
+	if f.comm.calls != 0 {
+		t.Fatalf("commentary called %d times, want 0", f.comm.calls)
+	}
+	if len(f.comments.created) != 1 {
+		t.Fatalf("created %d comments, want 1", len(f.comments.created))
+	}
+}
+
+func TestHandle_SupersededReviewEnqueuesFollowUp(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture("key-42")
+	f.reviewer.during = func() {
+		_, _ = f.mem.Mutate(ctx, key(), func(j store.Job) store.Job {
+			j2, _ := store.AcquireDecision(j, time.Now(), "sha-2", 10*time.Minute, "other-delivery")
+			return j2
 		})
+	}
+	mustHandle(t, f)
+
+	if last := f.comments.history[len(f.comments.history)-1]; !strings.Contains(last, "sha-2") || strings.Contains(last, "AI commentary") {
+		t.Fatalf("superseded review: %s", last)
+	}
+	tasks := f.q.Tasks()
+	if len(tasks) != 1 || tasks[0].HeadSHA != "sha-2" {
+		t.Fatalf("follow-ups %+v, want one for sha-2", tasks)
+	}
+	usage, _ := f.mem.Total(ctx, 42)
+	if usage.Reviews != 0 {
+		t.Fatalf("superseded review recorded usage: %+v", usage)
+	}
+}
+
+func TestHandle_UnexpiredRunningLeaseSkips(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture("key-42")
+	_, _ = f.mem.Mutate(ctx, key(), func(j store.Job) store.Job {
+		j.Status = store.StatusRunning
+		j.TargetSHA = "sha-0"
+		j.LeaseExpiry = time.Now().Add(5 * time.Minute)
+		return j
+	})
+	mustHandle(t, f)
+
+	if len(f.comments.created) != 0 || len(f.q.Tasks()) != 0 {
+		t.Fatal("skip path had side effects")
+	}
+	job, _ := f.mem.Get(ctx, key())
+	if job.TargetSHA != "sha-1" {
+		t.Fatalf("target %q, want advanced to sha-1", job.TargetSHA)
+	}
+}
+
+func TestHandle_EngineFailureReleasesLease(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture("key-42")
+	f.reviewer.err = errors.New("engine exploded")
+	if err := f.w.Handle(ctx, req()); err == nil {
+		t.Fatal("Handle() error = nil, want non-nil")
+	}
+	job, _ := f.mem.Get(ctx, key())
+	if job.Status != store.StatusIdle {
+		t.Fatalf("lease not released after failure: %+v", job)
+	}
+	if len(f.comments.created) != 1 || !strings.Contains(f.comments.history[2], "Review interrupted") {
+		t.Fatal("failed review did not retire progress")
 	}
 }
 

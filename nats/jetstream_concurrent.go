@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
-	"time"
 
 	"github.com/nats-io/nats.go"
 
 	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/internal/poolsub"
 	"github.com/mediusfy/modulex/workerpool"
 )
 
@@ -48,27 +48,16 @@ func (j *JetStreamEventBus) SubscribeDurableWithOptions(ctx context.Context, top
 	if handler == nil {
 		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, modulex.ErrHandlerNil)
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	processor, err := workerpool.New(options)
-	if err != nil {
-		return fmt.Errorf("failed to subscribe durably to %q: invalid worker options: %w", topic, err)
-	}
-	if j.durableBatchSize < options.Workers {
-		j.logger.WarnContext(ctx, "durable batch size is below the worker count; some workers will stay idle",
-			slog.String(logKeyTopic, topic),
-			slog.Int(logKeyBatchSize, j.durableBatchSize),
-			slog.Int(logKeyWorkers, options.Workers),
-		)
-	}
-	if err := j.subscribeDurable(ctx, topic, handler, processor, opts); err != nil {
-		// Nothing was ever submitted, so Close returns at once; WithoutCancel
-		// keeps ctx's values without letting its cancellation cut that short.
-		_ = processor.Close(context.WithoutCancel(ctx))
-		return err
-	}
-	return nil
+	return poolsub.Subscribe(ctx, options, fmt.Sprintf("failed to subscribe durably to %q", topic), func(processor *workerpool.Processor) error {
+		if j.durableBatchSize < options.Workers {
+			j.logger.WarnContext(ctx, "durable batch size is below the worker count; some workers will stay idle",
+				slog.String(logKeyTopic, topic),
+				slog.Int(logKeyBatchSize, j.durableBatchSize),
+				slog.Int(logKeyWorkers, options.Workers),
+			)
+		}
+		return j.subscribeDurable(ctx, topic, handler, processor, opts)
+	})
 }
 
 // concurrentDurableConsumeLoop is durableConsumeLoop for a subscription with
@@ -144,44 +133,16 @@ func (j *JetStreamEventBus) trySubmitDurableMessage(ctx context.Context, topic, 
 // in-progress acks for every fetched message that has not been resolved yet,
 // whichever batch it came from and whether it is queued or running.
 type inflightKeepAlive struct {
-	mu       sync.Mutex
-	pending  map[*nats.Msg]struct{}
-	onErr    func(action string, err error)
-	done     chan struct{}
-	finished chan struct{}
+	mu      sync.Mutex
+	pending map[*nats.Msg]struct{}
+	loop    keepAliveLoop
 }
 
 func (j *JetStreamEventBus) startInflightKeepAlive(ctx context.Context, topic, consumerName string) *inflightKeepAlive {
 	ka := &inflightKeepAlive{
 		pending: make(map[*nats.Msg]struct{}),
-		onErr: func(action string, err error) {
-			j.logger.WarnContext(ctx, "failed to "+action+" durable message",
-				slog.String(logKeyTopic, topic),
-				slog.String(logKeyConsumer, consumerName),
-				slog.Any(logKeyError, err),
-			)
-		},
-		done:     make(chan struct{}),
-		finished: make(chan struct{}),
 	}
-	interval := j.durableKeepAliveInterval()
-	go func() {
-		defer close(ka.finished)
-		if interval <= 0 {
-			<-ka.done
-			return
-		}
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ka.done:
-				return
-			case <-ticker.C:
-				ka.heartbeat()
-			}
-		}
-	}()
+	ka.loop = j.startKeepAliveLoop(ctx, topic, consumerName, ka.heartbeat, nil)
 	return ka
 }
 
@@ -213,25 +174,24 @@ func (ka *inflightKeepAlive) handBack(msgs ...*nats.Msg) {
 		}
 		delete(ka.pending, msg)
 		if err := msg.Nak(); err != nil {
-			ka.onErr("hand back unprocessed", err)
+			ka.loop.warnErr("hand back unprocessed", err)
 		}
 	}
 }
 
 // heartbeat sends InProgress for every unresolved message, holding mu so it
 // cannot interleave with a resolve of the same message.
-func (ka *inflightKeepAlive) heartbeat() {
+func (ka *inflightKeepAlive) heartbeat(onErr func(error)) {
 	ka.mu.Lock()
 	defer ka.mu.Unlock()
 	for msg := range ka.pending {
 		if err := msg.InProgress(); err != nil {
-			ka.onErr("extend ack deadline of", err)
+			onErr(err)
 		}
 	}
 }
 
 // stop ends the heartbeat goroutine and waits for it.
 func (ka *inflightKeepAlive) stop() {
-	close(ka.done)
-	<-ka.finished
+	ka.loop.stop()
 }

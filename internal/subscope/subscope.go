@@ -22,6 +22,9 @@ import (
 const (
 	BoundedMessage = "subscription context has a deadline; the subscription stops when it passes (subscribe with a context that lives as long as the subscriber)"
 	StoppedMessage = "subscription stopped because the context passed to Subscribe ended"
+
+	logKeyEndsIn = "ends_in"
+	logKeyCause  = "cause"
 )
 
 // Bounded reports how long until ctx's deadline, if it has one.
@@ -44,7 +47,7 @@ func WarnIfBounded(ctx context.Context, logger *slog.Logger, attrs ...slog.Attr)
 	for _, a := range attrs {
 		args = append(args, a)
 	}
-	args = append(args, slog.Duration("ends_in", endsIn))
+	args = append(args, slog.Duration(logKeyEndsIn, endsIn))
 	logger.WarnContext(ctx, BoundedMessage, args...)
 }
 
@@ -61,6 +64,6 @@ func NoteStopped(parent context.Context, logger *slog.Logger, attrs ...slog.Attr
 	for _, a := range attrs {
 		args = append(args, a)
 	}
-	args = append(args, slog.String("cause", err.Error()))
+	args = append(args, slog.String(logKeyCause, err.Error()))
 	logger.WarnContext(context.WithoutCancel(parent), StoppedMessage, args...)
 }

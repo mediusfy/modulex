@@ -21,6 +21,7 @@ import (
 	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/internal/busshutdown"
 	"github.com/mediusfy/modulex/internal/handlerpanic"
+	"github.com/mediusfy/modulex/internal/poolsub"
 	"github.com/mediusfy/modulex/internal/subscope"
 	"github.com/mediusfy/modulex/workerpool"
 )
@@ -66,12 +67,14 @@ const (
 )
 
 const (
-	logKeyTopic     = "topic"
-	logKeyGroup     = "group"
-	logKeyPartition = "partition"
-	logKeyOffset    = "offset"
-	logKeyAttempt   = "attempt"
-	logKeyError     = "error"
+	logKeyTopic      = "topic"
+	logKeyGroup      = "group"
+	logKeyPartition  = "partition"
+	logKeyPartitions = "partitions"
+	logKeyOffset     = "offset"
+	logKeyAttempt    = "attempt"
+	logKeyDecision   = "decision"
+	logKeyError      = "error"
 
 	defaultMaxDeliver       = 5
 	defaultRetryBackoff     = 500 * time.Millisecond
@@ -322,18 +325,9 @@ func (e *EventBus) SubscribeWithOptions(ctx context.Context, topic string, handl
 	if err := e.checkSubscribe(topic, handler == nil); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	processor, err := workerpool.New(options)
-	if err != nil {
-		return fmt.Errorf("kafka: invalid worker options for %q: %w", topic, err)
-	}
-	if err := e.subscribeBroadcast(ctx, topic, handler, processor); err != nil {
-		_ = processor.Close(context.WithoutCancel(ctx))
-		return err
-	}
-	return nil
+	return poolsub.Subscribe(ctx, options, fmt.Sprintf("kafka: subscribe to %q", topic), func(processor *workerpool.Processor) error {
+		return e.subscribeBroadcast(ctx, topic, handler, processor)
+	})
 }
 
 func (e *EventBus) subscribeBroadcast(ctx context.Context, topic string, handler modulex.EventHandler, processor *workerpool.Processor) error {
