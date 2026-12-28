@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -269,9 +270,26 @@ func (c *RESTCommenter) FindComment(ctx context.Context, token, owner, repo stri
 				matchedID = cm.ID
 			}
 		}
-		nextURL = linkNext
+		nextURL = ""
+		if candidate := linkNext; candidate != "" && sameOrigin(c.BaseURL, candidate) {
+			nextURL = candidate
+		}
 	}
 	return matchedID, nil
+}
+
+func sameOrigin(baseRaw, nextRaw string) bool {
+	base, err := url.Parse(baseRaw)
+	if err != nil {
+		return false
+	}
+	next, err := url.Parse(nextRaw)
+	if err != nil {
+		return false
+	}
+	return base.Scheme != "" && base.Host != "" &&
+		strings.EqualFold(base.Scheme, next.Scheme) &&
+		strings.EqualFold(base.Host, next.Host)
 }
 
 type issueComment struct {

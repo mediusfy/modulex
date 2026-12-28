@@ -433,4 +433,29 @@ func TestRESTCommenter_FindComment_PaginationAndZeroAppID(t *testing.T) {
 			t.Fatalf("got (%d, %v), want (200, nil)", id, err)
 		}
 	})
+
+	t.Run("ignores off-origin Link rel=next", func(t *testing.T) {
+		var offOriginHit bool
+		evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			offOriginHit = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer evil.Close()
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Link", `<`+evil.URL+`/steal-token>; rel="next"`)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`[{"id": 100, "body": "page1 <!-- marker -->", "performed_via_github_app": {"id": 123}}]`))
+		}))
+		defer srv.Close()
+
+		c := &RESTCommenter{BaseURL: srv.URL, HTTP: srv.Client(), AppID: 123}
+		id, err := c.FindComment(context.Background(), "tok", "o", "r", 7, "<!-- marker -->")
+		if err != nil || id != 100 {
+			t.Fatalf("got (%d, %v), want (100, nil)", id, err)
+		}
+		if offOriginHit {
+			t.Fatal("off-origin Link rel=next was followed")
+		}
+	})
 }
