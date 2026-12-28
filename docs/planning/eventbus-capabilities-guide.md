@@ -9,12 +9,12 @@ independently checkable messaging capability interfaces, without changing
 ## Why `EventBus` stays exactly as it is
 
 `EventBus` is Modulex's most widely-used interface, implemented by every
-adapter in this module (`nats`, `rabbitmq`, `watermill`) and the in-package
-no-op fallback. Changing its method set would be a breaking change for every
-consumer. It is not necessary anyway: Go interfaces are structural, so a new,
-narrower interface whose method set is a subset of `EventBus`'s is
-automatically satisfied by every existing `EventBus` implementation with zero
-code changes on their part.
+adapter in this repository (`nats`, `rabbitmq`, `watermill`, and `kafka`) and
+the in-package no-op fallback. Changing its method set would be a breaking
+change for every consumer. It is not necessary anyway: Go interfaces are
+structural, so a new, narrower interface whose method set is a subset of
+`EventBus`'s is automatically satisfied by every existing `EventBus`
+implementation with zero code changes on their part.
 
 `EventBus` therefore remains the stable, minimal core interface: `Publish`,
 `Subscribe`, `Close`. What changes is that two new interfaces —

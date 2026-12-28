@@ -56,10 +56,8 @@ if errors.Is(err, modulexconnect.ErrNotFound) {
 ```
 
 `httpx.Serve` closes connections still open when the shutdown timeout ends
-(a long health `Watch`, for example) from modulex v0.18.0. This module
-requires v0.17.2 until v0.18.0 is tagged, so require
-`github.com/mediusfy/modulex v0.18.0` or later in your own go.mod to get that
-behavior.
+(a long health `Watch`, for example) starting in `github.com/mediusfy/modulex`
+v0.18.0; require v0.18.0 or later in your own `go.mod` to get that behavior.
 
 An `ErrorMapping` maps a service's own errors to codes and falls back to
 `DefaultErrorMapping`:

@@ -9,6 +9,15 @@ failure-mode guidance an operator needs before running this in production —
 the "production configuration and operational failure modes are documented"
 acceptance criterion for Jira MOD-57.
 
+Modulex also ships `modulex.DurableConsumer` implementations in
+[`rabbitmq.EventBus`](../../rabbitmq/README.md) (with `WithExchange`) and
+[`kafka.EventBus`](../../kafka/README.md) (separate nested module
+`github.com/mediusfy/modulex/kafka`). Plain `nats.EventBus` and
+`watermill.EventBus` implement `modulex.EventBus` only and do not implement
+`DurableConsumer`. See each adapter's README and the
+[EventBus capabilities guide](./eventbus-capabilities-guide.md) for
+broker-specific configuration.
+
 If you haven't read [ADR-0033](../adr/adr-0033-durable-consumer-jetstream.md)
 or the [EventBus capabilities guide](./eventbus-capabilities-guide.md) yet,
 start there for the semantic contract and interface design this guide

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Docs
+
+- Synced adapter READMEs (`connect/README.md`, `nats/README.md`,
+  `rabbitmq/README.md`, and new `watermill/README.md`), planning guides
+  (`docs/planning/agent-cli-guide.md`,
+  `docs/planning/eventbus-capabilities-guide.md`,
+  `docs/planning/durable-consumer-operations-guide.md`), and the agent
+  contract (`modulex.agent.yaml`,
+  `contract/testdata/modulex.agent.example.yaml`, `AGENTS.md`, `CLAUDE.md`)
+  with current adapter APIs, `verify.PlanForModules`, and `kafka.EventBus`.
+
 ### Fixed
 
 - `editors/tool-surface.json`, the VS Code extension, and the IntelliJ plugin
