@@ -28,6 +28,7 @@ type options struct {
 	shutdownTimeout time.Duration
 	managerOpts     []modulex.ManagerOption
 	setup           func(*modulex.Manager) error
+	moduleFactories []func(*modulex.Manager) ([]modulex.Module, error)
 	preStop         []func(context.Context) error
 	postStop        []func(context.Context) error
 }
@@ -71,6 +72,16 @@ func WithManagerOptions(opts ...modulex.ManagerOption) Option {
 func WithSetup(fn func(*modulex.Manager) error) Option {
 	return func(o *options) {
 		o.setup = fn
+	}
+}
+
+// WithModuleFactory registers a factory that produces additional modules from
+// the constructed Manager after WithSetup runs and before modules are
+// registered and initialized. Factory-produced modules are appended after the
+// modules slice passed directly to Run.
+func WithModuleFactory(fn func(*modulex.Manager) ([]modulex.Module, error)) Option {
+	return func(o *options) {
+		o.moduleFactories = append(o.moduleFactories, fn)
 	}
 }
 
@@ -226,7 +237,20 @@ func (cfg *options) startModules(ctx context.Context, mgr *modulex.Manager, modu
 		}
 	}
 
-	for i, mod := range modules {
+	allModules := make([]modulex.Module, 0, len(modules))
+	allModules = append(allModules, modules...)
+	for _, factory := range cfg.moduleFactories {
+		if factory == nil {
+			continue
+		}
+		produced, err := factory(mgr)
+		if err != nil {
+			return fmt.Errorf("app: module factory failed: %w", err)
+		}
+		allModules = append(allModules, produced...)
+	}
+
+	for i, mod := range allModules {
 		if mod == nil {
 			return fmt.Errorf("app: module at index %d: %w", i, modulex.ErrModuleNil)
 		}
