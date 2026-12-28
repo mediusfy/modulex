@@ -47,7 +47,13 @@ const (
 // this answer because Cloud Tasks deliveries are unordered.
 func (c *RESTCommenter) PRHead(ctx context.Context, token, owner, repo string, prNumber int) (string, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.BaseURL, owner, repo, prNumber)
-	body, status, _, err := doGitHubRequest(ctx, c.HTTP, http.MethodGet, url, token, nil, "", maxGitHubBodyBytes)
+	body, status, _, err := doGitHubRequest(ctx, githubRequest{
+		client:      c.HTTP,
+		method:      http.MethodGet,
+		url:         url,
+		bearerToken: token,
+		maxBytes:    maxGitHubBodyBytes,
+	})
 	if err != nil {
 		return "", fmt.Errorf("%w: reading PR head: %w", ErrGitHubRequest, err)
 	}
@@ -181,7 +187,15 @@ func (a *AppAuth) InstallationToken(ctx context.Context, installationID int64, o
 	if err != nil {
 		return "", fmt.Errorf("%w: encoding scoped token request for %s/%s: %w", ErrGitHubRequest, owner, repo, err)
 	}
-	body, status, _, err := doGitHubRequest(ctx, a.HTTP, http.MethodPost, url, jwt, bytes.NewReader(payload), "application/json", maxGitHubBodyBytes)
+	body, status, _, err := doGitHubRequest(ctx, githubRequest{
+		client:      a.HTTP,
+		method:      http.MethodPost,
+		url:         url,
+		bearerToken: jwt,
+		payload:     bytes.NewReader(payload),
+		contentType: "application/json",
+		maxBytes:    maxGitHubBodyBytes,
+	})
 	if err != nil {
 		return "", fmt.Errorf("%w: minting installation token: %w", ErrGitHubRequest, err)
 	}
@@ -291,7 +305,13 @@ type issueComment struct {
 }
 
 func (c *RESTCommenter) fetchCommentPage(ctx context.Context, token, pageURL string) ([]issueComment, string, error) {
-	respBody, status, hdr, err := doGitHubRequest(ctx, c.HTTP, http.MethodGet, pageURL, token, nil, "", 4*maxGitHubBodyBytes)
+	respBody, status, hdr, err := doGitHubRequest(ctx, githubRequest{
+		client:      c.HTTP,
+		method:      http.MethodGet,
+		url:         pageURL,
+		bearerToken: token,
+		maxBytes:    4 * maxGitHubBodyBytes,
+	})
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: reading comments response: %w", ErrGitHubRequest, err)
 	}
@@ -322,29 +342,32 @@ func parseNextLink(header string) string {
 
 const maxGitHubBodyBytes = 1 << 20
 
-func doGitHubRequest(
-	ctx context.Context,
-	client *http.Client,
-	method, url, bearerToken string,
-	payload io.Reader,
-	contentType string,
-	maxBytes int64,
-) ([]byte, int, http.Header, error) {
-	req, err := http.NewRequestWithContext(ctx, method, url, payload)
+type githubRequest struct {
+	client      *http.Client
+	method      string
+	url         string
+	bearerToken string
+	payload     io.Reader
+	contentType string
+	maxBytes    int64
+}
+
+func doGitHubRequest(ctx context.Context, cfg githubRequest) ([]byte, int, http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, cfg.method, cfg.url, cfg.payload)
 	if err != nil {
 		return nil, 0, nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+bearerToken)
+	req.Header.Set("Authorization", "Bearer "+cfg.bearerToken)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
+	if cfg.contentType != "" {
+		req.Header.Set("Content-Type", cfg.contentType)
 	}
-	resp, err := client.Do(req)
+	resp, err := cfg.client.Do(req)
 	if err != nil {
 		return nil, 0, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, cfg.maxBytes))
 	if err != nil {
 		return nil, resp.StatusCode, resp.Header, err
 	}
@@ -356,6 +379,14 @@ func (c *RESTCommenter) do(ctx context.Context, method, url, token, commentBody 
 	if err != nil {
 		return nil, 0, err
 	}
-	respBody, status, _, err := doGitHubRequest(ctx, c.HTTP, method, url, token, bytes.NewReader(payload), "application/json", maxGitHubBodyBytes)
+	respBody, status, _, err := doGitHubRequest(ctx, githubRequest{
+		client:      c.HTTP,
+		method:      method,
+		url:         url,
+		bearerToken: token,
+		payload:     bytes.NewReader(payload),
+		contentType: "application/json",
+		maxBytes:    maxGitHubBodyBytes,
+	})
 	return respBody, status, err
 }

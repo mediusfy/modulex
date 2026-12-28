@@ -122,31 +122,13 @@ func (c *Contract) fieldsForSecretScan() []fieldValue {
 		add(fmt.Sprintf("commands[%d].reason", i), cmd.Reason)
 	}
 
-	for i, chk := range c.Verification.Focused {
-		add(fmt.Sprintf("verification.focused[%d].name", i), chk.Name)
-		add(fmt.Sprintf("verification.focused[%d].command", i), chk.Command)
-		add(fmt.Sprintf("verification.focused[%d].reason", i), chk.Reason)
-		add(fmt.Sprintf("verification.focused[%d].required_tool", i), chk.RequiredTool)
-	}
-	for i, chk := range c.Verification.Full {
-		add(fmt.Sprintf("verification.full[%d].name", i), chk.Name)
-		add(fmt.Sprintf("verification.full[%d].command", i), chk.Command)
-		add(fmt.Sprintf("verification.full[%d].reason", i), chk.Reason)
-		add(fmt.Sprintf("verification.full[%d].required_tool", i), chk.RequiredTool)
-	}
+	appendVerificationFields(add, "verification.focused", c.Verification.Focused)
+	appendVerificationFields(add, "verification.full", c.Verification.Full)
 
-	for i, p := range c.ProtectedPaths {
-		add(fmt.Sprintf("protected_paths[%d]", i), p)
-	}
-	for i, p := range c.GeneratedPaths {
-		add(fmt.Sprintf("generated_paths[%d]", i), p)
-	}
-	for i, t := range c.RequiredTools {
-		add(fmt.Sprintf("required_tools[%d]", i), t)
-	}
-	for i, cred := range c.RequiredCredentials {
-		add(fmt.Sprintf("required_credentials[%d]", i), cred)
-	}
+	appendIndexedStrings(add, "protected_paths", c.ProtectedPaths)
+	appendIndexedStrings(add, "generated_paths", c.GeneratedPaths)
+	appendIndexedStrings(add, "required_tools", c.RequiredTools)
+	appendIndexedStrings(add, "required_credentials", c.RequiredCredentials)
 	for i, s := range c.OptionalServices {
 		add(fmt.Sprintf("optional_services[%d].name", i), s.Name)
 		add(fmt.Sprintf("optional_services[%d].description", i), s.Description)
@@ -155,6 +137,21 @@ func (c *Contract) fieldsForSecretScan() []fieldValue {
 	add("handoff_format", c.HandoffFormat)
 
 	return fields
+}
+
+func appendVerificationFields(add func(path, value string), prefix string, checks []CheckDecl) {
+	for i, chk := range checks {
+		add(fmt.Sprintf("%s[%d].name", prefix, i), chk.Name)
+		add(fmt.Sprintf("%s[%d].command", prefix, i), chk.Command)
+		add(fmt.Sprintf("%s[%d].reason", prefix, i), chk.Reason)
+		add(fmt.Sprintf("%s[%d].required_tool", prefix, i), chk.RequiredTool)
+	}
+}
+
+func appendIndexedStrings(add func(path, value string), prefix string, items []string) {
+	for i, v := range items {
+		add(fmt.Sprintf("%s[%d]", prefix, i), v)
+	}
 }
 
 // validateSecrets scans every free-text field in c (see

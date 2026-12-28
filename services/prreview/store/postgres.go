@@ -229,7 +229,7 @@ func (p *Postgres) Forget(ctx context.Context, deliveryID string) error {
 	return nil
 }
 
-func (p *Postgres) Add(ctx context.Context, installationID int64, reviews, tokens int64) error {
+func (p *Postgres) Add(ctx context.Context, installationID, reviews, tokens int64) error {
 	_, err := p.DB.ExecContext(ctx, `
 		INSERT INTO prreview_ledger (installation_id, reviews, tokens) VALUES ($1, $2, $3)
 		ON CONFLICT (installation_id) DO UPDATE SET

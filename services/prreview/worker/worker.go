@@ -435,14 +435,7 @@ func (w *Worker) writeComment(ctx context.Context, p *publication, current *stor
 
 func (w *Worker) ensureComment(ctx context.Context, p *publication, token, body string) error {
 	if p.createdID == 0 {
-		if finder, ok := w.Comments.(CommentFinder); ok {
-			foundID, err := finder.FindComment(ctx, token, p.key.Owner, p.key.Repo, p.key.PRNumber, commentMarker)
-			if err != nil {
-				w.Log.WarnContext(ctx, "listing PR comments failed; creating comment", logKeyJob, p.key.String(), logKeyError, err)
-			} else if foundID != 0 {
-				p.createdID = foundID
-			}
-		}
+		p.createdID = w.lookupExistingCommentID(ctx, p.key, token)
 	}
 	existing := p.createdID != 0
 	if !existing {
@@ -464,15 +457,29 @@ func (w *Worker) ensureComment(ctx context.Context, p *publication, token, body 
 	if current.CommentID != p.createdID || current.LeaseOwner != p.owner {
 		return fmt.Errorf("%w: ownership changed for %s", errCommentConflict, p.key)
 	}
-	if existing {
-		if current.TargetSHA != p.sha {
-			return fmt.Errorf("%w: target changed while recovering comment for %s", errCommentConflict, p.key)
-		}
-		if err := w.Comments.UpdateComment(ctx, token, p.key.Owner, p.key.Repo, p.createdID, body); err != nil {
-			return fmt.Errorf("%w: recovering comment: %w", errGitHub, err)
-		}
+	if !existing {
+		return nil
+	}
+	if current.TargetSHA != p.sha {
+		return fmt.Errorf("%w: target changed while recovering comment for %s", errCommentConflict, p.key)
+	}
+	if err := w.Comments.UpdateComment(ctx, token, p.key.Owner, p.key.Repo, p.createdID, body); err != nil {
+		return fmt.Errorf("%w: recovering comment: %w", errGitHub, err)
 	}
 	return nil
+}
+
+func (w *Worker) lookupExistingCommentID(ctx context.Context, key store.JobKey, token string) int64 {
+	finder, ok := w.Comments.(CommentFinder)
+	if !ok {
+		return 0
+	}
+	foundID, err := finder.FindComment(ctx, token, key.Owner, key.Repo, key.PRNumber, commentMarker)
+	if err != nil {
+		w.Log.WarnContext(ctx, "listing PR comments failed; creating comment", logKeyJob, key.String(), logKeyError, err)
+		return 0
+	}
+	return foundID
 }
 
 func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, token, body string, previous *store.Job, cause error) (bool, error) {

@@ -475,7 +475,15 @@ func (r *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 
 	subscope.WarnIfBounded(ctx, r.logger, slog.String(logKeyQueue, topic))
 	go func() {
-		r.consumeLoop(subCtx, tag, topic, handler, msgs, cancel, stopped, processor)
+		r.consumeLoop(subCtx, consumeLoopConfig{
+			tag:       tag,
+			topic:     topic,
+			handler:   handler,
+			msgs:      msgs,
+			cancel:    cancel,
+			stopped:   stopped,
+			processor: processor,
+		})
 		subscope.NoteStopped(ctx, r.logger, slog.String(logKeyQueue, topic))
 	}()
 	return nil
@@ -567,21 +575,30 @@ func (r *EventBus) registerConsumer(tag string, cancel context.CancelFunc) (chan
 	return r.stopped, nil
 }
 
-func (r *EventBus) consumeLoop(ctx context.Context, tag, topic string, handler modulex.EventHandler, msgs <-chan amqp.Delivery,
-	cancel context.CancelFunc, stopped chan struct{}, processor *workerpool.Processor) {
-	defer r.finishConsumer(ctx, tag, cancel, stopped, processor)
+type consumeLoopConfig struct {
+	tag       string
+	topic     string
+	handler   modulex.EventHandler
+	msgs      <-chan amqp.Delivery
+	cancel    context.CancelFunc
+	stopped   chan struct{}
+	processor *workerpool.Processor
+}
+
+func (r *EventBus) consumeLoop(ctx context.Context, cfg consumeLoopConfig) {
+	defer r.finishConsumer(ctx, cfg.tag, cfg.cancel, cfg.stopped, cfg.processor)
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case d, ok := <-msgs:
+		case d, ok := <-cfg.msgs:
 			if !ok {
 				return
 			}
-			if processor == nil {
-				r.handleDelivery(topic, handler, &d)
+			if cfg.processor == nil {
+				r.handleDelivery(cfg.topic, cfg.handler, &d)
 			} else {
-				r.submitDelivery(ctx, topic, handler, &d, processor)
+				r.submitDelivery(ctx, cfg.topic, cfg.handler, &d, cfg.processor)
 			}
 		}
 	}

@@ -328,6 +328,8 @@ func (p planner) focusedChecksForFile(path string) []CheckSpec {
 		return fallbackToFullGates(path)
 	}
 
+	const examplesPrefix = "examples/"
+
 	switch {
 	case isWorkflowFile(path):
 		// CI configuration changes are too consequential to spot-check: no
@@ -348,7 +350,7 @@ func (p planner) focusedChecksForFile(path string) []CheckSpec {
 			},
 		}
 
-	case strings.HasPrefix(path, "examples/"):
+	case strings.HasPrefix(path, examplesPrefix):
 		return p.focusedChecksForExample(path)
 
 	case path == "go.mod" || path == "go.sum":
@@ -475,9 +477,10 @@ func (p planner) focusedChecksForExample(path string) []CheckSpec {
 	if nested := p.nestedModuleDir(path); nested != "" {
 		return append(checks, nestedModuleChecks(path, nested)...)
 	}
-	rest := strings.TrimPrefix(path, "examples/")
+	const examplesPrefix = "examples/"
+	rest := strings.TrimPrefix(path, examplesPrefix)
 	if dir := topLevelSegment(rest); dir != "" {
-		examplePath := "examples/" + dir
+		examplePath := examplesPrefix + dir
 		checks = append(checks, CheckSpec{
 			Name:         "test-" + examplePath,
 			Command:      fmt.Sprintf("go test ./%s/...", examplePath),

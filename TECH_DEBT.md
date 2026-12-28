@@ -17,6 +17,13 @@ These were left out on purpose when the rest of the audit was fixed. Each needs 
 
 ## Resolved
 
+### Wave 5
+
+- **Production Go SonarCloud findings**:
+  - Reduced cognitive complexity (`go:S3776`) by extracting focused helpers in `nats/nats.go` (`buildSubscribeCallback`, `watchSubscribeContext`), `services/prreview/ai/ai.go` (`ssrfDialContext`), `services/prreview/worker/worker.go` (`lookupExistingCommentID`), `tools/modboundary/modboundary.go` (`buildTableMatchers`, `scanLiteralsForTableRefs`, `translateGlobSegment`), `contract/contract.go` (`validateProjects`, `validateCommands`, `validateProtectedPaths`), `contract/secrets.go` (`appendVerificationFields`, `appendIndexedStrings`), `review/protectedpaths.go` (`firstProtectedMatch`), and `discovery/discovery.go` (`fileHasMainFunc`).
+  - Replaced 8-parameter functions (`go:S107`) with parameter structs in `services/prreview/githubauth/githubauth.go` (`githubRequest`) and `rabbitmq/rabbitmq.go` (`consumeLoopConfig`), and grouped consecutive same-type parameters (`go:S8209`) in `nats/jetstream.go`, `watermill/watermill.go`, and `services/prreview/store/{postgres,firestore,memory}.go`.
+  - Extracted duplicated literals (`go:S1192`) in `tools/agentcli/cmd/modulex/main.go`, `modtest/rollback.go`, and `verify/verify.go`, simplified `modtest/rollback.go` (`go:S8193`), and reused `ctx` for shutdown timeout in `examples/hexagonal/main.go` (`go:S8239`).
+
 ### Wave 4
 
 - **`services/prreview` OpenTelemetry tracing**: Wired opt-in `modulex.Tracer` spans (`receiver.handle`, `worker.Handle`, `worker.reviewOnce`, `worker.runEngineAndAI`) via nil-safe `services/prreview/internal/traceutil` with safe metadata attributes (`delivery_id`, `owner`, `repo`, `pr_number`), error recording, and unit tests in `receiver` and `worker`. (Shipped binaries still leave `Tracer` nil until concrete OTel wiring is added.)

@@ -74,6 +74,8 @@ func (f *failingModule) Start(ctx context.Context) error {
 func AssertRollbackOnInitFailure(t TB, modUnderTest modulex.Module) {
 	t.Helper()
 
+	const errFmtRegisterModule = "modtest: RegisterModule(%q): %v"
+
 	rec := NewOrderRecorder()
 	wrapped := Wrap(modUnderTest, rec)
 	failer := NewFailingModule(inducedFailerName(modUnderTest.Name(), "init"), []string{modUnderTest.Name()}, PhaseInit, errInducedFailure)
@@ -83,10 +85,10 @@ func AssertRollbackOnInitFailure(t TB, modUnderTest modulex.Module) {
 		t.Fatalf("modtest: NewManager: %v", err)
 	}
 	if err := mgr.RegisterModule(wrapped); err != nil {
-		t.Fatalf("modtest: RegisterModule(%q): %v", modUnderTest.Name(), err)
+		t.Fatalf(errFmtRegisterModule, modUnderTest.Name(), err)
 	}
 	if err := mgr.RegisterModule(failer); err != nil {
-		t.Fatalf("modtest: RegisterModule(%q): %v", failer.Name(), err)
+		t.Fatalf(errFmtRegisterModule, failer.Name(), err)
 	}
 
 	err = mgr.InitModules(context.Background())
@@ -121,6 +123,8 @@ func AssertRollbackOnInitFailure(t TB, modUnderTest modulex.Module) {
 func AssertRollbackOnStartFailure(t TB, modUnderTest modulex.Module) {
 	t.Helper()
 
+	const errFmtRegisterModule = "modtest: RegisterModule(%q): %v"
+
 	rec := NewOrderRecorder()
 	wrapped := Wrap(modUnderTest, rec)
 	failer := NewFailingModule(inducedFailerName(modUnderTest.Name(), "start"), []string{modUnderTest.Name()}, PhaseStart, errInducedFailure)
@@ -130,10 +134,10 @@ func AssertRollbackOnStartFailure(t TB, modUnderTest modulex.Module) {
 		t.Fatalf("modtest: NewManager: %v", err)
 	}
 	if err := mgr.RegisterModule(wrapped); err != nil {
-		t.Fatalf("modtest: RegisterModule(%q): %v", modUnderTest.Name(), err)
+		t.Fatalf(errFmtRegisterModule, modUnderTest.Name(), err)
 	}
 	if err := mgr.RegisterModule(failer); err != nil {
-		t.Fatalf("modtest: RegisterModule(%q): %v", failer.Name(), err)
+		t.Fatalf(errFmtRegisterModule, failer.Name(), err)
 	}
 
 	ctx := context.Background()
@@ -163,7 +167,7 @@ func assertStoppedIfStopper(t TB, mod modulex.Module, rec *OrderRecorder) {
 		t.Logf("modtest: module %q does not implement modulex.Stopper; nothing to verify for rollback cleanup", mod.Name())
 		return
 	}
-	if idx := rec.Index(mod.Name(), PhaseStop.String()); idx == -1 {
+	if rec.Index(mod.Name(), PhaseStop.String()) == -1 {
 		t.Errorf("modtest: module %q implements modulex.Stopper but its Stop was not called during rollback", mod.Name())
 	}
 }

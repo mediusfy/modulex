@@ -669,8 +669,7 @@ func (l keepAliveLoop) stop() {
 func (j *JetStreamEventBus) startKeepAliveLoop(
 	ctx context.Context,
 	topic, consumerName string,
-	onHeartbeat func(onErr func(error)),
-	onCancel func(onErr func(error)),
+	onHeartbeat, onCancel func(onErr func(error)),
 ) keepAliveLoop {
 	warnErr := func(action string, err error) {
 		j.logger.WarnContext(ctx, "failed to "+action+" durable message",

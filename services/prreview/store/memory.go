@@ -73,7 +73,7 @@ func (m *Memory) Forget(_ context.Context, deliveryID string) error {
 	return nil
 }
 
-func (m *Memory) Add(_ context.Context, installationID int64, reviews, tokens int64) error {
+func (m *Memory) Add(_ context.Context, installationID, reviews, tokens int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	u := m.ledger[installationID]
