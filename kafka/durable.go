@@ -291,33 +291,42 @@ func (e *EventBus) resolveDeadLetter(ctx, msgCtx context.Context, cl *kgo.Client
 		st.tries++
 		st.pending = e.deadLetter(ctx, rec, st.attempt)
 	}
-	inlineWait := deadLetterInlineWait
 	if time.Now().Before(st.notBefore) {
 		// Poll a still-in-flight write without sleeping again before notBefore.
-		inlineWait = 0
+		select {
+		case err := <-st.pending:
+			return e.finishDeadLetter(ctx, msgCtx, cl, rec, st, attrs, err)
+		default:
+			return waiting
+		}
 	}
-	timer := time.NewTimer(inlineWait)
+	timer := time.NewTimer(deadLetterInlineWait)
 	defer timer.Stop()
 	select {
 	case err := <-st.pending:
-		st.pending = nil
-		if err == nil {
-			e.logger.WarnContext(msgCtx, "message dead-lettered", attrs...)
-			cl.MarkCommitRecords(rec)
-			return resolved
-		}
-		if ctx.Err() != nil {
-			return stopped
-		}
-		e.logger.ErrorContext(msgCtx, "failed to publish to dead-letter topic, retrying",
-			append(attrs, slog.Any(logKeyError, err))...)
-		st.notBefore = time.Now().Add(st.backoff)
-		st.backoff = min(st.backoff*2, maxRetryBackoff)
+		return e.finishDeadLetter(ctx, msgCtx, cl, rec, st, attrs, err)
 	case <-timer.C:
 		st.notBefore = time.Now().Add(deadLetterInlineWait)
 	case <-ctx.Done():
 		return stopped
 	}
+	return waiting
+}
+
+func (e *EventBus) finishDeadLetter(ctx, msgCtx context.Context, cl *kgo.Client, rec *kgo.Record, st *retryState, attrs []any, err error) outcome {
+	st.pending = nil
+	if err == nil {
+		e.logger.WarnContext(msgCtx, "message dead-lettered", attrs...)
+		cl.MarkCommitRecords(rec)
+		return resolved
+	}
+	if ctx.Err() != nil {
+		return stopped
+	}
+	e.logger.ErrorContext(msgCtx, "failed to publish to dead-letter topic, retrying",
+		append(attrs, slog.Any(logKeyError, err))...)
+	st.notBefore = time.Now().Add(st.backoff)
+	st.backoff = min(st.backoff*2, maxRetryBackoff)
 	return waiting
 }
 
