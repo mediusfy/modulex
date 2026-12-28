@@ -115,7 +115,7 @@ func TestDecodeJSON(t *testing.T) {
 			wantErr:  httpx.ErrBodyTooLarge,
 		},
 		{
-			name:     "zero maxBytes allows arbitrarily sized body",
+			name:     "zero maxBytes defaults to 1 MiB limit",
 			body:     `{"name":"` + strings.Repeat("x", 128) + `"}`,
 			maxBytes: 0,
 			want:     decodePayload{Name: strings.Repeat("x", 128)},
