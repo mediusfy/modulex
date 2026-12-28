@@ -71,12 +71,12 @@
 // solution:
 //
 //   - PlanFor recognizes nested Go modules by a hardcoded convention
-//     (every direct child of tools/ or services/ plus
-//     examples/external-consumer), mapped to that module's own checks run
-//     from its root via `go -C <dir>` (see nestedModuleDir). A new nested
-//     module outside that convention falls back to root-module mapping.
-//     PlanForModules takes the modules discovery.Discover found on disk
-//     instead and has no such gap; `modulex agent verify` uses it.
+//     (every direct child of tools/ or services/, plus
+//     examples/external-consumer, kafka, and connect), mapped to that module's
+//     own checks run from its root via `go -C <dir>` (see nestedModuleDir). A
+//     new nested module outside that convention falls back to root-module
+//     mapping. PlanForModules takes the modules discovery.Discover found on
+//     disk instead and has no such gap; `modulex agent verify` uses it.
 //   - The examples/ rule identifies "the specific example's own tests" by
 //     taking the first path segment after examples/; it does not verify
 //     that segment is actually one of discovery.Repository.CompositionRoots.
@@ -396,9 +396,9 @@ func (p planner) focusedChecksForFile(path string) []CheckSpec {
 // nestedModuleDir returns the repository-relative directory of the nested
 // Go module path belongs to, or "" when path is part of the root module.
 // The repository's nested-module convention is fixed: every direct child of
-// tools/ or services/ is its own Go module, as is
-// examples/external-consumer (each has its own go.mod plus a replace
-// directive toward the root). A root-module `./tools/...` or
+// tools/ or services/ is its own Go module, as are
+// examples/external-consumer, kafka, and connect (each has its own go.mod
+// plus a replace directive toward the root). A root-module `./tools/...` or
 // `./services/...` package pattern therefore matches nothing — go exits
 // nonzero with "matched no packages" — so checks for these paths must run
 // from the nested module's own root via `go -C`. PlanFor stays a pure path
@@ -412,8 +412,10 @@ func nestedModuleDir(path string) string {
 			}
 		}
 	}
-	if strings.HasPrefix(path, "examples/external-consumer/") {
-		return "examples/external-consumer"
+	for _, dir := range []string{"examples/external-consumer", "kafka", "connect"} {
+		if strings.HasPrefix(path, dir+"/") {
+			return dir
+		}
 	}
 	return ""
 }

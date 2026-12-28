@@ -39,6 +39,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verbatim. `ServerOptions` also accepts `ServerErrorInterceptorOption`s,
   such as `WithServerErrorLogger`, and passes them to both interceptors.
 
+- `kafka.EventBus.SubscribeWithOptions` runs broadcast Kafka handlers on a
+  bounded `workerpool` (up to `Workers` at once, `QueueCapacity` waiting),
+  matching the NATS, RabbitMQ, and Watermill adapters. Handler errors and
+  panics are logged, and `Close` drains accepted handlers.
+
+- `mcpserver`'s `recommend_verification` tool now accepts an optional `root`
+  parameter. When set, it discovers the repository's Go modules on disk and
+  plans via `verify.PlanForModules`; when omitted, it preserves `verify.PlanFor`.
+
+### Fixed
+
+- `verify.PlanFor` now recognizes the `kafka/` and `connect/` nested Go
+  modules and recommends module-local `go -C <dir> test ./...` / `go -C <dir>
+  vet ./...` checks instead of root-module patterns.
+
 ## [0.18.0] - 2026-12-27
 
 ### Added

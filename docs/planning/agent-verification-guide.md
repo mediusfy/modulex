@@ -131,15 +131,15 @@ not an exhaustive or fully general solution:
 
 - `PlanFor` recognizes nested Go modules by a fixed convention: every
   direct child of `tools/` or `services/`, plus
-  `examples/external-consumer`. A changed file in one of them gets that
+  `examples/external-consumer`, `kafka`, and `connect`. A changed file in one of them gets that
   module's own `go -C <dir> test ./...` and `go -C <dir> vet ./...`. A new
   nested module outside that convention is mapped as root-module code.
   `PlanForModules(changedFiles, repo.Modules)` closes this gap: it takes the
   modules `discovery.Discover` found from `go.mod` files on disk and maps
   each file to its innermost enclosing module, wherever it lives.
-  `modulex agent verify` uses `PlanForModules`; the MCP
-  `recommend_verification` tool, which has no repository root, still uses
-  `PlanFor`.
+  `modulex agent verify` uses `PlanForModules`, and `mcpserver`'s
+  `recommend_verification` tool uses `PlanForModules` when `root` is
+  provided (falling back to `PlanFor` when `root` is omitted).
 - The `examples/` rule identifies "the specific example's own tests" by
   taking the first path segment after `examples/`; it does not cross-check
   that segment against `discovery.Repository.CompositionRoots`.
