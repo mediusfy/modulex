@@ -233,6 +233,7 @@ func newServerErrorMapper(mapping ErrorMapping, opts []ServerErrorInterceptorOpt
 // status.Code(TranslateError(err)) always reported codes.Unknown and any
 // status Details on the original error were unreachable from the result.
 type translatedError struct {
+	err      error
 	st       *status.Status
 	sentinel error
 }
@@ -247,11 +248,10 @@ func (e *translatedError) GRPCStatus() *status.Status {
 	return e.st
 }
 
-// Unwrap exposes the matched sentinel error so errors.Is(err,
-// grpc.ErrNotFound) (etc.) and errors.As keep working on the translated
-// error, matching this package's documented contract.
-func (e *translatedError) Unwrap() error {
-	return e.sentinel
+// Unwrap exposes both the underlying gRPC error and the matched sentinel error
+// so errors.Is and errors.As keep working for both on the translated error.
+func (e *translatedError) Unwrap() []error {
+	return []error{e.err, e.sentinel}
 }
 
 // TranslateError converts an error returned by a gRPC client call into one of
@@ -281,6 +281,10 @@ func TranslateError(err error) error {
 	if err == nil {
 		return nil
 	}
+	var te *translatedError
+	if errors.As(err, &te) {
+		return err
+	}
 	st, ok := status.FromError(err)
 	if !ok {
 		return err
@@ -292,7 +296,7 @@ func TranslateError(err error) error {
 	if !known {
 		sentinel = ErrInternal
 	}
-	return &translatedError{st: st, sentinel: sentinel}
+	return &translatedError{err: err, st: st, sentinel: sentinel}
 }
 
 // UnaryClientErrorInterceptor applies TranslateError to the error returned by

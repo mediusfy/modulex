@@ -2,8 +2,9 @@ package modulex
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -93,28 +94,15 @@ func (m *Manager) ExportDAG() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	names := make([]string, 0, len(m.modules))
-	for name := range m.modules {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(m.modules))
 
 	// Collect each module's sorted dependency names (dangling ones too)
 	// first, so mermaidNodeIDs sees every name before any line is written.
 	allDeps := make(map[string][]string, len(names))
 	idInputs := append([]string(nil), names...)
 	for _, name := range names {
-		deps := append([]string(nil), m.modules[name].DependsOn()...)
-		sort.Strings(deps)
-		var trimmed []string
-		for _, dep := range deps {
-			depName := strings.TrimSpace(dep)
-			if depName == "" {
-				continue
-			}
-			trimmed = append(trimmed, depName)
-			idInputs = append(idInputs, depName)
-		}
+		trimmed := normalizedDependsOn(m.modules[name])
+		idInputs = append(idInputs, trimmed...)
 		allDeps[name] = trimmed
 	}
 	ids := mermaidNodeIDs(idInputs)

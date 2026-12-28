@@ -19,7 +19,7 @@ import (
 
 // errInvalidRef is returned when a git ref argument is empty or starts with
 // '-', which would be misinterpreted by git as a command-line option.
-var errInvalidRef = fmt.Errorf("git ref must not be empty or start with '-'")
+const errInvalidRef apperrors.Error = "git ref must not be empty or start with '-'"
 
 // validateRef returns errInvalidRef if ref is empty or starts with a '-'
 // character, preventing a malicious or malformed ref from being parsed by git

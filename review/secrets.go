@@ -17,17 +17,6 @@ import (
 // truncation discipline for the same reason.
 const maxSecretFindings = 20
 
-// hunkHeaderPattern extracts the old-side line count and the new-side
-// starting line and count from a unified diff hunk header, e.g.
-// "@@ -10,0 +11,2 @@ func foo() {" captures oldCount="0", newStart="11",
-// newCount="2" (a count form with no explicit ",N" defaults to 1, per the
-// unified diff format). Any trailing function-context text (added by git,
-// not requested here) is ignored. addedLines uses the old+new counts to
-// consume exactly a hunk's body by position rather than by re-matching
-// each body line's own prefix (see addedLines' doc comment for why that
-// distinction matters).
-var hunkHeaderPattern = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
-
 // strictGenericSecretPattern is this package's own, source-code-tuned
 // variant of provenance's genericAssignmentPattern (the key/token/password/
 // secret catch-all excluded from provenance.RedactHighConfidenceSecrets —
@@ -273,18 +262,18 @@ func addedLines(diff string) []addedLine {
 // body length (b+d, with omitted counts defaulting to 1) and the new-side
 // start line c. ok is false when line is not a well-formed hunk header.
 func parseHunkHeader(line string) (bodyLen, newStart int, ok bool) {
-	m := hunkHeaderPattern.FindStringSubmatch(line)
+	m := fullHunkHeaderPattern.FindStringSubmatch(line)
 	if m == nil {
 		return 0, 0, false
 	}
 	oldCount := 1
-	if m[1] != "" {
-		oldCount, _ = strconv.Atoi(m[1])
+	if m[2] != "" {
+		oldCount, _ = strconv.Atoi(m[2])
 	}
-	newStart, _ = strconv.Atoi(m[2])
+	newStart, _ = strconv.Atoi(m[3])
 	newCount := 1
-	if m[3] != "" {
-		newCount, _ = strconv.Atoi(m[3])
+	if m[4] != "" {
+		newCount, _ = strconv.Atoi(m[4])
 	}
 	return oldCount + newCount, newStart, true
 }

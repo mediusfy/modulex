@@ -12,10 +12,12 @@ package modulex_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -213,4 +215,300 @@ func TestEndToEnd_FullStackLifecycle(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, tt.run)
 	}
+}
+
+type e2eDepModule struct {
+	modulex.BaseModule
+	name    string
+	deps    []string
+	initFn  func(context.Context, modulex.Registry) error
+	startFn func(context.Context) error
+	stopFn  func(context.Context) error
+	stopped *atomic.Int32
+}
+
+func (m *e2eDepModule) Name() string        { return m.name }
+func (m *e2eDepModule) DependsOn() []string { return m.deps }
+func (m *e2eDepModule) Init(ctx context.Context, reg modulex.Registry) error {
+	if m.initFn != nil {
+		return m.initFn(ctx, reg)
+	}
+	return m.BaseModule.Init(ctx, reg)
+}
+func (m *e2eDepModule) Start(ctx context.Context) error {
+	if m.startFn != nil {
+		return m.startFn(ctx)
+	}
+	return m.BaseModule.Start(ctx)
+}
+func (m *e2eDepModule) Stop(ctx context.Context) error {
+	if m.stopped != nil {
+		m.stopped.Add(1)
+	}
+	if m.stopFn != nil {
+		return m.stopFn(ctx)
+	}
+	return m.BaseModule.Stop(ctx)
+}
+
+func TestEndToEnd_DiagnosticsConfigAndTaskSupervision(t *testing.T) {
+	type appCfg struct {
+		Port int
+	}
+	var taskErrCalls atomic.Int32
+	mgr, err := modulex.NewManager(
+		modulex.WithTypedConfig(appCfg{Port: 9090}),
+		modulex.WithPanicPolicy(modulex.PanicPolicyLog),
+		modulex.WithTaskErrorHandler(func(_ context.Context, _ string, _ error) {
+			taskErrCalls.Add(1)
+		}),
+	)
+	require.NoError(t, err)
+	require.NotNil(t, mgr.Logger())
+
+	// Exercise default noopEventBus and noopTracer paths.
+	ctx := context.Background()
+	require.NoError(t, mgr.EventBus().Publish(ctx, "noop.topic", []byte("hi")))
+	require.NoError(t, mgr.EventBus().Subscribe(ctx, "noop.topic", func(context.Context, []byte) error { return nil }))
+
+	// Exercise typed config + wire key.
+	var cfg appCfg
+	require.NoError(t, mgr.GetConfig(&cfg))
+	assert.Equal(t, 9090, cfg.Port)
+	var wrongTarget int
+	require.ErrorIs(t, mgr.GetConfig(&wrongTarget), modulex.ErrConfigTypeMismatch)
+
+	key := modulex.NewKey[string]("greeting")
+	assert.Equal(t, "greeting", key.Name())
+	require.NoError(t, modulex.Provide(mgr, key, "hello"))
+	gotVal, err := modulex.Resolve(mgr, key)
+	require.NoError(t, err)
+	assert.Equal(t, "hello", gotVal)
+
+	// Exercise multi-module DAG, BaseModule, StartFunc, ExportDAG, Diagnostics, ModuleContract.
+	var starterRan atomic.Bool
+	modA := &e2eDepModule{name: "alpha [core]"}
+	modB := modulex.StartFunc("beta", func(context.Context) error {
+		starterRan.Store(true)
+		return nil
+	}, " alpha [core] ")
+	baseMod := modulex.BaseModule{ModuleName: "base"}
+	assert.Equal(t, "base", baseMod.Name())
+	assert.Nil(t, baseMod.DependsOn())
+	require.NoError(t, baseMod.Init(ctx, mgr))
+	require.NoError(t, baseMod.Start(ctx))
+	require.NoError(t, baseMod.Stop(ctx))
+
+	require.NoError(t, mgr.RegisterModule(modA))
+	require.NoError(t, mgr.RegisterModule(modB))
+	require.NoError(t, mgr.RegisterHealthCheck("db", func(context.Context) error { return nil }))
+	require.NoError(t, mgr.RegisterReadinessCheck("cache", func(context.Context) error { return nil }))
+
+	dag := mgr.ExportDAG()
+	assert.Contains(t, dag, "graph TD")
+	contract := mgr.ModuleContract()
+	assert.Len(t, contract.Modules, 2)
+
+	require.NoError(t, mgr.InitModules(ctx))
+	require.NoError(t, mgr.StartModules(ctx))
+	assert.True(t, starterRan.Load())
+
+	// Exercise supervised task failure + panic recovery + TaskHandle methods.
+	failHandle, err := mgr.Go(ctx, "failing-task", func(context.Context) error {
+		return errors.New("boom")
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "failing-task", failHandle.Name())
+	require.Error(t, failHandle.Wait())
+	assert.True(t, failHandle.Done())
+	assert.Error(t, failHandle.Err())
+
+	panicHandle, err := mgr.Go(ctx, "panicking-task", func(context.Context) error {
+		panic("kaboom")
+	})
+	require.NoError(t, err)
+	require.ErrorIs(t, panicHandle.Wait(), modulex.ErrTaskPanic)
+
+	// Zero-value TaskHandle Wait returns ErrTaskHandleNotStarted.
+	var zeroHandle modulex.TaskHandle
+	assert.ErrorIs(t, zeroHandle.Wait(), modulex.ErrTaskHandleNotStarted)
+
+	// Diagnostics snapshot while a task is in-flight, plus empty/self-dependency & String checks.
+	inFlightStarted := make(chan struct{})
+	inFlightRelease := make(chan struct{})
+	inFlightHandle, err := mgr.Go(ctx, "in-flight-task", func(ctx context.Context) error {
+		close(inFlightStarted)
+		select {
+		case <-inFlightRelease:
+			return nil
+		case <-ctx.Done():
+			return errors.Join(ctx.Err(), fmt.Errorf("wrapped: %w", ctx.Err()))
+		}
+	})
+	require.NoError(t, err)
+	<-inFlightStarted
+
+	diag := mgr.Diagnostics()
+	assert.Equal(t, modulex.StateRunning.String(), diag.State)
+	assert.NotEmpty(t, diag.Services)
+	assert.NotEmpty(t, diag.Tasks)
+	assert.NotEmpty(t, diag.HealthChecks)
+	assert.NotEmpty(t, diag.ReadinessChecks)
+	close(inFlightRelease)
+	require.NoError(t, inFlightHandle.Wait())
+
+	// Enum String & DurableSubscribeOption coverage.
+	for _, st := range []modulex.LifecycleState{
+		modulex.StateConfiguring,
+		modulex.StateInitializing,
+		modulex.StateInitialized,
+		modulex.StateStarting,
+		modulex.StateRunning,
+		modulex.StateStopping,
+		modulex.StateStopped,
+		modulex.LifecycleState(99),
+	} {
+		assert.NotEmpty(t, st.String())
+	}
+	assert.Equal(t, "ack", modulex.Ack.String())
+	assert.Equal(t, "nack", modulex.Nack.String())
+	assert.Equal(t, "dead_letter", modulex.DeadLetter.String())
+	assert.Equal(t, "unknown", modulex.AckDecision(99).String())
+	assert.Equal(t, "replay_all", modulex.ReplayAll.String())
+	assert.Equal(t, "replay_new", modulex.ReplayNew.String())
+	assert.Equal(t, "unknown", modulex.ReplayPolicy(99).String())
+	var dOpts modulex.DurableSubscribeOptions
+	modulex.WithConsumerName("e2e-consumer")(&dOpts)
+	modulex.WithReplayPolicy(modulex.ReplayAll)(&dOpts)
+
+	// Exercise a task cancelled by StopModules returning joined/wrapped context.Canceled (onlyCanceled).
+	cancelStarted := make(chan struct{})
+	_, err = mgr.Go(ctx, "cancel-on-stop-task", func(ctx context.Context) error {
+		close(cancelStarted)
+		<-ctx.Done()
+		return errors.Join(ctx.Err(), fmt.Errorf("wrapped: %w", ctx.Err()))
+	})
+	require.NoError(t, err)
+	<-cancelStarted
+
+	// StopModules collects task errors and closes noopEventBus.
+	stopErr := mgr.StopModules(ctx)
+	require.Error(t, stopErr)
+	assert.Equal(t, modulex.StateStopped, mgr.State())
+	assert.GreaterOrEqual(t, taskErrCalls.Load(), int32(2))
+	// Idempotent second StopModules returns nil.
+	require.NoError(t, mgr.StopModules(ctx))
+}
+
+func TestEndToEnd_LifecycleErrorsAndValidation(t *testing.T) {
+	ctx := context.Background()
+
+	// Invalid panic policy rejected.
+	_, err := modulex.NewManager(modulex.WithPanicPolicy(modulex.PanicPolicy(99)))
+	require.ErrorIs(t, err, modulex.ErrInvalidPanicPolicy)
+
+	// No config loader returns ErrNoConfigLoader.
+	mgr, err := modulex.NewManager()
+	require.NoError(t, err)
+	require.ErrorIs(t, mgr.GetConfig(&struct{}{}), modulex.ErrNoConfigLoader)
+
+	// Registration validation errors.
+	require.ErrorIs(t, mgr.RegisterModule(nil), modulex.ErrModuleNil)
+	require.ErrorIs(t, mgr.RegisterModule(&e2eDepModule{name: " "}), modulex.ErrInvalidModuleName)
+	require.ErrorIs(t, mgr.RegisterService(" ", "v"), modulex.ErrInvalidServiceName)
+	require.ErrorIs(t, mgr.RegisterService("nil-svc", (*int)(nil)), modulex.ErrServiceNil)
+	require.ErrorIs(t, mgr.RegisterService("ok", "v"), nil)
+	require.ErrorIs(t, mgr.RegisterService("ok", "v2"), modulex.ErrDuplicateService)
+	_, err = mgr.ResolveService("missing")
+	require.ErrorIs(t, err, modulex.ErrServiceNotFound)
+
+	intKey := modulex.NewKey[int]("ok")
+	_, err = modulex.Resolve(mgr, intKey)
+	require.ErrorIs(t, err, modulex.ErrServiceTypeMismatch)
+	emptyKey := modulex.NewKey[string]("")
+	require.ErrorIs(t, modulex.Provide(mgr, emptyKey, "x"), modulex.ErrInvalidServiceName)
+	_, err = modulex.Resolve(mgr, emptyKey)
+	require.ErrorIs(t, err, modulex.ErrInvalidServiceName)
+
+	require.ErrorIs(t, mgr.RegisterHealthCheck(" ", func(context.Context) error { return nil }), modulex.ErrInvalidHealthCheckName)
+	require.ErrorIs(t, mgr.RegisterHealthCheck("h", nil), modulex.ErrHealthCheckNil)
+	require.NoError(t, mgr.RegisterHealthCheck("h", func(context.Context) error { return nil }))
+	require.ErrorIs(t, mgr.RegisterHealthCheck("h", func(context.Context) error { return nil }), modulex.ErrDuplicateHealthCheck)
+
+	require.ErrorIs(t, mgr.RegisterReadinessCheck(" ", func(context.Context) error { return nil }), modulex.ErrInvalidReadinessCheckName)
+	require.ErrorIs(t, mgr.RegisterReadinessCheck("r", nil), modulex.ErrReadinessCheckNil)
+	require.NoError(t, mgr.RegisterReadinessCheck("r", func(context.Context) error { return nil }))
+	require.ErrorIs(t, mgr.RegisterReadinessCheck("r", func(context.Context) error { return nil }), modulex.ErrDuplicateReadinessCheck)
+
+	// Duplicate module and missing dependency errors.
+	dupMgr, err := modulex.NewManager()
+	require.NoError(t, err)
+	require.NoError(t, dupMgr.RegisterModule(&e2eDepModule{name: "dup"}))
+	require.ErrorIs(t, dupMgr.RegisterModule(&e2eDepModule{name: "dup"}), modulex.ErrDuplicateModule)
+	require.NoError(t, dupMgr.RegisterModule(&e2eDepModule{name: "needs-missing", deps: []string{"missing"}}))
+	require.ErrorIs(t, dupMgr.InitModules(ctx), modulex.ErrDependencyNotFound)
+
+	// Task validation errors.
+	_, err = mgr.Go(ctx, " ", func(context.Context) error { return nil })
+	require.ErrorIs(t, err, modulex.ErrInvalidTaskName)
+	_, err = mgr.Go(ctx, "nil-fn", nil)
+	require.ErrorIs(t, err, modulex.ErrTaskFuncNil)
+
+	// Wrong lifecycle state transitions.
+	require.ErrorIs(t, mgr.StartModules(ctx), modulex.ErrInvalidLifecycleState)
+
+	// Cycle, self-dependency, and empty dependency detection.
+	cycleMgr, err := modulex.NewManager()
+	require.NoError(t, err)
+	require.NoError(t, cycleMgr.RegisterModule(&e2eDepModule{name: "a", deps: []string{"b"}}))
+	require.NoError(t, cycleMgr.RegisterModule(&e2eDepModule{name: "b", deps: []string{"a"}}))
+	require.ErrorIs(t, cycleMgr.InitModules(ctx), modulex.ErrCircularDependency)
+
+	selfMgr, err := modulex.NewManager()
+	require.NoError(t, err)
+	require.NoError(t, selfMgr.RegisterModule(&e2eDepModule{name: "self", deps: []string{"self"}}))
+	require.ErrorIs(t, selfMgr.InitModules(ctx), modulex.ErrSelfDependency)
+
+	emptyDepMgr, err := modulex.NewManager()
+	require.NoError(t, err)
+	require.NoError(t, emptyDepMgr.RegisterModule(&e2eDepModule{name: "empty", deps: []string{""}}))
+	require.ErrorIs(t, emptyDepMgr.InitModules(ctx), modulex.ErrInvalidDependencyName)
+
+	// Init failure rolls back previously initialized modules.
+	var rolledBack atomic.Int32
+	initFailMgr, err := modulex.NewManager()
+	require.NoError(t, err)
+	require.NoError(t, initFailMgr.RegisterModule(&e2eDepModule{name: "first", stopped: &rolledBack}))
+	require.NoError(t, initFailMgr.RegisterModule(&e2eDepModule{
+		name: "second",
+		deps: []string{"first"},
+		initFn: func(context.Context, modulex.Registry) error {
+			return errors.New("init boom")
+		},
+	}))
+	require.Error(t, initFailMgr.InitModules(ctx))
+	assert.Equal(t, int32(1), rolledBack.Load())
+	assert.Equal(t, modulex.StateStopped, initFailMgr.State())
+
+	// Start failure rolls back all initialized modules (including Stop errors).
+	var startRolledBack atomic.Int32
+	startFailMgr, err := modulex.NewManager()
+	require.NoError(t, err)
+	require.NoError(t, startFailMgr.RegisterModule(&e2eDepModule{
+		name:    "first",
+		stopped: &startRolledBack,
+		stopFn:  func(context.Context) error { return errors.New("stop boom") },
+	}))
+	require.NoError(t, startFailMgr.RegisterModule(&e2eDepModule{
+		name:    "second",
+		deps:    []string{"first"},
+		stopped: &startRolledBack,
+		startFn: func(context.Context) error { return errors.New("start boom") },
+	}))
+	require.NoError(t, startFailMgr.InitModules(ctx))
+	err = startFailMgr.StartModules(ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "stop boom")
+	assert.Equal(t, int32(2), startRolledBack.Load())
+	assert.Equal(t, modulex.StateStopped, startFailMgr.State())
 }

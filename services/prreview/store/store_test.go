@@ -356,6 +356,27 @@ func TestMemoryDedup(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "expired dedup entries are pruned on Seen",
+			run: func(t *testing.T, mem *Memory) {
+				ctx := context.Background()
+				t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+				now := t0
+				mem.Now = func() time.Time { return now }
+				_, _ = mem.Seen(ctx, "old-1", time.Minute)
+				_, _ = mem.Seen(ctx, "old-2", time.Minute)
+				now = t0.Add(2 * time.Minute)
+				_, _ = mem.Seen(ctx, "fresh", time.Minute)
+				mem.mu.Lock()
+				_, hasOld1 := mem.dedup["old-1"]
+				_, hasOld2 := mem.dedup["old-2"]
+				_, hasFresh := mem.dedup["fresh"]
+				mem.mu.Unlock()
+				if hasOld1 || hasOld2 || !hasFresh {
+					t.Fatalf("expected old entries pruned and fresh retained; old1=%v old2=%v fresh=%v", hasOld1, hasOld2, hasFresh)
+				}
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

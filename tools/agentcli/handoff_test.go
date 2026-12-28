@@ -17,7 +17,7 @@ import (
 func stubDiscovery(t *testing.T, root string) {
 	t.Helper()
 	prev := discoverRepo
-	discoverRepo = func(string) (discovery.Repository, error) {
+	discoverRepo = func(context.Context, string) (discovery.Repository, error) {
 		return discovery.Repository{Root: root, IsGitRepo: true}, nil
 	}
 	t.Cleanup(func() { discoverRepo = prev })

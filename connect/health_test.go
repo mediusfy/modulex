@@ -201,3 +201,29 @@ func TestHealthWatchStopEndsCallbacks(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	assert.Equal(t, after, calls.Load(), "onChange must not run after stop returns")
 }
+
+func TestHealthWatchCancelContextStopsCallbacks(t *testing.T) {
+	svc := modulexconnect.NewHealthService(&fakeChecker{}, modulexconnect.WithWatchInterval(time.Millisecond))
+	ctx, cancel := context.WithCancel(t.Context())
+	var calls atomic.Int64
+	called := make(chan struct{}, 1)
+
+	stop, err := svc.Watch(ctx, &grpchealth.CheckRequest{}, func() {
+		calls.Add(1)
+		select {
+		case called <- struct{}{}:
+		default:
+		}
+	})
+	require.NoError(t, err)
+	defer stop()
+
+	<-called
+	cancel()
+	// Give the goroutine a brief moment to observe ctx.Done(), then verify
+	// callbacks have stopped even before stop() is called.
+	time.Sleep(5 * time.Millisecond)
+	after := calls.Load()
+	time.Sleep(20 * time.Millisecond)
+	assert.Equal(t, after, calls.Load(), "onChange must not keep running after ctx is cancelled")
+}

@@ -1,6 +1,10 @@
 package patchapply
 
-import "github.com/mediusfy/modulex/provenance"
+import (
+	"unicode/utf8"
+
+	"github.com/mediusfy/modulex/provenance"
+)
 
 // redactionMarker is the marker provenance.RedactSecrets substitutes for
 // matched secret-shaped values, retained here for tests that assert its
@@ -35,7 +39,11 @@ func previewContent(content []byte) string {
 	}
 	s, _ := provenance.RedactSecrets(string(content))
 	if len(s) > maxPreviewBytes {
-		s = s[:maxPreviewBytes] + "...(truncated)"
+		cut := maxPreviewBytes
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut] + "...(truncated)"
 	}
 	return s
 }

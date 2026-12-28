@@ -34,6 +34,7 @@ func TestBoundaryAnalysis(t *testing.T) {
 		{name: "allowed import graph", root: "allowed", pattern: "allowed/..."},
 		{name: "forbidden import graph", root: "forbidden", pattern: "forbidden/..."},
 		{name: "moda references modb table", root: "forbidden-db", dbschema: dbGlob, pattern: "forbidden-db/moda"},
+		{name: "trailing double star dbschema", root: "forbidden-db", dbschema: "*/**", pattern: "forbidden-db/moda"},
 		// modb owns the users table and has no cross-module references.
 		{name: "modb owns its table", root: "forbidden-db", dbschema: dbGlob, pattern: "forbidden-db/modb"},
 		{name: "allowed database self reference", root: "allowed-db", dbschema: dbGlob, pattern: "allowed-db/..."},

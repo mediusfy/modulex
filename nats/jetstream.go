@@ -16,6 +16,7 @@ import (
 	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/internal/busshutdown"
+	"github.com/mediusfy/modulex/internal/handlerpanic"
 	"github.com/mediusfy/modulex/internal/subscope"
 	"github.com/mediusfy/modulex/workerpool"
 )
@@ -895,18 +896,20 @@ func isTerminalFetchErrorMatch(err error) (matched bool, matchedVia string) {
 // tasks (see modulex.go): a durable consumer, whose entire purpose is
 // resilient message processing, should be at least as forgiving of a
 // panicking callback as the task supervisor already is.
-func (j *JetStreamEventBus) invokeDurableHandler(ctx context.Context, topic, consumerName string, handler modulex.DurableHandler, dm modulex.DurableMessage) (decision modulex.AckDecision) {
-	defer func() {
-		if r := recover(); r != nil {
-			j.logger.ErrorContext(ctx, "durable handler panicked, nacking for retry",
-				slog.String(logKeyTopic, topic),
-				slog.String(logKeyConsumer, consumerName),
-				slog.Any(logKeyPanic, r),
-			)
-			decision = modulex.Nack
-		}
-	}()
-	return handler(ctx, dm)
+func (j *JetStreamEventBus) invokeDurableHandler(ctx context.Context, topic, consumerName string, handler modulex.DurableHandler, dm modulex.DurableMessage) modulex.AckDecision {
+	decision := modulex.Nack
+	if err := handlerpanic.Recover(func() error {
+		decision = handler(ctx, dm)
+		return nil
+	}); err != nil {
+		j.logger.ErrorContext(ctx, "durable handler panicked, nacking for retry",
+			slog.String(logKeyTopic, topic),
+			slog.String(logKeyConsumer, consumerName),
+			slog.Any(logKeyError, err),
+		)
+		return modulex.Nack
+	}
+	return decision
 }
 
 // handleDurableMessage invokes handler for one delivered message and

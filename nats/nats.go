@@ -31,6 +31,7 @@ type EventBus struct {
 	conn    *nats.Conn
 	logger  *slog.Logger
 	subsMu  sync.Mutex
+	closing bool
 	closed  bool
 	subs    []*nats.Subscription
 	cancels []context.CancelFunc
@@ -156,7 +157,7 @@ func (n *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 
 	n.subsMu.Lock()
 	defer n.subsMu.Unlock()
-	if n.closed {
+	if n.closing || n.closed {
 		return fmt.Errorf("failed to subscribe to %s: %w", topic, modulex.ErrEventBusClosed)
 	}
 
@@ -164,14 +165,14 @@ func (n *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 	sub, err := n.conn.Subscribe(topic, func(msg *nats.Msg) {
 		// Every invocation of the handler is tracked via handlersWG,
 		// guarded by the same subsMu that Close takes before setting
-		// closed and starting its wait, so that: (1) a message delivered
-		// after Close has already set closed is dropped instead of
+		// closing and starting its wait, so that: (1) a message delivered
+		// after Close has already set closing is dropped instead of
 		// invoking the handler on what may be a torn-down subscription,
 		// and (2) any Add that does happen is guaranteed to happen before
-		// Close observes closed and calls handlersWG.Wait, satisfying
+		// Close observes closing and calls handlersWG.Wait, satisfying
 		// sync.WaitGroup's "Add before the relevant Wait" requirement.
 		n.subsMu.Lock()
-		if n.closed {
+		if n.closing || n.closed {
 			n.subsMu.Unlock()
 			return
 		}
@@ -202,7 +203,7 @@ func (n *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 	subscope.WarnIfBounded(ctx, n.logger, slog.String(logKeyTopic, topic))
 	stop := context.AfterFunc(ctx, func() {
 		n.subsMu.Lock()
-		closed := n.closed
+		closed := n.closing || n.closed
 		if !closed {
 			_ = sub.Unsubscribe()
 		}
@@ -278,13 +279,20 @@ func (n *EventBus) Close(ctx context.Context) error {
 		n.subsMu.Unlock()
 		return nil
 	}
-	n.closed = true
-	subs := append([]*nats.Subscription(nil), n.subs...)
-	cancels := append([]context.CancelFunc(nil), n.cancels...)
-	processors := append([]*workerpool.Processor(nil), n.processors...)
-	n.subs = nil
-	n.cancels = nil
-	n.processors = nil
+	var (
+		subs       []*nats.Subscription
+		cancels    []context.CancelFunc
+		processors []*workerpool.Processor
+	)
+	if !n.closing {
+		n.closing = true
+		subs = append([]*nats.Subscription(nil), n.subs...)
+		cancels = append([]context.CancelFunc(nil), n.cancels...)
+		processors = append([]*workerpool.Processor(nil), n.processors...)
+		n.subs = nil
+		n.cancels = nil
+		n.processors = nil
+	}
 	n.subsMu.Unlock()
 
 	for _, sub := range subs {
@@ -301,6 +309,11 @@ func (n *EventBus) Close(ctx context.Context) error {
 	// these return at once.
 	for _, p := range processors {
 		_ = p.Close(ctx)
+	}
+	if err == nil {
+		n.subsMu.Lock()
+		n.closed = true
+		n.subsMu.Unlock()
 	}
 	return err
 }

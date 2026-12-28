@@ -83,8 +83,8 @@ func Approve(root, action, resource, approvedBy string, ttl time.Duration) (appr
 // discoverRepo is the repository-discovery seam Review and Handoff use to
 // resolve the working tree's root and available tools. It is a package var so
 // tests can inject a fixture without a real filesystem/PATH scan; production
-// always uses discovery.Discover.
-var discoverRepo = discovery.Discover
+// always uses discovery.DiscoverContext.
+var discoverRepo = discovery.DiscoverContext
 
 // loadProtectedPaths reads modulex.agent.yaml as of baseRef — NOT the
 // working tree at root — via review.LoadProtectedPathsAtRef, and returns
@@ -111,7 +111,7 @@ func loadProtectedPaths(ctx context.Context, root, baseRef string) ([]string, er
 // the same by-construction guarantee the CLI and MCP adapters share,
 // applied within the CLI itself.
 func reviewRepo(ctx context.Context, root, baseRef, headRef string, allowNetwork bool) (discovery.Repository, []provenance.VerificationResult, error) {
-	repo, err := discoverRepo(root)
+	repo, err := discoverRepo(ctx, root)
 	if err != nil {
 		return discovery.Repository{}, nil, fmt.Errorf("discovering %q: %w", root, err)
 	}
@@ -249,7 +249,7 @@ func CheckGeneratedFiles(root string, c contract.Contract) ([]string, error) {
 // verify.Run with the discovered tool set, networked ones gated by
 // allowNetwork.
 func Verify(ctx context.Context, root, baseRef, headRef string, allowNetwork, full bool) ([]provenance.VerificationResult, error) {
-	repo, err := discoverRepo(root)
+	repo, err := discoverRepo(ctx, root)
 	if err != nil {
 		return nil, fmt.Errorf("discovering %q: %w", root, err)
 	}
@@ -305,7 +305,7 @@ type DoctorReport struct {
 // job is reporting what is wrong — so only discovery failure or an I/O
 // error other than absence returns a non-nil error.
 func Doctor(root string) (DoctorReport, error) {
-	repo, err := discoverRepo(root)
+	repo, err := discoverRepo(context.Background(), root)
 	if err != nil {
 		return DoctorReport{}, fmt.Errorf("discovering %q: %w", root, err)
 	}

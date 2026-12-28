@@ -11,6 +11,7 @@ import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
+import com.mediusfy.modulex.intellij.core.McpException
 import com.mediusfy.modulex.intellij.core.Plan
 import com.mediusfy.modulex.intellij.core.PlanCheckSpec
 import com.mediusfy.modulex.intellij.core.Tool
@@ -56,8 +57,9 @@ class ReviewDiffAction : ModulexAction() {
             ) ?: return
         service.baseRef = baseRef
         service.runBackground("Modulex: reviewing diff against $baseRef") {
+            val root = requireRoot(service)
             val args = JsonObject()
-            args.addProperty("root", service.root!!.path)
+            args.addProperty("root", root.path)
             args.addProperty("base_ref", baseRef)
             args.addProperty("head_ref", "HEAD")
             args.addProperty("allow_network", service.allowNetwork)
@@ -69,13 +71,17 @@ class ReviewDiffAction : ModulexAction() {
     }
 }
 
+private fun requireRoot(service: ModulexService): java.io.File =
+    service.root ?: throw McpException("Open a project folder before running Modulex.")
+
 private fun runChecks(service: ModulexService, title: String, checks: List<PlanCheckSpec>) {
     if (checks.isEmpty()) {
         service.notify("$title: nothing to run.", NotificationType.INFORMATION)
         return
     }
+    val root = requireRoot(service)
     val args = JsonObject()
-    args.addProperty("root", service.root!!.path)
+    args.addProperty("root", root.path)
     val checksJson = JsonArray()
     checks.forEach { checksJson.add(planCheckToCheckSpecIn(it)) }
     args.add("checks", checksJson)
@@ -101,7 +107,7 @@ private fun recommendPlan(service: ModulexService, changedFiles: List<String>): 
 class RunFocusedVerificationAction : ModulexAction() {
     override fun perform(project: Project, service: ModulexService) {
         service.runBackground("Modulex: focused verification") {
-            val files = service.changedFiles(service.root!!)
+            val files = service.changedFiles(requireRoot(service))
             if (files.isEmpty()) {
                 service.notify(
                     "Modulex: working tree is clean — no changed files to focus on.",
@@ -126,7 +132,7 @@ class DiscoverRepositoryAction : ModulexAction() {
     override fun perform(project: Project, service: ModulexService) {
         service.runBackground("Modulex: discovering repository") {
             val args = JsonObject()
-            args.addProperty("root", service.root!!.path)
+            args.addProperty("root", requireRoot(service).path)
             val result = service.client().callTool(Tool.DISCOVER_REPOSITORY, args)
             service.openDocument("modulex-repository.json", prettyGson.toJson(result.get("repository")))
         }
@@ -137,7 +143,7 @@ class ReadContractAction : ModulexAction() {
     override fun perform(project: Project, service: ModulexService) {
         service.runBackground("Modulex: reading contract") {
             val args = JsonObject()
-            args.addProperty("root", service.root!!.path)
+            args.addProperty("root", requireRoot(service).path)
             val result = service.client().callTool(Tool.READ_CONTRACT, args)
             if (result.get("present")?.asBoolean != true) {
                 service.notify(
@@ -171,7 +177,7 @@ class CreateHandoffAction : ModulexAction() {
             ) ?: return
         service.runBackground("Modulex: creating handoff envelope") {
             val args = JsonObject()
-            args.addProperty("root", service.root!!.path)
+            args.addProperty("root", requireRoot(service).path)
             args.addProperty("agent_name", agentName)
             args.add("verification", gson.toJsonTree(service.lastResults))
             val result = service.client().callTool(Tool.CREATE_HANDOFF, args)
