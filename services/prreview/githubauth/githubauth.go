@@ -349,6 +349,6 @@ func (c *RESTCommenter) do(ctx context.Context, method, url, token, commentBody 
 	if err != nil {
 		return nil, 0, err
 	}
-	respBody, status, _, err := doGitHubRequest(ctx, c.HTTP, method, url, token, bytes.NewReader(payload), "", maxGitHubBodyBytes)
+	respBody, status, _, err := doGitHubRequest(ctx, c.HTTP, method, url, token, bytes.NewReader(payload), "application/json", maxGitHubBodyBytes)
 	return respBody, status, err
 }

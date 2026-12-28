@@ -420,6 +420,9 @@ func ssrfSafeHTTPClient() *http.Client {
 		if err != nil {
 			return nil, err
 		}
+		if len(addrs) == 0 {
+			return nil, fmt.Errorf("%w: host %q resolved to no addresses", ErrDisallowedBaseURL, host)
+		}
 		for _, a := range addrs {
 			if isDisallowedSSRFTarget(a.IP) {
 				return nil, fmt.Errorf("%w: host %q resolved to disallowed address %s", ErrDisallowedBaseURL, host, a.IP)

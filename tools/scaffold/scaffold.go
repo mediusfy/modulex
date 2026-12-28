@@ -396,7 +396,7 @@ func parseModuleDirective(data []byte) (string, error) {
 			line = line[:idx]
 		}
 		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "module") {
+		if !strings.HasPrefix(line, "module ") && !strings.HasPrefix(line, "module\t") {
 			continue
 		}
 		rest := strings.TrimSpace(strings.TrimPrefix(line, "module"))
