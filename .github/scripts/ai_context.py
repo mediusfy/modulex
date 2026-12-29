@@ -198,8 +198,8 @@ def main(argv: list[str] | None = None) -> int:
     push.add_argument("--file", required=True)
     push.set_defaults(func=_cmd_from_push)
     args = parser.parse_args(argv)
-    args.func(args)
-    return 0
+    result = args.func(args)
+    return 0 if result is None else result
 
 
 if __name__ == "__main__":

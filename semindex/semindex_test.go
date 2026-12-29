@@ -66,20 +66,24 @@ func TestDiagnose_StaleRootIsMismatch(t *testing.T) {
 			}
 
 			d := Diagnose(worktree, indexDir, tt.indexName, DefaultMarkerReader())
-
-			if d.Status != StatusMismatch {
-				t.Fatalf("Status = %q, want %q (diagnosis: %+v)", d.Status, StatusMismatch, d)
-			}
-			if d.IndexRoot != staleRoot {
-				t.Errorf("IndexRoot = %q, want %q", d.IndexRoot, staleRoot)
-			}
-			if !strings.Contains(d.Remediation, staleRoot) {
-				t.Errorf("Remediation %q does not name the stale index root %q", d.Remediation, staleRoot)
-			}
-			if !strings.Contains(d.Remediation, worktree) {
-				t.Errorf("Remediation %q does not name the active worktree root %q", d.Remediation, worktree)
-			}
+			assertStaleRootDiagnosis(t, d, worktree, staleRoot)
 		})
+	}
+}
+
+func assertStaleRootDiagnosis(t *testing.T, d Diagnosis, worktree, staleRoot string) {
+	t.Helper()
+	if d.Status != StatusMismatch {
+		t.Fatalf("Status = %q, want %q (diagnosis: %+v)", d.Status, StatusMismatch, d)
+	}
+	if d.IndexRoot != staleRoot {
+		t.Errorf("IndexRoot = %q, want %q", d.IndexRoot, staleRoot)
+	}
+	if !strings.Contains(d.Remediation, staleRoot) {
+		t.Errorf("Remediation %q does not name the stale index root %q", d.Remediation, staleRoot)
+	}
+	if !strings.Contains(d.Remediation, worktree) {
+		t.Errorf("Remediation %q does not name the active worktree root %q", d.Remediation, worktree)
 	}
 }
 
