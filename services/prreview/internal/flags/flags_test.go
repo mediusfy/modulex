@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -34,6 +35,7 @@ func TestVariants(t *testing.T) {
 		{"trailing data", http.StatusOK, bulkAnswer + "!", nil, map[string]string{}},
 		{"two JSON values", http.StatusOK, bulkAnswer + bulkAnswer, nil, map[string]string{}},
 		{"trailing whitespace is fine", http.StatusOK, bulkAnswer + "\n ", []string{"second"}, map[string]string{"second": "control"}},
+		{"over the size limit", http.StatusOK, bulkAnswer + strings.Repeat(" ", maxBody) + "!", nil, map[string]string{}},
 		{"no flags", http.StatusOK, `{"flags":[]}`, nil, map[string]string{}},
 	}
 	for _, tt := range tests {

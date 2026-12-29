@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -26,7 +25,7 @@ const Product = "modulex"
 // errStatus marks a non-200 answer from flagd.
 const (
 	errStatus   apperrors.Error = "flagd answered a non-OK status"
-	errTrailing apperrors.Error = "flagd answer has trailing data"
+	errTooLarge apperrors.Error = "flagd answer exceeds the size limit"
 )
 
 const (
@@ -122,20 +121,23 @@ func (c *Client) evaluate(ctx context.Context, targetingKey string) ([]ofrepFlag
 		return nil, fmt.Errorf("calling flagd: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body := io.LimitReader(resp.Body, maxBody)
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, body) // drain so the connection can be reused
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody)) // drain so the connection can be reused
 		return nil, fmt.Errorf("%w: HTTP %d", errStatus, resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading flagd answer: %w", err)
+	}
+	if len(raw) > maxBody {
+		return nil, errTooLarge
 	}
 	var parsed struct {
 		Flags []ofrepFlag `json:"flags"`
 	}
-	dec := json.NewDecoder(body)
-	if err := dec.Decode(&parsed); err != nil {
+	// Unmarshal rejects anything after the first JSON value except whitespace.
+	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, fmt.Errorf("decoding flagd answer: %w", err)
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, errTrailing // more than one JSON value, or a body cut at maxBody
 	}
 	return parsed.Flags, nil
 }
