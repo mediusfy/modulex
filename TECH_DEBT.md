@@ -17,6 +17,14 @@ These were left out on purpose when the rest of the audit was fixed. Each needs 
 
 ## Resolved
 
+### Wave 6
+
+- **Remaining non-complexity SonarCloud findings**:
+  - Fixed `.github/scripts/ai_context.py` super-linear heading regex (`python:S8786`) and constant-return `_cmd_from_push` (`python:S3516` BLOCKER).
+  - Fixed `editors/vscode/src/` TypeScript findings (`extension.ts` unnecessary `async`, `mcpClient.ts` `readonly` + optional chaining, `render.ts` nested template literal).
+  - Sorted `apt-get install` packages alphanumerically in `services/prreview/Dockerfile` (`docker:S7018`).
+  - Renamed shadowed `real` identifiers in `approval/adversarial_repro_test.go` and `semindex/semindex_test.go` (`go:S978`), inlined `CheckToken` in `approval/adversarial_repro_test.go` (`go:S8193`), grouped consecutive parameters in `nats/jetstream_internal_test.go` and `modulex_test.go` (`go:S8209`), and documented the empty `main()` in `tools/modboundary/testdata/src/allowed/comproot/main.go` (`go:S1186`).
+
 ### Wave 5
 
 - **Production Go SonarCloud findings**:

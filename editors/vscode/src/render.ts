@@ -111,7 +111,8 @@ export function planText(title: string, checks: PlanCheckSpec[]): string {
     ]
       .filter(Boolean)
       .join("; ");
-    return `- ${c.Name} [${c.Category}]: ${c.Command}${extras ? `  (${extras})` : ""}`;
+    const suffix = extras ? `  (${extras})` : "";
+    return `- ${c.Name} [${c.Category}]: ${c.Command}${suffix}`;
   });
   return `${title} (${checks.length} checks)\n${lines.join("\n")}`;
 }

@@ -96,10 +96,10 @@ function disposeClient(): void {
   void pending?.then((c) => c.dispose()).catch(() => {});
 }
 
-async function withProgress<T>(
+function withProgress<T>(
   title: string,
   task: () => Promise<T>,
-): Promise<T> {
+): Thenable<T> {
   return vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,

@@ -92,7 +92,7 @@ func TestAdversarial_TokenGuessingDenied(t *testing.T) {
 			run: func(t *testing.T) {
 				b := approval.NewBroker()
 				scope := approval.Scope{Action: "release", Resource: "v1.2.0"}
-				real, err := b.Grant(scope, "human@example.com", time.Minute)
+				granted, err := b.Grant(scope, "human@example.com", time.Minute)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -100,11 +100,11 @@ func TestAdversarial_TokenGuessingDenied(t *testing.T) {
 				guesses := []string{
 					"",
 					"0000000000000000000000000000000000000000000000",
-					real.Token[:len(real.Token)-1] + "0",
-					real.TokenHash,
+					granted.Token[:len(granted.Token)-1] + "0",
+					granted.TokenHash,
 				}
 				for _, guess := range guesses {
-					if guess == real.Token {
+					if guess == granted.Token {
 						continue
 					}
 					if got := b.CheckToken(guess, scope); got != provenance.StatusApprovalRequired {
@@ -112,8 +112,8 @@ func TestAdversarial_TokenGuessingDenied(t *testing.T) {
 					}
 				}
 
-				if got := b.CheckToken(real.Token, scope); got != provenance.StatusPass {
-					t.Fatalf("real token denied: got %v, want Pass", got)
+				if b.CheckToken(granted.Token, scope) != provenance.StatusPass {
+					t.Fatalf("real token denied")
 				}
 			},
 		},

@@ -38,7 +38,7 @@ export class McpClient {
     number,
     { resolve: (v: unknown) => void; reject: (e: Error) => void }
   >();
-  private stderrTail: string[] = [];
+  private readonly stderrTail: string[] = [];
   private exited = false;
 
   private constructor(
@@ -140,7 +140,7 @@ export class McpClient {
   }
 
   private write(msg: object): void {
-    if (this.exited || !this.proc.stdin || !this.proc.stdin.writable) {
+    if (this.exited || !this.proc.stdin?.writable) {
       throw new McpError("modulex MCP server is not running");
     }
     this.proc.stdin.write(`${JSON.stringify(msg)}\n`);

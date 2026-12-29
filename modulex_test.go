@@ -2475,7 +2475,7 @@ func spawnNeverReturningTask(t *testing.T, manager *modulex.Manager) {
 // assertStopModulesTimedOutWithTaskError asserts the shape every StopModules
 // timeout test below expects: a joined error that both reports the context
 // deadline and preserves the named task's error.
-func assertStopModulesTimedOutWithTaskError(t *testing.T, err error, taskErr error, taskName string) {
+func assertStopModulesTimedOutWithTaskError(t *testing.T, err, taskErr error, taskName string) {
 	t.Helper()
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)

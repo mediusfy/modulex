@@ -7,4 +7,7 @@ import (
 
 // main is intentionally empty; this fixture only needs to compile so the
 // module boundary checker can analyze its imports.
-func main() {}
+func main() {
+	// Intentionally empty; this fixture only needs to compile so the
+	// module boundary checker can analyze its imports.
+}
