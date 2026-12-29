@@ -473,6 +473,18 @@ func runInspect(args []string) {
 	}
 }
 
+// splitFileList splits a comma-separated -files value, trimming spaces
+// around each entry and dropping empty ones, so "a.go, b.go," names two files.
+func splitFileList(list string) []string {
+	var out []string
+	for _, f := range strings.Split(list, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 func runPlan(args []string) {
 	fs := flag.NewFlagSet("modulex agent plan", flag.ExitOnError)
 	root := fs.String("root", ".", "repository root the plan is for")
@@ -483,7 +495,7 @@ func runPlan(args []string) {
 	}
 	intended := fs.Args()
 	if *files != "" {
-		intended = append(intended, strings.Split(*files, ",")...)
+		intended = append(intended, splitFileList(*files)...)
 	}
 	rec, err := agentcli.Plan(context.Background(), *root, *intent, intended)
 	if err != nil {
