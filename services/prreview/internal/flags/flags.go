@@ -48,7 +48,7 @@ type Client struct {
 // FromEnv builds a client from FLAGD_OFREP_URL and EXPERIMENT_FLAGS (comma
 // separated keys). It returns nil when FLAGD_OFREP_URL is unset: no flags.
 func FromEnv(log *slog.Logger) *Client {
-	base := strings.TrimRight(os.Getenv("FLAGD_OFREP_URL"), "/")
+	base := strings.TrimRight(strings.TrimSpace(os.Getenv("FLAGD_OFREP_URL")), "/")
 	if base == "" {
 		return nil
 	}

@@ -58,6 +58,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   files (`approval`, `semindex`, `nats`, `modulex_test.go`, `tools/modboundary`),
   and updated `TECH_DEBT.md`.
 
+### Fixed
+
+- `services/prreview`: `FLAGD_OFREP_URL` is trimmed of surrounding whitespace,
+  so a value from a secret or env file with a trailing newline no longer
+  breaks every flag lookup, and a whitespace-only value leaves flags off.
+
 ## [0.19.0] - 2026-12-29
 
 This release moves the `nats`, `rabbitmq`, `watermill` and `grpc` adapters

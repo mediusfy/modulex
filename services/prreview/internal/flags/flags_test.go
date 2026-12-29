@@ -90,6 +90,8 @@ func TestFromEnv(t *testing.T) {
 		{"unset url means no client", "", "a", true, "", nil},
 		{"trailing slash trimmed, keys split", "http://flagd:8016/", " a , ,b", false, "http://flagd:8016", []string{"a", "b"}},
 		{"no keys means every flag", "http://flagd:8016", "", false, "http://flagd:8016", nil},
+		{"surrounding whitespace trimmed", "  http://flagd:8016/ \n", "", false, "http://flagd:8016", nil},
+		{"whitespace-only url means no client", "   ", "a", true, "", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
