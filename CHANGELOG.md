@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `make check-scaffold`: generates feature modules with `tools/scaffold` and
+  requires them to pass the `modtest` harness and the `modboundary` analyzer
+  (which must also reject a planted cross-module import). Part of
+  `verify.FullGates`, `review.Checks`, the agent contract's full gates and
+  `make ci`.
+
+- `ModuleContractEntry.Provides` and `Resolves`: the services each module
+  registered and resolved during its `Init` or `Start`, omitted from JSON
+  when empty.
+
+- `Manager.DiagnosticsWithChecks` with `CheckDiagnosticsOptions`,
+  `CheckResult`, `DefaultCheckTimeout` and the `CheckStatus*` constants:
+  runs every health and readiness check and fills
+  `Diagnostics.HealthStatus` and `ReadinessStatus`; check error text is
+  redacted unless `IncludeErrors` is set.
+
+- `workerpool.Monitor` (`NewMonitor`, `Snapshot`, `Total`,
+  `ProcessorStats`) and `workerpool.Options.Name`/`Monitor`, so every
+  adapter's `SubscribeWithOptions`/`SubscribeDurableWithOptions` pool can
+  report its stats to one place. `workerpool.Stats` gains `QueueCapacity`
+  and JSON tags.
+
+- `modulex agent discover`, `modulex agent inspect` and `modulex agent plan`
+  (`agentcli.Discover`, `Inspect`, `Plan`), plus
+  `review.FirstProtectedMatch`.
+
 - Wired optional `modulex.Tracer` spans through `services/prreview/receiver`
   (`receiver.handle`) and `services/prreview/worker` (`worker.Handle`,
   `worker.reviewOnce`, `worker.runEngineAndAI`) using nil-safe
@@ -23,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tools/mcpserver`.
 
 ### Changed
+
+- `scripts/check-consumer-boundary.sh` allows the standard-library-only
+  `internal/checkrun` package that `DiagnosticsWithChecks` uses.
 
 - Resolved Wave 5 production Go SonarCloud findings by extracting helpers to
   reduce cognitive complexity (`nats`, `services/prreview/{ai,worker}`,
