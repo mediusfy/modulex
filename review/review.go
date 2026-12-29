@@ -42,6 +42,13 @@ var checks = []verify.CheckSpec{
 		RequiredTool: "go",
 	},
 	{
+		Name:         "check-scaffold",
+		Command:      "make check-scaffold",
+		Category:     provenance.VerificationBoundary,
+		Reason:       "generates feature modules with tools/scaffold and requires them to pass the modtest harness and the modboundary analyzer",
+		RequiredTool: "go",
+	},
+	{
 		Name:         "check-api-compat",
 		Command:      "make check-api-compat",
 		Category:     provenance.VerificationCompatibility,

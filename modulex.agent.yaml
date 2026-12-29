@@ -7,8 +7,9 @@
 # for contract's own schema tests (contract_test.go's
 # TestExampleContract_IsValid) and agentdocs' tests to load without a
 # cross-package relative path; contract_test.go's TestRootContract_MatchesExample
-# fails CI if the two ever drift apart, so edit this file and copy the change
-# into testdata, not the other way around.
+# fails CI if the two ever drift apart, so edit the root modulex.agent.yaml
+# and copy the change into contract/testdata/modulex.agent.example.yaml, not
+# the other way around.
 #
 # No secret VALUES appear anywhere below — only the NAMES of credentials
 # this repository's workflows need (required_credentials). See
@@ -138,6 +139,12 @@ verification:
     - name: check-module-boundary
       command: make check-module-boundary
       reason: runs the modboundary analyzer against examples/deployment to enforce feature-module boundaries
+      required_tool: go
+    - name: check-scaffold
+      command: make check-scaffold
+      reason: >-
+        generates feature modules with tools/scaffold and requires them to
+        pass the modtest harness and the modboundary analyzer
       required_tool: go
     - name: check-api-compat
       command: make check-api-compat

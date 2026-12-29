@@ -12,7 +12,7 @@ import (
 // client to NewServer() over an in-memory transport pair and exercises the
 // wire protocol end to end: tools/list, then a tools/call for
 // discover_repository — proving the server actually registers and serves
-// all six tools, not just that the underlying pure functions work in
+// all eight tools, not just that the underlying pure functions work in
 // isolation (see discover_test.go etc. for those).
 func TestServer_ListsAllToolsAndCallsDiscoverRepository(t *testing.T) {
 	tests := []struct {
@@ -48,6 +48,8 @@ func TestServer_ListsAllToolsAndCallsDiscoverRepository(t *testing.T) {
 			wantNames := map[string]bool{
 				"discover_repository":    false,
 				"read_contract":          false,
+				"inspect_repository":     false,
+				"plan_change":            false,
 				"recommend_verification": false,
 				"run_verification":       false,
 				"review_diff":            false,

@@ -19,23 +19,39 @@ type ModuleContract struct {
 	Modules []ModuleContractEntry `json:"modules"`
 }
 
-// ModuleContractEntry describes a single registered module and the sorted
-// names of the modules it declares as dependencies.
+// ModuleContractEntry describes a single registered module, the sorted
+// names of the modules it declares as dependencies, and the services it was
+// observed to provide and resolve.
+//
+// Provides and Resolves are observed, not declared: they list the service
+// names passed to RegisterService (Provides) and successfully looked up via
+// ResolveService (Resolves) while this module's Init or Start was running,
+// which also covers the typed Provide and Resolve helpers. They are empty
+// until InitModules has run, and they cannot see a lookup made later (for
+// example from a supervised task) or a dependency passed in by constructor
+// injection rather than through the registry. A call made by another
+// goroutine while this module's Init or Start is running is attributed to
+// this module too. Both are omitted from JSON when empty, so a contract
+// captured before InitModules is byte-identical to earlier versions.
 type ModuleContractEntry struct {
 	Name      string   `json:"name"`
 	DependsOn []string `json:"depends_on"`
+	Provides  []string `json:"provides,omitempty"`
+	Resolves  []string `json:"resolves,omitempty"`
 }
 
 // ModuleContract returns a deterministic, JSON-marshalable description of the
-// registered modules and their declared dependencies. Modules are sorted
-// alphabetically by name, and each module's DependsOn list is sorted
-// alphabetically as well, so that two calls against the same manager state
-// produce byte-identical JSON.
+// registered modules, their declared dependencies, and the services each was
+// observed to provide and resolve (see ModuleContractEntry). Modules are
+// sorted alphabetically by name, and each module's DependsOn, Provides, and
+// Resolves lists are sorted alphabetically as well, so that two calls
+// against the same manager state produce byte-identical JSON.
 func (m *Manager) ModuleContract() ModuleContract {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	names := slices.Sorted(maps.Keys(m.modules))
+	provides, resolves := m.serviceAttribution()
 
 	entries := make([]ModuleContractEntry, 0, len(names))
 	for _, name := range names {
@@ -43,7 +59,12 @@ func (m *Manager) ModuleContract() ModuleContract {
 		if deps == nil {
 			deps = []string{}
 		}
-		entries = append(entries, ModuleContractEntry{Name: name, DependsOn: deps})
+		entries = append(entries, ModuleContractEntry{
+			Name:      name,
+			DependsOn: deps,
+			Provides:  provides[name],
+			Resolves:  resolves[name],
+		})
 	}
 
 	return ModuleContract{Modules: entries}
@@ -98,6 +119,11 @@ type Diagnostics struct {
 	HealthChecks    []string         `json:"health_checks"`
 	ReadinessChecks []string         `json:"readiness_checks"`
 	Timings         LifecycleTimings `json:"timings,omitempty"`
+	// HealthStatus and ReadinessStatus are filled only by
+	// DiagnosticsWithChecks, which runs the checks; Diagnostics leaves them
+	// nil (omitted from JSON) because it never runs application code.
+	HealthStatus    []CheckResult `json:"health_status,omitempty"`
+	ReadinessStatus []CheckResult `json:"readiness_status,omitempty"`
 }
 
 // Diagnostics returns a snapshot of the manager's current state. See the

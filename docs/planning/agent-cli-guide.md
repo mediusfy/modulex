@@ -38,6 +38,9 @@ standalone deliberately (pure CI plumbing, no interactive audience).
 ## The agent subcommands
 
 ```
+modulex agent discover [-root <path>]
+modulex agent inspect [-root <path>]
+modulex agent plan [-root <path>] [-intent <text>] [-files a,b] [file ...]
 modulex agent generate [-root <path>] [-check]
 modulex agent approve -action <name> [-resource <name>] -approved-by <name> [-ttl <duration>] [-root <path>]
 modulex agent review -base <ref> [-head <ref>] [-root <path>] [-allow-network]
@@ -48,6 +51,9 @@ modulex doctor [-root <path>] [-json]
 
 | Subcommand | Domain function | What it does |
 |---|---|---|
+| `discover` | `agentcli.Discover` | Workflow step 1: prints what discovery finds (modules, composition roots, instruction files, Make targets, CI workflows, indexes, tools) as JSON, the same `discovery.Repository` the MCP `discover_repository` tool returns |
+| `inspect` | `agentplan.Inspect` (shared with MCP `inspect_repository`) | Workflow step 2: joins discovery with the contract (projects, boundaries, command classes, declared checks, protected/generated paths, required tools and those not on PATH) in one JSON report; exits 1 on a broken contract |
+| `plan` | `agentplan.Plan` (shared with MCP `plan_change`) | Workflow step 3: records a `PlanRecord` for the intended files before editing, without changing anything (see below) |
 | `generate` | `agentcli.LoadContract` + `agentcli.WriteGeneratedFiles` | Renders `AGENTS.md`/`CLAUDE.md` from `<root>/modulex.agent.yaml` |
 | `approve` | `agentcli.Approve` | Grants an approval a separately-running MCP server can see |
 | `review` | `agentcli.Review` | Runs the review checks over a `base...head` diff, prints JSON results, exits 1 on any failed check |
@@ -55,6 +61,28 @@ modulex doctor [-root <path>] [-json]
 | `verify` | `agentcli.Verify` | Plans the checks a diff recommends (`verify.PlanForModules`) and runs them with `run_verification`'s safety posture; `-full` adds the full gates. Exits 1 if any check failed, and also when no check actually executed (empty plan, or every check unavailable/skipped/approval-required) — a verify run in which nothing ran is not success |
 | `generate -check` | `agentcli.CheckGeneratedFiles` | Reports drift between checked-in AGENTS.md/CLAUDE.md and the contract, exit 1 on drift |
 | `doctor` (top-level) | `agentcli.Doctor` | One diagnosis: discovery, tool availability, contract state; exit 1 on a broken contract |
+
+## `plan`
+
+`modulex agent plan` takes the files an agent intends to touch (as
+arguments and/or `-files a,b`, relative to `-root`) and an optional
+`-intent`, and prints a `PlanRecord` (`schema_version` `1.0.0`):
+
+| Field | Contents |
+|---|---|
+| `files` | each intended file (cleaned, de-duplicated, sorted) with `exists`, its enclosing Go `module`, the contract `boundaries` covering it, and the `protected_by` / `generated_by` pattern it matches |
+| `affected_modules` | the Go modules (`.` for the root) the files belong to |
+| `boundaries` | per boundary: its enforcing `rule` and the intended files it covers |
+| `focused_checks`, `full_gates` | `verify.PlanForModules` for those files: a recommendation. `agent verify` plans again from the selected git diff rather than from this record, and runs the full gates only with `-full` |
+| `approvals` | one `protected_path` entry per file matching a protected path; the contract file itself is always protected. Matching is by path only, so a protected `CHANGELOG.md` or `go.mod` is listed even though the diff review later exempts additive `[Unreleased]` entries and non-retract `go.mod` edits |
+| `rollback` | `git` strategy (work in a separate worktree when the tree is dirty, `git restore` for edited files, remove new files, `git revert` once committed) or, outside git, the `patchapply` journal |
+
+An absolute path, one escaping the root (including through a symlink), or
+no file at all is a usage error (exit 2). A `modulex.agent.yaml` that is present but unparseable or
+invalid fails the plan (`agentplan.ErrInvalidContract`, exit 1) rather
+than producing a record with no boundaries or approvals; run `inspect` to
+see the contract error. `plan` only reads the repository; it never writes the
+record anywhere, so pipe it to a file if the handoff should carry it.
 
 ## `generate`
 

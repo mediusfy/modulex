@@ -171,7 +171,7 @@ type Plan struct {
 // fullGates is the fixed, complete list of this repository's required gates
 // before push or release, per AGENTS.md ("`make test-arch`, `make build`,
 // `make lint`, and `make test` must all pass locally before pushing") and
-// the boundary/compatibility/changelog scripts already wired into the
+// the boundary/scaffold/compatibility/changelog scripts already wired into the
 // Makefile. FullGates hands callers a copy, so nothing outside this
 // package can change it.
 var fullGates = []CheckSpec{
@@ -215,6 +215,13 @@ var fullGates = []CheckSpec{
 		Command:      "make check-module-boundary",
 		Category:     provenance.VerificationFull,
 		Reason:       "runs the modboundary analyzer against examples/deployment to enforce feature-module boundaries",
+		RequiredTool: "go",
+	},
+	{
+		Name:         "check-scaffold",
+		Command:      "make check-scaffold",
+		Category:     provenance.VerificationFull,
+		Reason:       "generates feature modules with tools/scaffold and requires them to pass the modtest harness and the modboundary analyzer",
 		RequiredTool: "go",
 	},
 	{

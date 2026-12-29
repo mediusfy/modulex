@@ -6,6 +6,8 @@
 export const TOOL = {
   discoverRepository: "discover_repository",
   readContract: "read_contract",
+  inspectRepository: "inspect_repository",
+  planChange: "plan_change",
   recommendVerification: "recommend_verification",
   runVerification: "run_verification",
   reviewDiff: "review_diff",

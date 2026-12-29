@@ -86,7 +86,7 @@ func (m *Manager) runPhase(
 			"modulex.module_name": mod.Name(),
 		})
 		modStart := time.Now()
-		runErr := runFn(modCtx, mod)
+		runErr := m.runAttributed(modCtx, mod, runFn)
 		timings[mod.Name()] = time.Since(modStart)
 		if runErr != nil {
 			modSpan.RecordError(runErr)

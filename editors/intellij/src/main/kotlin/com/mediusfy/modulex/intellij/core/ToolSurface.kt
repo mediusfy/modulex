@@ -12,6 +12,8 @@ import com.google.gson.annotations.SerializedName
 object Tool {
     const val DISCOVER_REPOSITORY = "discover_repository"
     const val READ_CONTRACT = "read_contract"
+    const val INSPECT_REPOSITORY = "inspect_repository"
+    const val PLAN_CHANGE = "plan_change"
     const val RECOMMEND_VERIFICATION = "recommend_verification"
     const val RUN_VERIFICATION = "run_verification"
     const val REVIEW_DIFF = "review_diff"

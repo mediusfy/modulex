@@ -16,7 +16,10 @@ go build -o /dev/null ./...
 
 # Allowlist of permitted non-stdlib packages (first path segment contains a dot).
 # Any other external or adapter package fails the boundary check by default.
-allowed='^github\.com/mediusfy/modulex(/apperrors|/examples/external-consumer)?$'
+# internal/checkrun (the health/readiness check runner behind
+# Manager.DiagnosticsWithChecks) is stdlib-only; any third-party package it
+# ever pulled in would itself show up below and fail this check.
+allowed='^github\.com/mediusfy/modulex(/apperrors|/internal/checkrun|/examples/external-consumer)?$'
 unexpected="$(go list -deps . | grep -E '^[^/]+\.[^/]+/' | grep -E -v "$allowed" || true)"
 if [[ -n "$unexpected" ]]; then
     echo "error: external-consumer example compiled in unexpected non-core dependencies:" >&2

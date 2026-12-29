@@ -55,6 +55,32 @@ if err != nil {
   it surfaces as a nil error from the returned `*modulex.TaskHandle`'s
   `Wait()`.
 
+## Diagnostics endpoint
+
+`DiagnosticsHandler(p httpx.DiagnosticsProvider, opts...)` serves
+`Manager.DiagnosticsWithChecks` as JSON: lifecycle state, the module
+contract (with each module's provided and resolved services), service
+names, supervised tasks, health and readiness status, and lifecycle
+timings. See the [diagnostics guide](../docs/planning/diagnostics-guide.md).
+
+```go
+pools := workerpool.NewMonitor() // also passed in each subscription's workerpool.Options
+
+internal := http.NewServeMux()
+internal.HandleFunc("/debug/modulex", httpx.DiagnosticsHandler(manager,
+    httpx.WithWorkerPools(pools),
+    httpx.WithDiagnosticsCheckTimeout(2*time.Second)))
+```
+
+- It always answers `200` (for a non-nil provider): it reports state and is
+  not a probe; use `HealthHandler`/`ReadinessHandler` for probes.
+- Every request runs every health and readiness check.
+- Check error text is redacted unless `WithDiagnosticsCheckErrors()` is set.
+- `WithWorkerPools(m)` adds `worker_pools`: one entry per subscription pool
+  registered with the `workerpool.Monitor`.
+- The body names modules, services and checks, so mount it on an internal
+  or authenticated listener.
+
 ## Why this exists
 
 Every HTTP-serving consumer of Modulex ends up hand-writing the same

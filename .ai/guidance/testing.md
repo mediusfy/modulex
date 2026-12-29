@@ -1,6 +1,6 @@
 # Testing
 
-The generated `AGENTS.md` lists the full gates (from `modulex.agent.yaml`): `make build`, `make lint`, `make test`, `make test-arch`, `make check-consumer-boundary`, `make check-module-boundary`, `make check-api-compat`, `make check-changelog`. This file says what each level covers and what "done" means.
+The generated `AGENTS.md` lists the full gates (from `modulex.agent.yaml`): `make build`, `make lint`, `make test`, `make test-arch`, `make check-consumer-boundary`, `make check-module-boundary`, `make check-scaffold`, `make check-api-compat`, `make check-changelog`. This file says what each level covers and what "done" means.
 
 ## Go tests
 
@@ -13,7 +13,7 @@ The generated `AGENTS.md` lists the full gates (from `modulex.agent.yaml`): `mak
 
 ## Static and boundary checks
 
-- `make lint` (golangci-lint), `make vuln` (govulncheck), `make check-consumer-boundary`, `make check-module-boundary` (the `tools/modboundary` analyzer; its own tests use `testdata/src/allowed*` and `forbidden*`), `make check-api-compat` (report only), `make check-changelog`.
+- `make lint` (golangci-lint), `make vuln` (govulncheck), `make check-consumer-boundary`, `make check-module-boundary` (the `tools/modboundary` analyzer; its own tests use `testdata/src/allowed*` and `forbidden*`), `make check-scaffold` (generates modules with `tools/scaffold` and runs `modtest` + `modboundary` on them), `make check-api-compat` (report only), `make check-changelog`.
 
 ## Editor plugins
 

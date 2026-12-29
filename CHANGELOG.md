@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `make check-scaffold`: generates feature modules with `tools/scaffold` and
+  requires them to pass the `modtest` harness and the `modboundary` analyzer
+  (which must also reject a planted cross-module import). Part of
+  `verify.FullGates`, `review.Checks`, the agent contract's full gates and
+  `make ci`.
+
+- `ModuleContractEntry.Provides` and `Resolves`: the services each module
+  registered and resolved during its `Init` or `Start`, omitted from JSON
+  when empty.
+
+- `Manager.DiagnosticsWithChecks` with `CheckDiagnosticsOptions`,
+  `CheckResult`, `DefaultCheckTimeout` and the `CheckStatus*` constants:
+  runs every health and readiness check and fills
+  `Diagnostics.HealthStatus` and `ReadinessStatus`; check error text is
+  redacted unless `IncludeErrors` is set.
+
+- `workerpool.Monitor` (`NewMonitor`, `Snapshot`, `Total`,
+  `ProcessorStats`) and `workerpool.Options.Name`/`Monitor`, so every
+  adapter's `SubscribeWithOptions`/`SubscribeDurableWithOptions` pool can
+  report its stats to one place. `workerpool.Stats` gains `QueueCapacity`
+  and JSON tags.
+
+- `modulex agent discover`, `modulex agent inspect` and `modulex agent plan`
+  (`agentcli.Discover`, `Inspect`, `Plan`), plus
+  `review.FirstProtectedMatch`.
+
+- `tools/mcpserver` `inspect_repository` and `plan_change` tools, backed by
+  the new root `agentplan` package that `modulex agent inspect`/`plan` also
+  use.
+
+- `httpx.DiagnosticsHandler` (`WithDiagnosticsCheckErrors`,
+  `WithDiagnosticsCheckTimeout`, `WithWorkerPools`, `WithDiagnosticsLogger`)
+  serves `DiagnosticsWithChecks` and worker pool stats as JSON.
+
+### Changed
+
+- `scripts/check-consumer-boundary.sh` allows the standard-library-only
+  `internal/checkrun` package that `DiagnosticsWithChecks` uses.
+
 ## [0.19.0] - 2026-12-29
 
 This release moves the `nats`, `rabbitmq`, `watermill` and `grpc` adapters

@@ -33,7 +33,7 @@ Run what is available and record versions and hit counts. Treat output as leads:
 
 | Tool | Command | Why |
 |---|---|---|
-| Baseline | `make build && make lint && make test-arch && make check-consumer-boundary && make check-module-boundary && make check-nested-modules` | The repo's own gates. |
+| Baseline | `make build && make lint && make test-arch && make check-consumer-boundary && make check-module-boundary && make check-scaffold && make check-nested-modules` | The repo's own gates. |
 | go vet, staticcheck | via `make lint` | Bugs and dead code. |
 | govulncheck | `make vuln` (networked) | Known vulnerabilities. |
 | API diff | `make check-api-compat` | Public API changes since the last tag. |

@@ -8,9 +8,11 @@ Watermill and RabbitMQ, and the explicitly concurrent JetStream mode
 (`nats.JetStreamEventBus.SubscribeDurableWithOptions`) have merged. Core
 NATS follows adapter rule 4 with `nats.EventBus.SubscribeWithOptions`, and
 RabbitMQ durable consumers have the same concurrent mode
-(`rabbitmq.EventBus.SubscribeDurableWithOptions`). Item 5
-(optional `ants/v2` adapter, gated on benchmark evidence) remains open
-follow-up work.
+(`rabbitmq.EventBus.SubscribeDurableWithOptions`).
+Item 6 also gained `workerpool.Monitor`, which collects every
+subscription pool's `Stats` in one place. Item 5 (optional `ants/v2`
+adapter) was evaluated against benchmarks on 2026-12-29 and is **not
+adopted**: see the addendum below.
 
 ## Context
 
@@ -163,3 +165,30 @@ that it is a meaningful bottleneck.
 - [ADR-0033: Durable Consumer JetStream](adr-0033-durable-consumer-jetstream.md)
 - Jira MOD-54: Split EventBus into explicit messaging capabilities
 - Jira MOD-35: Implement NATS JetStream durable consumer
+
+## Addendum (2026-12-29): `ants/v2` benchmark result, item 5 not adopted
+
+Item 5 allowed an `ants/v2` adapter only if benchmarks showed a material
+benefit. The comparison ran `workerpool.Processor` against
+`ants.NewPool` (v2.12.1) in a throwaway module outside the repository (so
+`ants` never entered any `go.mod`), on Go 1.27.5, 4 CPUs, `-benchtime=2s
+-count=3`, with each task decoding a small JSON payload (the realistic
+per-message unit of work):
+
+| Shape | Workers | `workerpool` | `ants` |
+|---|---|---|---|
+| Submit + wait, one at a time (ordered adapters) | 4 / 16 / 64 | 5.3-6.0 µs, 673 B, 11 allocs | 4.4-5.4 µs, 689 B, 13 allocs |
+| Burst of 1000, then wait for all (concurrent `SubscribeWithOptions`) | 4 | 2.01-2.14 ms | 2.45-2.49 ms |
+| | 16 | 1.69-1.80 ms | 1.80-1.85 ms |
+| | 64 | 1.54-1.65 ms | 1.65-1.73 ms |
+
+`ants` saves under 1 µs per sequential submit, which is noise next to any
+broker round-trip, and is equal or slower on the burst shape that the
+concurrent subscription modes actually use (about 20% slower at 4 workers);
+it allocates about 18% fewer bytes per burst. That is not a material
+benefit, and adopting it would cost a new dependency in every adapter
+module plus `ants`' own semantics (no per-task context, no bounded queue
+with ctx-aware backpressure, a different shutdown model) wrapped back into
+the `workerpool` contract. The standard-library processor stays the only
+implementation. Revisit only with a profile from a real workload that shows
+pool overhead, not handler or broker time, dominating.

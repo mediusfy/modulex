@@ -21,6 +21,8 @@ type ModuleContract struct {
 type ModuleContractEntry struct {
     Name      string   `json:"name"`
     DependsOn []string `json:"depends_on"`
+    Provides  []string `json:"provides,omitempty"`
+    Resolves  []string `json:"resolves,omitempty"`
 }
 
 func (m *Manager) ModuleContract() ModuleContract
@@ -46,6 +48,41 @@ if err != nil {
 }
 fmt.Println(string(b))
 // {"modules":[{"name":"billing","depends_on":["accounts"]},{"name":"accounts","depends_on":[]}]}
+```
+
+### Provided and resolved services
+
+`Provides` and `Resolves` answer "which module owns this service, and who
+depends on it through the registry?" They are **observed, not declared**:
+the manager records every service name passed to `RegisterService` and
+every name successfully looked up with `ResolveService` while a module's
+`Init` or `Start` is running, and attributes it to that module. The typed
+`Provide` and `Resolve` helpers go through the same two methods, so they are
+covered too.
+
+What this does and does not see:
+
+- Both lists are empty until `InitModules` has run, and both are omitted
+  from JSON when empty, so a contract captured before `InitModules` (or for
+  a module that never touches the registry) is byte-identical to the output
+  of earlier versions.
+- A service registered by the composition root before `InitModules` has no
+  providing module and appears in no `Provides` list (it still appears in
+  `Diagnostics.Services`).
+- A failed lookup (`ErrServiceNotFound`) is not a resolution.
+- Lookups made outside `Init`/`Start` (from a supervised task, an HTTP
+  handler, or the composition root) are not attributed.
+- Dependencies passed by constructor injection never touch the registry and
+  are invisible here; `DependsOn` remains the declared ordering edge.
+- Modules run one at a time, so attribution is by "which module is
+  running", not by goroutine: a registry call from another goroutine while a
+  module's `Init` or `Start` is running is attributed to that module.
+
+```json
+{"modules":[
+  {"name":"billing","depends_on":["storage"],"resolves":["config","store"]},
+  {"name":"storage","depends_on":[],"provides":["clock","store"],"resolves":["config"]}
+]}
 ```
 
 ## Diagnostics
@@ -129,6 +166,50 @@ finished task will not appear in `Tasks` at all — this mirrors the manager's
 existing behavior for `StopModules`, which is the single source of truth for
 already-collected task errors. A task that is still running appears with
 `Done: false` and an empty `Err`.
+
+### Health and readiness status: `DiagnosticsWithChecks`
+
+`Diagnostics` lists check **names** only, because it never runs application
+code. To include each check's current outcome, call
+`DiagnosticsWithChecks`, which returns the same snapshot with two extra
+fields filled in:
+
+```go
+type CheckResult struct {
+    Name       string        `json:"name"`
+    Status     string        `json:"status"` // pass, fail, timeout, panic, nil
+    DurationNs time.Duration `json:"duration_ns"`
+    Error      string        `json:"error,omitempty"`
+}
+
+type CheckDiagnosticsOptions struct {
+    Timeout       time.Duration // per check; zero means DefaultCheckTimeout (5s)
+    IncludeErrors bool
+}
+
+func (m *Manager) DiagnosticsWithChecks(ctx context.Context, opts CheckDiagnosticsOptions) Diagnostics
+```
+
+- `HealthStatus` and `ReadinessStatus` (JSON `health_status`,
+  `readiness_status`) hold one `CheckResult` per registered check, sorted
+  by name. Plain `Diagnostics` leaves them `nil`, so they are omitted from
+  its JSON.
+- Checks run concurrently, each bounded by `opts.Timeout` and `ctx`. A
+  check that returns a context error, or does not return in time, reports
+  `timeout`; a panicking check is recovered and reports `panic`; a `nil`
+  check function reports `nil`.
+- **Error text is redacted by default.** Check errors commonly wrap driver
+  errors with DSNs, hostnames, or SQL, so `Error` is empty unless
+  `IncludeErrors` is true. With the default, the snapshot keeps the
+  "safe to attach to a support ticket" guarantee above.
+- A check that ignores its context keeps running after its `timeout` result
+  is reported; an overlapping later call waits on that same run rather than
+  starting a second copy (the same behavior as `httpx`'s health handlers).
+
+To serve this over HTTP, `httpx.DiagnosticsHandler(manager, opts...)`
+writes `DiagnosticsWithChecks` as JSON, optionally with a
+`workerpool.Monitor`'s pool stats as `worker_pools` (see the
+[httpx README](../../httpx/README.md)).
 
 ### Example
 

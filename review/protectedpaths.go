@@ -549,3 +549,21 @@ func goModEditTouchesOnlyNonRetractLines(ctx context.Context, dir, baseRef, head
 			!rangeIntersectsAny(h.newStart, h.newCount, retractLineRanges(headContent))
 	})
 }
+
+// FirstProtectedMatch returns the first of patterns (contract.Contract
+// ProtectedPaths globs, matched as CheckProtectedPaths matches them) that
+// file matches, and whether any did. It looks only at the path, not at a
+// diff, so the CHANGELOG.md [Unreleased] and go.mod non-retract exceptions
+// CheckProtectedPaths applies to an actual change do not apply here: a
+// caller planning an edit learns that the path is protected, and the diff
+// review later decides whether the concrete edit is exempt. Malformed
+// patterns never match.
+func FirstProtectedMatch(patterns []string, file string) (string, bool) {
+	valid, _ := partitionGlobs(patterns)
+	for _, p := range valid {
+		if ok, err := matchProtectedPath(p, file); err == nil && ok {
+			return p, true
+		}
+	}
+	return "", false
+}

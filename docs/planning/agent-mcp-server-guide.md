@@ -48,12 +48,14 @@ nothing more. No tool here can call `Broker.Grant`; a grant can only be
 created by `modulex agent approve` (see the
 [Agent CLI Guide](agent-cli-guide.md)), a separate, human-run CLI process.
 
-## The six tools
+## The eight tools
 
 | Tool | Input | Output | Backing call |
 |---|---|---|---|
 | `discover_repository` | `root` | `repository` (`discovery.Repository`) | `discovery.Discover` |
 | `read_contract` | `root` | `present`, `contract`, `validation_errors` | read `<root>/modulex.agent.yaml` + `yaml.Unmarshal` + `contract.Contract.Validate` |
+| `inspect_repository` | `root` | `report` (`agentplan.InspectReport`) | `agentplan.Inspect` (also `modulex agent inspect`) |
+| `plan_change` | `root`, `intent`, `files` | `plan` (`agentplan.PlanRecord`) | `agentplan.Plan` (also `modulex agent plan`); reads only, writes nothing |
 | `recommend_verification` | `changed_files`, `root` (optional) | `plan` (`verify.Plan`) | `verify.PlanFor` (or `discovery.Discover` + `verify.PlanForModules` when `root` is set) |
 | `run_verification` | `root`, `checks`, `allow_network` | `results` (`[]provenance.VerificationResult`), `approval_status` (`map[string]provenance.Status`) | `discovery.Discover` (tools) + `verify.Run` + `approval.Broker.DryRunCheck` |
 | `review_diff` | `root`, `base_ref`, `head_ref`, `allow_network` | `results` (`[]provenance.VerificationResult`) | `discovery.Discover` (tools) + `review.Review` |
@@ -186,7 +188,12 @@ passing results from one into the next:
 1. `discover_repository{root: "."}` — read the module layout, available
    tools, and whether the tree is dirty.
 2. `read_contract{root: "."}` — check for repository-specific rules and
-   safe/mutating/destructive command classifications.
+   safe/mutating/destructive command classifications (or
+   `inspect_repository{root: "."}` for discovery and the contract joined in
+   one report).
+   Before editing, `plan_change{root: ".", files: [...]}` records the
+   affected modules, boundaries, approvals the change needs, and how to
+   roll it back.
 3. `recommend_verification{changed_files: ["verify/verify.go"]}` — get
    focused checks for what changed, plus the full gate list.
 4. `run_verification{root: ".", checks: <plan.focused_checks>}` — run them.

@@ -55,6 +55,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -97,6 +98,12 @@ func runAgent(args []string) {
 		os.Exit(2)
 	}
 	switch args[0] {
+	case "discover":
+		runDiscover(args[1:])
+	case "inspect":
+		runInspect(args[1:])
+	case "plan":
+		runPlan(args[1:])
 	case "generate":
 		runGenerate(args[1:])
 	case "approve":
@@ -117,6 +124,9 @@ func runAgent(args []string) {
 func usage() {
 	fmt.Fprintln(os.Stderr, "Usage: modulex <command> [flags]")
 	fmt.Fprintln(os.Stderr, "\nCommands:")
+	fmt.Fprintln(os.Stderr, "  agent discover    print what discovery finds in a repository as JSON")
+	fmt.Fprintln(os.Stderr, "  agent inspect     print the contract's rules, boundaries, checks and environment requirements as JSON")
+	fmt.Fprintln(os.Stderr, "  agent plan        record intended files, affected modules, checks, approvals and rollback as JSON")
 	fmt.Fprintln(os.Stderr, "  agent generate    render AGENTS.md/CLAUDE.md from modulex.agent.yaml")
 	fmt.Fprintln(os.Stderr, "  agent approve     grant an approval a separately-running MCP server can see")
 	fmt.Fprintln(os.Stderr, "  agent review      run the review checks over a diff and print the results as JSON")
@@ -422,4 +432,82 @@ func runApprove(args []string) {
 
 	fmt.Println("granted:", grant)
 	fmt.Println("token (sensitive — do not share or log this):", grant.Token)
+}
+
+func runDiscover(args []string) {
+	fs := flag.NewFlagSet("modulex agent discover", flag.ExitOnError)
+	root := fs.String("root", ".", "repository root to discover")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	repo, err := agentcli.Discover(context.Background(), *root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "modulex agent discover: %v\n", err)
+		os.Exit(1)
+	}
+	if err := printJSON(repo); err != nil {
+		fmt.Fprintf(os.Stderr, "modulex agent discover: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func runInspect(args []string) {
+	fs := flag.NewFlagSet("modulex agent inspect", flag.ExitOnError)
+	root := fs.String("root", ".", "repository root to inspect")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	rep, err := agentcli.Inspect(context.Background(), *root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "modulex agent inspect: %v\n", err)
+		os.Exit(1)
+	}
+	if err := printJSON(rep); err != nil {
+		fmt.Fprintf(os.Stderr, "modulex agent inspect: %v\n", err)
+		os.Exit(1)
+	}
+	// A broken contract is reported in the JSON and fails the command, so a
+	// script cannot mistake it for a clean inspection.
+	if rep.ContractError != "" {
+		os.Exit(1)
+	}
+}
+
+// splitFileList splits a comma-separated -files value, trimming spaces
+// around each entry and dropping empty ones, so "a.go, b.go," names two files.
+func splitFileList(list string) []string {
+	var out []string
+	for _, f := range strings.Split(list, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func runPlan(args []string) {
+	fs := flag.NewFlagSet("modulex agent plan", flag.ExitOnError)
+	root := fs.String("root", ".", "repository root the plan is for")
+	intent := fs.String("intent", "", "one-line statement of what the change is for")
+	files := fs.String("files", "", "comma-separated intended files, relative to -root (may also be given as arguments)")
+	if err := fs.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	intended := fs.Args()
+	if *files != "" {
+		intended = append(intended, splitFileList(*files)...)
+	}
+	rec, err := agentcli.Plan(context.Background(), *root, *intent, intended)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "modulex agent plan: %v\n", err)
+		if errors.Is(err, agentcli.ErrNoPlannedFiles) || errors.Is(err, agentcli.ErrInvalidPlanPath) {
+			fs.PrintDefaults()
+			os.Exit(2)
+		}
+		os.Exit(1)
+	}
+	if err := printJSON(rec); err != nil {
+		fmt.Fprintf(os.Stderr, "modulex agent plan: %v\n", err)
+		os.Exit(1)
+	}
 }

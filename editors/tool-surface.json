@@ -37,6 +37,46 @@
       "result_fields": ["present", "contract", "validation_errors"]
     },
     {
+      "name": "inspect_repository",
+      "title": "Inspect repository",
+      "input": [
+        {
+          "name": "root",
+          "type": "string",
+          "required": false,
+          "description": "repository root; defaults to \".\""
+        }
+      ],
+      "result_key": "report",
+      "notes": "agentplan.InspectReport (snake_case json tags); a broken contract is reported in report.contract_error, not as a tool error."
+    },
+    {
+      "name": "plan_change",
+      "title": "Plan change",
+      "input": [
+        {
+          "name": "root",
+          "type": "string",
+          "required": false,
+          "description": "repository root; defaults to \".\""
+        },
+        {
+          "name": "intent",
+          "type": "string",
+          "required": false,
+          "description": "one-line statement of what the change is for"
+        },
+        {
+          "name": "files",
+          "type": "string[]",
+          "required": true,
+          "description": "intended files, relative to the repository root"
+        }
+      ],
+      "result_key": "plan",
+      "notes": "agentplan.PlanRecord (snake_case json tags): files, affected_modules, boundaries, focused_checks, full_gates, approvals, rollback."
+    },
+    {
       "name": "recommend_verification",
       "title": "Recommend verification",
       "input": [

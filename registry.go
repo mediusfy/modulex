@@ -85,6 +85,7 @@ func (m *Manager) RegisterService(name string, svc any) error {
 	}
 
 	m.services[name] = svc
+	m.recordProvider(name)
 	m.loggerCtx.Info("registered service", slog.String(logKeyService, name))
 	return nil
 }
@@ -97,11 +98,11 @@ func (m *Manager) ResolveService(name string) (any, error) {
 	}
 
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-
 	svc, ok := m.services[name]
+	m.mu.RUnlock()
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrServiceNotFound, name)
 	}
+	m.recordResolve(name)
 	return svc, nil
 }
