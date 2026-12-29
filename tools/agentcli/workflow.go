@@ -35,4 +35,5 @@ func Plan(ctx context.Context, root, intent string, files []string) (agentplan.P
 var (
 	ErrNoPlannedFiles  = agentplan.ErrNoPlannedFiles
 	ErrInvalidPlanPath = agentplan.ErrInvalidPlanPath
+	ErrInvalidContract = agentplan.ErrInvalidContract
 )

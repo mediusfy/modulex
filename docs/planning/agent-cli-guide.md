@@ -78,7 +78,10 @@ arguments and/or `-files a,b`, relative to `-root`) and an optional
 | `rollback` | `git` strategy (work in a separate worktree when the tree is dirty, `git restore` for edited files, remove new files, `git revert` once committed) or, outside git, the `patchapply` journal |
 
 An absolute path, one escaping the root, or no file at all is a usage
-error (exit 2). `plan` only reads the repository; it never writes the
+error (exit 2). A `modulex.agent.yaml` that is present but unparseable or
+invalid fails the plan (`agentplan.ErrInvalidContract`, exit 1) rather
+than producing a record with no boundaries or approvals; run `inspect` to
+see the contract error. `plan` only reads the repository; it never writes the
 record anywhere, so pipe it to a file if the handoff should carry it.
 
 ## `generate`

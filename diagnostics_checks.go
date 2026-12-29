@@ -62,8 +62,16 @@ func (m *Manager) DiagnosticsWithChecks(ctx context.Context, opts CheckDiagnosti
 		timeout = DefaultCheckTimeout
 	}
 	d := m.Diagnostics()
-	d.HealthStatus = runChecks(ctx, &m.healthRunner, m.HealthChecks(), timeout, opts.IncludeErrors)
-	d.ReadinessStatus = runChecks(ctx, &m.readinessRunner, m.ReadinessChecks(), timeout, opts.IncludeErrors)
+	// Run both sets at once so a slow health check cannot use up the
+	// caller's deadline before readiness checks start.
+	health, readiness := m.HealthChecks(), m.ReadinessChecks()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.ReadinessStatus = runChecks(ctx, &m.readinessRunner, readiness, timeout, opts.IncludeErrors)
+	}()
+	d.HealthStatus = runChecks(ctx, &m.healthRunner, health, timeout, opts.IncludeErrors)
+	<-done
 	return d
 }
 

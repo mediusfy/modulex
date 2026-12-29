@@ -39,6 +39,12 @@ var ErrInvalidPlanPath = errors.New("intended file must be a path relative to th
 // ErrNoPlannedFiles is returned by Plan when no intended file is given.
 var ErrNoPlannedFiles = errors.New("plan needs at least one intended file")
 
+// ErrInvalidContract is returned by Plan when modulex.agent.yaml is present
+// but cannot be parsed or fails validation. Planning against it would drop
+// its boundaries and protected paths and report no approvals, so Plan
+// refuses instead.
+var ErrInvalidContract = errors.New("modulex.agent.yaml is present but invalid")
+
 // BoundaryView is the JSON view of a contract.Boundary.
 type BoundaryView struct {
 	Name        string   `json:"name"`
@@ -255,7 +261,8 @@ var now = time.Now
 // Plan builds a PlanRecord for editing files (paths relative to root) with
 // the stated intent. It reads the repository and contract but changes
 // nothing. Paths are cleaned and de-duplicated; an absolute path or one
-// that escapes root returns ErrInvalidPlanPath.
+// that escapes root returns ErrInvalidPlanPath. A present but unparseable
+// or invalid contract returns ErrInvalidContract.
 func Plan(ctx context.Context, root, intent string, files []string) (PlanRecord, error) {
 	cleaned, err := cleanPlanPaths(files)
 	if err != nil {
@@ -265,9 +272,12 @@ func Plan(ctx context.Context, root, intent string, files []string) (PlanRecord,
 	if err != nil {
 		return PlanRecord{}, fmt.Errorf("discovering %q: %w", root, err)
 	}
-	c, _, _, err := inspectContract(root)
+	c, _, contractErr, err := inspectContract(root)
 	if err != nil {
 		return PlanRecord{}, err
+	}
+	if contractErr != "" {
+		return PlanRecord{}, fmt.Errorf("%w: %s", ErrInvalidContract, contractErr)
 	}
 	rules := planRules{}
 	if c != nil {

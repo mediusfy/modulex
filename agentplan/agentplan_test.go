@@ -290,3 +290,17 @@ func TestInspect_ContractStates(t *testing.T) {
 		})
 	}
 }
+
+func TestPlan_RejectsInvalidContract(t *testing.T) {
+	for name, body := range map[string]string{
+		"unparseable": "projects: [",
+		"invalid":     "schema_version: \"1.0.0\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Plan(context.Background(), writeWorkflowFixture(t, body), "edit", []string{"go.mod"})
+			if !errors.Is(err, ErrInvalidContract) {
+				t.Fatalf("Plan error = %v, want ErrInvalidContract", err)
+			}
+		})
+	}
+}

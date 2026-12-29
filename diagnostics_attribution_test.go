@@ -242,3 +242,25 @@ func TestDiagnosticsWithChecksSeparatesHealthAndReadiness(t *testing.T) {
 	require.Len(t, d.ReadinessStatus, 1)
 	assert.Equal(t, modulex.CheckStatusPass, d.ReadinessStatus[0].Status, "readiness must run its own check, not join the health one")
 }
+
+func TestDiagnosticsWithChecksRunsHealthAndReadinessConcurrently(t *testing.T) {
+	t.Parallel()
+
+	manager := newTestManager(nil)
+	require.NoError(t, manager.RegisterHealthCheck("slow", func(ctx context.Context) error {
+		<-ctx.Done() // uses up the caller's whole deadline
+		return ctx.Err()
+	}))
+	require.NoError(t, manager.RegisterReadinessCheck("ready", func(ctx context.Context) error {
+		return ctx.Err() // passes only if started before the deadline
+	}))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	d := manager.DiagnosticsWithChecks(ctx, modulex.CheckDiagnosticsOptions{Timeout: 5 * time.Second})
+	require.Len(t, d.ReadinessStatus, 1)
+	assert.Equal(t, modulex.CheckStatusPass, d.ReadinessStatus[0].Status,
+		"readiness must not wait for a slow health check to use up the deadline")
+	require.Len(t, d.HealthStatus, 1)
+	assert.NotEqual(t, modulex.CheckStatusPass, d.HealthStatus[0].Status)
+}
