@@ -112,8 +112,8 @@ func TestAdversarial_TokenGuessingDenied(t *testing.T) {
 					}
 				}
 
-				if b.CheckToken(granted.Token, scope) != provenance.StatusPass {
-					t.Fatalf("real token denied")
+				if got := b.CheckToken(granted.Token, scope); got != provenance.StatusPass {
+					t.Fatalf("granted token denied: got %v, want %v", got, provenance.StatusPass)
 				}
 			},
 		},
