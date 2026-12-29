@@ -453,12 +453,12 @@ func checkWithinRoot(root string, files []string) error {
 			}
 			p = parent
 		}
-		real, err := filepath.EvalSymlinks(p)
+		resolved, err := filepath.EvalSymlinks(p)
 		if err != nil {
 			// A dangling link cannot be checked; refuse it.
 			return fmt.Errorf("%w: %q: %w", ErrInvalidPlanPath, f, err)
 		}
-		rel, err := filepath.Rel(realRoot, real)
+		rel, err := filepath.Rel(realRoot, resolved)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("%w: %q resolves outside the repository", ErrInvalidPlanPath, f)
 		}
