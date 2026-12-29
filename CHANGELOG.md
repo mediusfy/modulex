@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `make check-nested-release` (`scripts/check-nested-release.sh`) builds each
+  separately tagged adapter module (`connect`, `grpc`, `kafka`, `nats`,
+  `rabbitmq`, `watermill`) without its `replace` directive, against the root
+  version its `go.mod` requires, the way a consumer of a tag such as
+  `connect/v0.1.0` would. Run it before tagging a nested module.
+  `COMPATIBILITY.md` now documents the nested-module release order: these
+  adapters need the next root release, because they use `internal/rpc` or
+  `internal/poolsub`, which v0.18.0 does not contain.
+
 - Wired optional `modulex.Tracer` spans through `services/prreview/receiver`
   (`receiver.handle`) and `services/prreview/worker` (`worker.Handle`,
   `worker.reviewOnce`, `worker.runEngineAndAI`) using nil-safe

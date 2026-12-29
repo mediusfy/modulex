@@ -35,10 +35,26 @@ The public API surface is defined by the exported identifiers in the
 
 ## Sub-package stability
 
-Framework adapter sub-packages (for example `modulex/nats`, `modulex/rabbitmq`,
-and `modulex/watermill`) are part of the same Go module and therefore share
-the module version. They follow the same compatibility policy as the core
-package and are released together.
+Adapters with heavy third-party dependencies live in their own nested Go
+modules so the root module does not pull those dependencies in:
+`modulex/connect`, `modulex/grpc`, `modulex/kafka`, `modulex/nats`,
+`modulex/rabbitmq`, and `modulex/watermill`. Each is tagged separately with a
+module-prefixed tag (for example `connect/v0.1.0`) and follows the same
+compatibility policy as the core package. Lighter adapters such as `chi`,
+`httpx`, and `otel` remain packages of the root module and share its version.
+
+In the repository every nested adapter `go.mod` replaces the root module with
+the local checkout, but Go ignores that `replace` for consumers: a tagged
+adapter builds against exactly the root version its `require` line names. So
+a nested adapter is released in this order:
+
+1. Tag a root release (`make release VERSION=vX.Y.Z`) that contains every
+   root package the adapter uses, including `internal/...` helpers.
+2. Bump the adapter's `require github.com/mediusfy/modulex` to that tag and
+   merge it.
+3. Run `make check-nested-release MODULES=<dir>`, which builds the adapter
+   without its `replace`, against the required root version.
+4. Tag the adapter as `<dir>/vX.Y.Z`.
 
 ## Lifecycle and Typed-Wiring API Guarantees
 
