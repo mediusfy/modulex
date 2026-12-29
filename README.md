@@ -135,6 +135,16 @@ err := eb.SubscribeDurable(ctx, "orders.created", handle,
     modulex.WithConsumerName("billing"))
 ```
 
+`SubscribeDurable` resolves a consumer's messages one at a time, in order.
+When messages are independent, `SubscribeDurableWithOptions` runs up to
+`workerpool.Options.Workers` handlers at once, as on JetStream:
+
+```go
+err := eb.SubscribeDurableWithOptions(ctx, "orders.created", handle,
+    workerpool.Options{Workers: 8, QueueCapacity: 8},
+    modulex.WithConsumerName("billing"))
+```
+
 #### Kafka Driver
 The Kafka adapter is its own Go module, so applications that don't use it
 never pull in its client library ([franz-go](https://github.com/twmb/franz-go)):

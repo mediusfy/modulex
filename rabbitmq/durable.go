@@ -14,6 +14,7 @@ import (
 	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/internal/subscope"
+	"github.com/mediusfy/modulex/workerpool"
 )
 
 // Durable subscription errors.
@@ -158,6 +159,14 @@ func WithDurableDeadLetterSuffix(suffix string) Option {
 // after SubscribeWithOptions, a later plain Subscribe on this EventBus is
 // rejected with ErrPrefetchChanged.
 func (r *EventBus) SubscribeDurable(ctx context.Context, topic string, handler modulex.DurableHandler, opts ...modulex.DurableSubscribeOption) error {
+	return r.subscribeDurable(ctx, topic, handler, nil, durablePrefetch, opts)
+}
+
+// subscribeDurable validates a durable subscription, declares its queues and
+// starts its consume loop. processor is nil for SubscribeDurable, which
+// resolves one message at a time; prefetch is the consumer's Qos.
+func (r *EventBus) subscribeDurable(ctx context.Context, topic string, handler modulex.DurableHandler, processor *workerpool.Processor,
+	prefetch int, opts []modulex.DurableSubscribeOption) error {
 	if handler == nil {
 		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, modulex.ErrHandlerNil)
 	}
@@ -197,7 +206,7 @@ func (r *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 		return err
 	}
 
-	tag, msgs, err := r.startConsumer(ctx, queue, durablePrefetch)
+	tag, msgs, err := r.startConsumer(ctx, queue, prefetch)
 	if err != nil {
 		return err
 	}
@@ -212,26 +221,49 @@ func (r *EventBus) SubscribeDurable(ctx context.Context, topic string, handler m
 	attrs := []slog.Attr{slog.String(logKeyQueue, queue), slog.String(logKeyConsumer, o.ConsumerName)}
 	subscope.WarnIfBounded(ctx, r.logger, attrs...)
 	go func() {
-		r.durableConsumeLoop(subCtx, tag, queue, handler, msgs, cancel, stopped)
+		r.durableConsumeLoop(subCtx, durableLoopConfig{
+			tag: tag, queue: queue, handler: handler, msgs: msgs,
+			cancel: cancel, stopped: stopped, processor: processor,
+		})
 		subscope.NoteStopped(ctx, r.logger, attrs...)
 	}()
 	return nil
 }
 
-// durableConsumeLoop handles msgs one at a time until ctx ends or msgs
-// closes.
-func (r *EventBus) durableConsumeLoop(ctx context.Context, tag, queue string, handler modulex.DurableHandler, msgs <-chan amqp.Delivery,
-	cancel context.CancelFunc, stopped chan struct{}) {
-	defer r.finishConsumer(ctx, tag, cancel, stopped, nil)
+type durableLoopConfig struct {
+	tag       string
+	queue     string
+	handler   modulex.DurableHandler
+	msgs      <-chan amqp.Delivery
+	cancel    context.CancelFunc
+	stopped   chan struct{}
+	processor *workerpool.Processor
+}
+
+// durableConsumeLoop handles msgs until ctx ends or msgs closes: one at a
+// time without a processor, otherwise by handing each to the pool.
+func (r *EventBus) durableConsumeLoop(ctx context.Context, cfg durableLoopConfig) {
+	defer r.finishConsumer(ctx, cfg.tag, cfg.msgs, cfg.cancel, cfg.stopped, cfg.processor)
+	var pending *pendingDeliveries
+	if cfg.processor != nil {
+		pending = newPendingDeliveries()
+		// Runs before finishConsumer, which waits for the pool: queued
+		// deliveries go back to the queue first.
+		defer pending.handBackAll(context.WithoutCancel(ctx), r, cfg.queue)
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case d, ok := <-msgs:
+		case d, ok := <-cfg.msgs:
 			if !ok {
 				return
 			}
-			r.handleDurableDelivery(ctx, queue, handler, &d)
+			if cfg.processor == nil {
+				r.handleDurableDelivery(ctx, cfg.queue, cfg.handler, &d)
+			} else {
+				r.submitDurableDelivery(ctx, cfg.queue, cfg.handler, &d, cfg.processor, pending)
+			}
 		}
 	}
 }
