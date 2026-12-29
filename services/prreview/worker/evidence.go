@@ -92,7 +92,7 @@ func (w *Worker) readEvidence(ctx context.Context, req webhook.ReviewRequest, sh
 		s := &v.Scenarios[i]
 		s.Definition = link(origin, s.Definition)
 		s.Recording = link(origin, s.Recording)
-		if s.Name == "" || len(s.Name) > 100 || len(s.Observed) > 400 || (s.Status != "pass" && s.Status != blocked && s.Status != running) {
+		if s.Name == "" || len(s.Name) > 100 || len(s.Observed) > 400 || (s.Status != statusPass && s.Status != blocked && s.Status != running) {
 			return nil, fmt.Errorf("%w: scenario %d", errInvalidVerification, i)
 		}
 	}
@@ -105,9 +105,9 @@ func (v *verification) pending() bool {
 
 func (v *verification) status() string {
 	if v == nil || len(v.Scenarios) == 0 {
-		return "unavailable"
+		return statusUnavailable
 	}
-	state := "pass"
+	state := statusPass
 	for _, s := range v.Scenarios {
 		if s.Status == blocked {
 			return blocked
@@ -138,7 +138,7 @@ func (v *verification) write(b *strings.Builder) {
 		}
 		fmt.Fprintf(&rows, "| %s | %s | %s |\n", s.Status, name, observed)
 	}
-	fmt.Fprintf(b, "<details><summary>Verify scenarios · %d of %d passed · %d running · %d blocked</summary>\n\n", counts["pass"], len(v.Scenarios), counts[running], counts[blocked])
+	fmt.Fprintf(b, "<details><summary>Verify scenarios · %d of %d passed · %d running · %d blocked</summary>\n\n", counts[statusPass], len(v.Scenarios), counts[running], counts[blocked])
 	b.WriteString("| Result | Scenario | Observed |\n|---|---|---|\n" + rows.String() + "\n</details>\n\n")
 	var actions []string
 	if v.Revise != "" {
@@ -171,7 +171,7 @@ func (w *Worker) refreshEvidence(ctx context.Context, req webhook.ReviewRequest,
 		case <-time.After(3 * time.Second):
 		}
 		next := w.evidenceSnapshot(ctx, req, r.sha)
-		if next.status() == "unavailable" {
+		if next.status() == statusUnavailable {
 			return
 		}
 		before := r.evidence

@@ -50,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Internal refactor with no behaviour or API change: long functions split into
+  helpers (`StopModules`, `review.CheckProtectedPaths`, `agentplan.Plan`,
+  `tools/scaffold.Generate` and others), dead code removed, and repeated
+  string literals in `services/prreview` named as constants.
+
 - `scripts/check-consumer-boundary.sh` allows the standard-library-only
   `internal/checkrun` package that `DiagnosticsWithChecks` uses.
 

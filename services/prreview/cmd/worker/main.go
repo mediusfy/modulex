@@ -93,22 +93,42 @@ func main() {
 // cancelled. It is main's only fallible step, so every start-up failure
 // returns here instead of exiting from deep inside the wiring.
 func run(ctx context.Context, log *slog.Logger) error {
-	project, err := bootstrap.RequireEnv("GOOGLE_CLOUD_PROJECT")
+	w, cleanup, err := buildWorker(ctx, log)
 	if err != nil {
 		return err
+	}
+	defer cleanup()
+
+	switch backend := bootstrap.EnvOr("QUEUE_BACKEND", "cloudtasks"); backend {
+	case "cloudtasks":
+		return runCloudTasksWorker(ctx, w, log)
+	case "nats":
+		return runNATSWorker(ctx, w, log)
+	default:
+		return fmt.Errorf("%w: QUEUE_BACKEND=%q", bootstrap.ErrUnknownBackend, backend)
+	}
+}
+
+func buildWorker(ctx context.Context, log *slog.Logger) (*worker.Worker, func(), error) {
+	project, err := bootstrap.RequireEnv("GOOGLE_CLOUD_PROJECT")
+	if err != nil {
+		return nil, nil, err
 	}
 	secrets, err := secretmanager.NewClient(ctx)
 	if err != nil {
-		return fmt.Errorf("secret manager client: %w", err)
+		return nil, nil, fmt.Errorf("secret manager client: %w", err)
 	}
-	defer func() { _ = secrets.Close() }()
+	closeSecrets := func() { _ = secrets.Close() }
+
 	appKeyPEM, err := bootstrap.RequireEnv("GITHUB_APP_PRIVATE_KEY")
 	if err != nil {
-		return err
+		closeSecrets()
+		return nil, nil, err
 	}
 	appKey, err := githubauth.ParsePrivateKey([]byte(appKeyPEM))
 	if err != nil {
-		return fmt.Errorf("app private key: %w", err)
+		closeSecrets()
+		return nil, nil, fmt.Errorf("app private key: %w", err)
 	}
 	// Defense in depth: the parsed key lives only in process memory from
 	// here on; nothing this process spawns (git, review subprocesses)
@@ -116,11 +136,13 @@ func run(ctx context.Context, log *slog.Logger) error {
 	_ = os.Unsetenv("GITHUB_APP_PRIVATE_KEY")
 	appID, err := bootstrap.RequireEnv("GITHUB_APP_ID")
 	if err != nil {
-		return err
+		closeSecrets()
+		return nil, nil, err
 	}
 	numericAppID, err := strconv.ParseInt(appID, 10, 64)
 	if err != nil {
-		return fmt.Errorf("GITHUB_APP_ID must be numeric: %w", err)
+		closeSecrets()
+		return nil, nil, fmt.Errorf("GITHUB_APP_ID must be numeric: %w", err)
 	}
 
 	// The lease must outlive the longest possible task attempt (Cloud Run
@@ -128,25 +150,29 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// take over the lease while the first attempt still runs.
 	leaseTTL, err := bootstrap.EnvDuration("LEASE_TTL", 20*time.Minute)
 	if err != nil {
-		return err
+		closeSecrets()
+		return nil, nil, err
 	}
 
 	jobsStore, err := bootstrap.OpenStore(ctx)
 	if err != nil {
-		return err
+		closeSecrets()
+		return nil, nil, err
 	}
-	defer func() {
+	cleanup := func() {
 		if cerr := jobsStore.Close(); cerr != nil {
 			log.WarnContext(context.WithoutCancel(ctx), "closing store", bootstrap.LogKeyError, cerr)
 		}
-	}()
-	httpClient := &http.Client{Timeout: 30 * time.Second}
-	githubREST := &githubauth.RESTCommenter{BaseURL: "https://api.github.com", HTTP: httpClient, AppID: numericAppID}
+		closeSecrets()
+	}
 	site := os.Getenv("PR_PIPELINE_WEB_URL")
 	evidence := os.Getenv("MODULEX_VERIFICATION_ORIGIN")
 	if !worker.ValidOrigin(site) || !worker.ValidOrigin(evidence) {
-		return errInvalidOrigin
+		cleanup()
+		return nil, nil, errInvalidOrigin
 	}
+	httpClient := &http.Client{Timeout: 30 * time.Second}
+	githubREST := &githubauth.RESTCommenter{BaseURL: "https://api.github.com", HTTP: httpClient, AppID: numericAppID}
 	w := &worker.Worker{
 		SiteOrigin: site, EvidenceOrigin: evidence,
 		Jobs: jobsStore,
@@ -169,15 +195,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if fc := flags.FromEnv(log); fc != nil {
 		w.Flags = fc
 	}
-
-	switch backend := bootstrap.EnvOr("QUEUE_BACKEND", "cloudtasks"); backend {
-	case "cloudtasks":
-		return runCloudTasksWorker(ctx, w, log)
-	case "nats":
-		return runNATSWorker(ctx, w, log)
-	default:
-		return fmt.Errorf("%w: QUEUE_BACKEND=%q", bootstrap.ErrUnknownBackend, backend)
-	}
+	return w, cleanup, nil
 }
 
 // runCloudTasksWorker serves the Cloud Tasks push endpoint: the worker

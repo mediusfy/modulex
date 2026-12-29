@@ -29,6 +29,8 @@ import (
 	"github.com/mediusfy/modulex/review"
 )
 
+const gitRemoteOrigin = "origin"
+
 // Modulex is the production review engine (it satisfies worker.Reviewer):
 // the pure-check subset of the review
 // engine (see the package comment for why declared commands never run
@@ -140,9 +142,9 @@ func fetchAndWarm(run func(args ...string) error, cloneURL, baseRef, headSHA str
 		// init.defaultBranch can never equal a ref fetched below (git
 		// refuses to fetch into the checked-out branch).
 		{"init", gitQuiet, "--initial-branch=" + initBranchName},
-		{"remote", "add", "--", "origin", cloneURL},
-		{"fetch", gitQuiet, "--filter=blob:none", "--", "origin", "+" + headSHA + ":refs/heads/" + headRefName},
-		{"fetch", gitQuiet, "--filter=blob:none", "--", "origin", "+" + baseSrc + ":refs/heads/" + BaseRefName},
+		{"remote", "add", "--", gitRemoteOrigin, cloneURL},
+		{"fetch", gitQuiet, "--filter=blob:none", "--", gitRemoteOrigin, "+" + headSHA + ":refs/heads/" + headRefName},
+		{"fetch", gitQuiet, "--filter=blob:none", "--", gitRemoteOrigin, "+" + baseSrc + ":refs/heads/" + BaseRefName},
 		{"checkout", gitQuiet, "--detach", headRefName},
 	}
 	for _, step := range steps {

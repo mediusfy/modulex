@@ -61,16 +61,15 @@ func sortedModuleTimings(in map[string]time.Duration) []ModuleTiming {
 
 // runPhase runs runFn over ordered modules, in order, inside trace spans.
 // It returns how many modules succeeded (count), the duration of each
-// module it attempted (also on failure), whether ordered[count] was
-// invoked and its runFn returned the error (rather than ctx being
-// cancelled before it), and the first error. phase names the parent span, moduleSpanPrefix each module's span,
-// and action appears in error messages ("init", "start").
+// module it attempted (also on failure), and the first error. phase names
+// the parent span, moduleSpanPrefix each module's span, and action appears
+// in error messages ("init", "start").
 func (m *Manager) runPhase(
 	ctx context.Context,
 	phase, moduleSpanPrefix, action string,
 	ordered []Module,
 	runFn func(context.Context, Module) error,
-) (count int, timings map[string]time.Duration, attempted bool, err error) {
+) (count int, timings map[string]time.Duration, err error) {
 	ctx, span := m.startSpan(ctx, phase, map[string]any{
 		"modulex.module_count": len(ordered),
 	})
@@ -79,7 +78,7 @@ func (m *Manager) runPhase(
 	timings = make(map[string]time.Duration, len(ordered))
 	for _, mod := range ordered {
 		if cErr := ctx.Err(); cErr != nil {
-			return count, timings, false, fmt.Errorf("%s cancelled: %w", action, cErr)
+			return count, timings, fmt.Errorf("%s cancelled: %w", action, cErr)
 		}
 
 		modCtx, modSpan := m.startSpan(ctx, fmt.Sprintf("%s:%s", moduleSpanPrefix, mod.Name()), map[string]any{
@@ -92,12 +91,12 @@ func (m *Manager) runPhase(
 			modSpan.RecordError(runErr)
 			modSpan.End()
 			span.RecordError(runErr)
-			return count, timings, true, fmt.Errorf("failed to %s module %q: %w", action, mod.Name(), runErr)
+			return count, timings, fmt.Errorf("failed to %s module %q: %w", action, mod.Name(), runErr)
 		}
 		modSpan.End()
 		count++
 	}
-	return count, timings, false, nil
+	return count, timings, nil
 }
 
 // InitModules sorts the modules topologically based on dependencies,
@@ -117,7 +116,7 @@ func (m *Manager) InitModules(ctx context.Context) error {
 	}
 
 	phaseStart := time.Now()
-	initializedCount, moduleTimings, _, initErr := m.runPhase(ctx, "InitModules", "InitModule", "init", ordered, func(ctx context.Context, mod Module) error {
+	initializedCount, moduleTimings, initErr := m.runPhase(ctx, "InitModules", "InitModule", "init", ordered, func(ctx context.Context, mod Module) error {
 		return mod.Init(ctx, m)
 	})
 	m.recordInitTiming(time.Since(phaseStart), moduleTimings)
@@ -203,7 +202,7 @@ func (m *Manager) StartModules(ctx context.Context) error {
 	m.mu.RUnlock()
 
 	phaseStart := time.Now()
-	_, moduleTimings, _, startErr := m.runPhase(ctx, "StartModules", "StartModule", "start", mods, m.startModule)
+	_, moduleTimings, startErr := m.runPhase(ctx, "StartModules", "StartModule", "start", mods, m.startModule)
 	m.recordStartTiming(time.Since(phaseStart), moduleTimings)
 	if startErr != nil {
 		// Roll back every module, not only the ones that started: all of
@@ -273,30 +272,10 @@ func (m *Manager) stopModule(ctx context.Context, mod Module, phase string) erro
 // stopping underneath them is unsafe. To abort one, cancel the context
 // passed to it and call StopModules once it returns.
 func (m *Manager) StopModules(ctx context.Context) error {
-	m.stateMu.Lock()
-	state := m.state
-	switch state {
-	case StateStopped, StateStopping:
-		m.stateMu.Unlock()
-		return nil
-	case StateConfiguring, StateInitialized, StateRunning:
-		// proceed with shutdown
-	case StateInitializing, StateStarting:
-		m.stateMu.Unlock()
-		return fmt.Errorf("%w: StopModules called while InitModules/StartModules is in progress (%q); cancel its context and wait for it to return instead", ErrInvalidLifecycleState, state)
-	default:
-		m.stateMu.Unlock()
-		return fmt.Errorf("%w: StopModules called in %q state", ErrInvalidLifecycleState, state)
+	proceed, err := m.beginStop()
+	if err != nil || !proceed {
+		return err
 	}
-	m.state = StateStopping
-	// Cancel the task context while we still hold stateMu so that new Go calls
-	// are rejected and existing tasks receive cancellation before we release the
-	// shutdown gate. Lock order is stateMu then taskMu, matching Go in
-	// tasks.go.
-	m.taskMu.Lock()
-	m.taskCancel()
-	m.taskMu.Unlock()
-	m.stateMu.Unlock()
 
 	ctx, span := m.startSpan(ctx, "StopModules", nil)
 	defer span.End()
@@ -306,6 +285,43 @@ func (m *Manager) StopModules(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 
+	errs = append(errs, m.stopAllModules(ctx, span)...)
+
+	if err := m.closeEventBus(ctx); err != nil {
+		errs = append(errs, err)
+	}
+
+	m.setState(StateStopped)
+	return errors.Join(errs...)
+}
+
+func (m *Manager) beginStop() (bool, error) {
+	m.stateMu.Lock()
+	defer m.stateMu.Unlock()
+
+	state := m.state
+	switch state {
+	case StateStopped, StateStopping:
+		return false, nil
+	case StateConfiguring, StateInitialized, StateRunning:
+		// proceed with shutdown
+	case StateInitializing, StateStarting:
+		return false, fmt.Errorf("%w: StopModules called while InitModules/StartModules is in progress (%q); cancel its context and wait for it to return instead", ErrInvalidLifecycleState, state)
+	default:
+		return false, fmt.Errorf("%w: StopModules called in %q state", ErrInvalidLifecycleState, state)
+	}
+	m.state = StateStopping
+	// Cancel the task context while we still hold stateMu so that new Go calls
+	// are rejected and existing tasks receive cancellation before we release the
+	// shutdown gate. Lock order is stateMu then taskMu, matching Go in
+	// tasks.go.
+	m.taskMu.Lock()
+	m.taskCancel()
+	m.taskMu.Unlock()
+	return true, nil
+}
+
+func (m *Manager) stopAllModules(ctx context.Context, span Span) []error {
 	// Stop every initialized module, started or not, so resources taken in
 	// Init are released. m.orderedMods is empty if InitModules never
 	// succeeded. Stop must tolerate a module that was never started; see
@@ -317,6 +333,7 @@ func (m *Manager) StopModules(ctx context.Context) error {
 
 	span.SetAttributes(map[string]any{"modulex.module_count": len(mods)})
 
+	var errs []error
 	// Every module gets a Stop call even once ctx is done, so one slow
 	// module or an expired deadline does not skip the flushes and closes
 	// of the rest. Stop receives the expired ctx and may return early on
@@ -335,11 +352,5 @@ func (m *Manager) StopModules(ctx context.Context) error {
 		}
 		modSpan.End()
 	}
-
-	if err := m.closeEventBus(ctx); err != nil {
-		errs = append(errs, err)
-	}
-
-	m.setState(StateStopped)
-	return errors.Join(errs...)
+	return errs
 }

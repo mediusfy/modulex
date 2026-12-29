@@ -229,21 +229,9 @@ func CheckProtectedPaths(ctx context.Context, dir, baseRef, headRef string, prot
 		}
 	}
 
-	var hits []string
-	for i, file := range changed {
-		// Fail closed on cancellation rather than reporting a pass derived
-		// from a partially scanned diff.
-		if err := ctx.Err(); err != nil {
-			return provenance.VerificationResult{
-				Name:     name,
-				Category: provenance.VerificationProtectedPaths,
-				Status:   provenance.StatusUnavailable,
-				Reason:   fmt.Sprintf("protected-paths scan interrupted after %d of %d changed files: %v", i, len(changed), err),
-			}
-		}
-		if hit := firstProtectedMatch(ctx, dir, baseRef, headRef, validPatterns, file); hit != "" {
-			hits = append(hits, hit)
-		}
+	hits, interrupted := scanProtectedFiles(ctx, name, dir, baseRef, headRef, changed, validPatterns)
+	if interrupted != nil {
+		return *interrupted
 	}
 
 	// changed is already git-sorted, and at most one hit is appended per
@@ -265,6 +253,26 @@ func CheckProtectedPaths(ctx context.Context, dir, baseRef, headRef string, prot
 		Message: fmt.Sprintf("%d protected-paths problem(s) (a protected-path change requires explicit human approval, see docs/planning/agent-safety-policy.md):\n%s",
 			len(problems), strings.Join(problems, "\n")),
 	}
+}
+
+func scanProtectedFiles(ctx context.Context, checkName, dir, baseRef, headRef string, changed, validPatterns []string) ([]string, *provenance.VerificationResult) {
+	var hits []string
+	for i, file := range changed {
+		// Fail closed on cancellation rather than reporting a pass derived
+		// from a partially scanned diff.
+		if err := ctx.Err(); err != nil {
+			return nil, &provenance.VerificationResult{
+				Name:     checkName,
+				Category: provenance.VerificationProtectedPaths,
+				Status:   provenance.StatusUnavailable,
+				Reason:   fmt.Sprintf("protected-paths scan interrupted after %d of %d changed files: %v", i, len(changed), err),
+			}
+		}
+		if hit := firstProtectedMatch(ctx, dir, baseRef, headRef, validPatterns, file); hit != "" {
+			hits = append(hits, hit)
+		}
+	}
+	return hits, nil
 }
 
 func firstProtectedMatch(ctx context.Context, dir, baseRef, headRef string, validPatterns []string, file string) string {

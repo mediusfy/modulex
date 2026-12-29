@@ -39,7 +39,8 @@ func TestIsTerminalFetchError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, isTerminalFetchError(tt.err))
+			matched, _ := isTerminalFetchErrorMatch(tt.err)
+			assert.Equal(t, tt.want, matched)
 		})
 	}
 }
