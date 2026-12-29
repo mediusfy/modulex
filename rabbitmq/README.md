@@ -70,6 +70,13 @@ err := eb.SubscribeDurable(ctx, "orders.created",
   - `DeadLetter` (or exhausting `WithDurableMaxDeliver`) routes the message to
     `<topic>.<consumer>` plus `WithDurableDeadLetterSuffix` (default `.dlq`;
     pass `""` to discard instead).
+- `SubscribeDurableWithOptions` is `SubscribeDurable` with a bounded
+  `workerpool`: prefetch is `Workers + QueueCapacity`, up to `Workers`
+  handlers run at once, and every message is still resolved only after its
+  handler returns, with the same retry, delivery limit and dead-letter
+  handling. Order is not kept with more than one worker. When the
+  subscription ends, delivered messages whose handlers have not started go
+  back to the queue at once.
 - `Close` cancels the internal consumer goroutines and waits for running
   handlers, including those accepted by a worker pool.
 

@@ -24,6 +24,13 @@ tagged separately (`<adapter>/vX.Y.Z`) and requires this release or later.
   adapters need v0.19.0 or later, because they use `internal/rpc` or
   `internal/poolsub`, which v0.18.0 does not contain (#308).
 
+- Added `rabbitmq.EventBus.SubscribeDurableWithOptions`, the concurrent mode
+  of `SubscribeDurable` (as on JetStream): a bounded `workerpool` runs up to
+  `Workers` durable handlers at once with prefetch `Workers + QueueCapacity`,
+  keeping ack decisions, retry backoff, the delivery limit and
+  dead-lettering but not message order. When the subscription ends,
+  deliveries waiting in the pool are returned to the queue at once (#309).
+
 - Wired optional `modulex.Tracer` spans through `services/prreview/receiver`
   (`receiver.handle`) and `services/prreview/worker` (`worker.Handle`,
   `worker.reviewOnce`, `worker.runEngineAndAI`) using nil-safe
@@ -167,6 +174,11 @@ tagged separately (`<adapter>/vX.Y.Z`) and requires this release or later.
   with current adapter APIs, `verify.PlanForModules`, and `kafka.EventBus` (#299).
 
 ### Fixed
+
+- RabbitMQ subscriptions of every kind (`Subscribe`, `SubscribeWithOptions`,
+  `SubscribeDurable`, `SubscribeDurableWithOptions`) now requeue deliveries
+  their consume loop never read when they stop, instead of leaving them
+  unacknowledged until the channel closes (#309).
 
 - `editors/tool-surface.json`, the VS Code extension, and the IntelliJ plugin
   now pass `root` to `recommend_verification`, enabling module-aware focused
