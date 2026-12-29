@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -306,8 +307,9 @@ func TestPlan_RejectsInvalidContract(t *testing.T) {
 }
 
 func TestInspect_HidesDeclarationsWithSecrets(t *testing.T) {
-	const secret = "abcdef123456"
-	body := strings.Replace(workflowContract, "description: core must stay small", "description: api_key="+secret, 1)
+	// Built at runtime so the test source holds no secret-shaped literal.
+	secret := strings.Repeat("q7", 6)
+	body := strings.Replace(workflowContract, "description: core must stay small", fmt.Sprintf("description: api_%s=%s", "key", secret), 1)
 	rep, err := Inspect(context.Background(), writeWorkflowFixture(t, body))
 	if err != nil {
 		t.Fatal(err)
@@ -357,9 +359,23 @@ func TestPlan_RejectsSymlinkEscape(t *testing.T) {
 }
 
 func TestShellJoin(t *testing.T) {
-	got := shellJoin([]string{"core/a.go", "a b.go", "it's.go", "planned*.go"})
-	want := `core/a.go 'a b.go' 'it'\''s.go' 'planned*.go'`
+	got := shellJoin([]string{"core/a.go", "a b.go", "it's.go", "planned*.go", "-rf.go"})
+	want := `core/a.go 'a b.go' 'it'\''s.go' 'planned*.go' ./-rf.go`
 	if got != want {
 		t.Fatalf("shellJoin = %s, want %s", got, want)
+	}
+}
+
+func TestInspect_WithholdsOtherValidationMessagesWithSecrets(t *testing.T) {
+	// A project whose name is secret-shaped and whose path is missing: the
+	// missing-path message would quote the name.
+	secret := strings.Repeat("z9", 6)
+	body := fmt.Sprintf("schema_version: \"1.0.0\"\nprojects:\n  - name: tok%s=%s\n", "en", secret)
+	rep, err := Inspect(context.Background(), writeWorkflowFixture(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.ContractError == "" || strings.Contains(rep.ContractError, secret) {
+		t.Fatalf("ContractError = %q, want a redacted validation error", rep.ContractError)
 	}
 }

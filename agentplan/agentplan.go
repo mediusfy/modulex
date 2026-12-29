@@ -196,14 +196,33 @@ func inspectContract(root string) (*contract.Contract, bool, string, error) {
 	case diag.ParseError != nil:
 		return nil, true, fmt.Sprintf("parse: %v", diag.ParseError), nil
 	case diag.ValidationError != nil && errors.Is(diag.ValidationError, contract.ErrSecretValue):
-		// The message names fields and secret kinds, never values; the
-		// declarations themselves may hold the secret, so none are shown.
-		return nil, true, fmt.Sprintf("validation: %v", diag.ValidationError), nil
+		// The declarations may hold the secret, so none are shown, and
+		// only the secret findings (field path and secret kind, never the
+		// value) are reported: other validation messages can quote values.
+		return nil, true, "validation: " + secretFindings(diag.ValidationError), nil
 	case diag.ValidationError != nil:
 		return diag.Contract, true, fmt.Sprintf("validation: %v", diag.ValidationError), nil
 	default:
 		return diag.Contract, true, "", nil
 	}
+}
+
+// secretFindings returns the messages of err's contract.ErrSecretValue
+// findings, one per line, withholding every other validation message.
+func secretFindings(err error) string {
+	var parts []error
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		parts = joined.Unwrap()
+	} else {
+		parts = []error{err}
+	}
+	var msgs []string
+	for _, e := range parts {
+		if errors.Is(e, contract.ErrSecretValue) {
+			msgs = append(msgs, e.Error())
+		}
+	}
+	return strings.Join(msgs, "\n") + "\n(other validation errors withheld while the contract holds a secret-shaped value)"
 }
 
 // PlannedFile is one intended file in a PlanRecord.
@@ -460,10 +479,15 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// shellJoin shell-quotes each of args and joins them with spaces.
+// shellJoin shell-quotes each of args (relative paths) and joins them with
+// spaces. A path starting with "-" gets a "./" prefix so no command reads
+// it as an option.
 func shellJoin(args []string) string {
 	quoted := make([]string, len(args))
 	for i, a := range args {
+		if strings.HasPrefix(a, "-") {
+			a = "./" + a
+		}
 		quoted[i] = shellQuote(a)
 	}
 	return strings.Join(quoted, " ")
