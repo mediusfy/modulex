@@ -30,3 +30,9 @@ func Inspect(ctx context.Context, root string) (agentplan.InspectReport, error) 
 func Plan(ctx context.Context, root, intent string, files []string) (agentplan.PlanRecord, error) {
 	return agentplan.Plan(ctx, root, intent, files)
 }
+
+// Plan's argument errors, re-exported so CLI callers need one import.
+var (
+	ErrNoPlannedFiles  = agentplan.ErrNoPlannedFiles
+	ErrInvalidPlanPath = agentplan.ErrInvalidPlanPath
+)

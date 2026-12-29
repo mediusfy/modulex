@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -79,23 +80,24 @@ type ProjectView struct {
 // declares, so an agent has the rules, module graph, boundaries, required
 // checks and environment requirements before editing anything.
 type InspectReport struct {
-	Root             string                       `json:"root"`
-	IsGitRepo        bool                         `json:"is_git_repo"`
-	Dirty            bool                         `json:"dirty"`
-	Modules          []discovery.GoModule         `json:"modules"`
-	CompositionRoots []discovery.CompositionRoot  `json:"composition_roots"`
-	InstructionFiles []discovery.InstructionFile  `json:"instruction_files"`
-	Tools            []discovery.ToolStatus       `json:"tools"`
-	ContractPresent  bool                         `json:"contract_present"`
-	ContractError    string                       `json:"contract_error,omitempty"`
-	Projects         []ProjectView                `json:"projects"`
-	Boundaries       []BoundaryView               `json:"boundaries"`
-	Commands         []CommandView                `json:"commands"`
-	FocusedChecks    []CheckView                  `json:"focused_checks"`
-	FullGates        []CheckView                  `json:"full_gates"`
-	ProtectedPaths   []string                     `json:"protected_paths"`
-	GeneratedPaths   []string                     `json:"generated_paths"`
-	RequiredTools    []string                     `json:"required_tools"`
+	Root             string                      `json:"root"`
+	IsGitRepo        bool                        `json:"is_git_repo"`
+	Dirty            bool                        `json:"dirty"`
+	Modules          []discovery.GoModule        `json:"modules"`
+	CompositionRoots []discovery.CompositionRoot `json:"composition_roots"`
+	InstructionFiles []discovery.InstructionFile `json:"instruction_files"`
+	Tools            []discovery.ToolStatus      `json:"tools"`
+	ContractPresent  bool                        `json:"contract_present"`
+	ContractError    string                      `json:"contract_error,omitempty"`
+	Projects         []ProjectView               `json:"projects"`
+	Boundaries       []BoundaryView              `json:"boundaries"`
+	Commands         []CommandView               `json:"commands"`
+	FocusedChecks    []CheckView                 `json:"focused_checks"`
+	FullGates        []CheckView                 `json:"full_gates"`
+	ProtectedPaths   []string                    `json:"protected_paths"`
+	GeneratedPaths   []string                    `json:"generated_paths"`
+	RequiredTools    []string                    `json:"required_tools"`
+	// MissingTools lists required tools not found on PATH.
 	MissingTools     []string                     `json:"missing_tools"`
 	OptionalServices []contractOptionalServiceRef `json:"optional_services"`
 }
@@ -487,6 +489,9 @@ func protectedWithContract(paths []string) []string {
 	return out
 }
 
+// missingTools returns the required tools that are not on PATH. A tool
+// discovery already probed uses its result; any other required tool is
+// looked up with exec.LookPath, which never runs it.
 func missingTools(required []string, tools []discovery.ToolStatus) []string {
 	present := map[string]bool{}
 	known := map[string]bool{}
@@ -496,7 +501,13 @@ func missingTools(required []string, tools []discovery.ToolStatus) []string {
 	}
 	out := []string{}
 	for _, r := range required {
-		if known[r] && !present[r] {
+		if known[r] {
+			if !present[r] {
+				out = append(out, r)
+			}
+			continue
+		}
+		if _, err := exec.LookPath(r); err != nil {
 			out = append(out, r)
 		}
 	}

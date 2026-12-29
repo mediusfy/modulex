@@ -52,7 +52,7 @@ modulex doctor [-root <path>] [-json]
 | Subcommand | Domain function | What it does |
 |---|---|---|
 | `discover` | `agentcli.Discover` | Workflow step 1: prints what discovery finds (modules, composition roots, instruction files, Make targets, CI workflows, indexes, tools) as JSON, the same `discovery.Repository` the MCP `discover_repository` tool returns |
-| `inspect` | `agentplan.Inspect` (shared with MCP `inspect_repository`) | Workflow step 2: joins discovery with the contract (projects, boundaries, command classes, declared checks, protected/generated paths, required and missing tools) in one JSON report; exits 1 on a broken contract |
+| `inspect` | `agentplan.Inspect` (shared with MCP `inspect_repository`) | Workflow step 2: joins discovery with the contract (projects, boundaries, command classes, declared checks, protected/generated paths, required tools and those not on PATH) in one JSON report; exits 1 on a broken contract |
 | `plan` | `agentplan.Plan` (shared with MCP `plan_change`) | Workflow step 3: records a `PlanRecord` for the intended files before editing, without changing anything (see below) |
 | `generate` | `agentcli.LoadContract` + `agentcli.WriteGeneratedFiles` | Renders `AGENTS.md`/`CLAUDE.md` from `<root>/modulex.agent.yaml` |
 | `approve` | `agentcli.Approve` | Grants an approval a separately-running MCP server can see |

@@ -253,10 +253,13 @@ func TestInspect_JoinsDiscoveryAndContract(t *testing.T) {
 			t.Errorf("%s = %s, want %s", key, g, w)
 		}
 	}
-	// definitely-not-a-real-tool is not one discovery probes, so it is not
-	// reported missing; only probed tools are.
-	if slices.Contains(rep.MissingTools, "definitely-not-a-real-tool") {
-		t.Errorf("MissingTools = %v reports a tool discovery never probed", rep.MissingTools)
+	// definitely-not-a-real-tool is not one discovery probes, so it is
+	// looked up on PATH directly, and reported missing.
+	if !slices.Contains(rep.MissingTools, "definitely-not-a-real-tool") {
+		t.Errorf("MissingTools = %v, want it to include a required tool that is not on PATH", rep.MissingTools)
+	}
+	if slices.Contains(rep.MissingTools, "go") {
+		t.Errorf("MissingTools = %v reports go, which discovery found", rep.MissingTools)
 	}
 }
 
