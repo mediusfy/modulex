@@ -149,6 +149,20 @@ separate concerns.
 - Primary service and a second external consumer pass the documented verification
   workflow.
 
+## Progress (2026-12-29)
+
+Where each roadmap item stands against the success criteria above:
+
+| Item | Status | Evidence |
+|---|---|---|
+| 1. Core stability | Done for v0; the v1 promise is not yet made | `COMPATIBILITY.md` (v1 policy), `make check-api-compat` (`-strict` ready for v1), `make check-consumer-boundary` |
+| 2. Messaging capabilities | Done | `DurableConsumer`/`DurableHandler` capability interfaces, [eventbus capabilities guide](../planning/eventbus-capabilities-guide.md) |
+| 3. RPC topology adapters | Done | `grpc/` and `connect/` nested modules, [gRPC adapter guide](../planning/grpc-adapter-guide.md), local/remote swap in `examples/deployment` |
+| 4. Durable consumers | Done | JetStream (ADR-0033), Kafka and RabbitMQ `SubscribeDurable`, with ack, retry, replay and shutdown tests; [operations guide](../planning/durable-consumer-operations-guide.md) |
+| 5. Scaffolding and testing | Done | `tools/scaffold`, `modtest`; `make check-scaffold` proves on every run that a generated module passes the harness and the boundary analyzer |
+| 6. Diagnostics and contract export | Done | `Manager.ModuleContract` (with per-module provided/resolved services), `Manager.DiagnosticsWithChecks` (health/readiness status), `ExportDAG` (Mermaid), `httpx.DiagnosticsHandler`, `workerpool.Monitor`; [diagnostics guide](../planning/diagnostics-guide.md) |
+| 7. Adoption validation | Open | Needs the primary external Go service; `examples/external-consumer` covers the second consumer's build boundary only |
+
 ## Related work
 
 - `docs/planning/library-readiness-checklist.md`
