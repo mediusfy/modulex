@@ -1,4 +1,4 @@
-.PHONY: ci ci-tidy ci-fmt ci-test deps test test-arch test-integration fmt lint lint-nested build vuln check-consumer-boundary check-module-boundary check-scaffold check-api-compat check-changelog check-nested-modules release publish-godev proto-gen help
+.PHONY: ci ci-tidy ci-fmt ci-test deps test test-arch test-integration fmt lint lint-nested build vuln check-consumer-boundary check-module-boundary check-scaffold check-api-compat check-changelog check-nested-modules check-nested-release release publish-godev proto-gen help
 
 help:
 	@echo "Available targets:"
@@ -18,6 +18,7 @@ help:
 	@echo "  check-api-compat        - Report API changes since the latest git tag"
 	@echo "  check-changelog         - Verify CHANGELOG.md is updated when required (PR diff vs origin/main)"
 	@echo "  check-nested-modules    - Verify tidy/build/test for all NESTED_MODULES"
+	@echo "  check-nested-release    - Verify adapter modules build against their required root tag (before tagging them)"
 	@echo "  release                 - Preflight (clean tree, on main, up to date, no duplicate tag, gates pass), then tag/push (VERSION required)"
 	@echo "  publish-godev           - Manually request go.dev to re-index the module"
 	@echo "  proto-gen               - Regenerate notificationpb from its .proto (requires protoc; not part of build/test/CI)"
@@ -140,6 +141,13 @@ check-nested-modules:
 		(cd "$$dir" && go mod tidy -diff && go build ./... && go test ./...) || exit 1; \
 	done
 	@echo "ok: nested modules ($(NESTED_MODULES)) are tidy and build/test cleanly"
+
+# check-nested-release builds each separately tagged adapter module without
+# its replace directive, against the root version its go.mod requires, the
+# way a consumer of a tag such as connect/v0.1.0 would. Run it before tagging
+# a nested module. MODULES narrows it, e.g. make check-nested-release MODULES=connect
+check-nested-release:
+	./scripts/check-nested-release.sh $(MODULES)
 
 # release runs a local preflight before tagging: a dirty tree, a non-main
 # branch, a local main that has diverged from origin/main, a duplicate tag,
