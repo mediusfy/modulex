@@ -22,7 +22,7 @@ ENTRYPOINT ["/receiver"]
 # engine's existing contract), so the image's tool set only widens or
 # narrows coverage, never correctness.
 FROM golang:1.26@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS worker
-RUN apt-get update && apt-get install -y --no-install-recommends git make ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git make \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/worker /worker
 USER 65532:65532

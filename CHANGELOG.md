@@ -48,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/check-consumer-boundary.sh` allows the standard-library-only
   `internal/checkrun` package that `DiagnosticsWithChecks` uses.
 
+- Resolved Wave 6 SonarCloud findings across `.github/scripts/ai_context.py`,
+  `editors/vscode/src/*`, `services/prreview/Dockerfile`, and Go test/fixture
+  files (`approval`, `semindex`, `nats`, `modulex_test.go`, `tools/modboundary`),
+  and updated `TECH_DEBT.md`.
+
 ## [0.19.0] - 2026-12-29
 
 This release moves the `nats`, `rabbitmq`, `watermill` and `grpc` adapters

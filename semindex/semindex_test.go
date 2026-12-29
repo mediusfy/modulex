@@ -66,20 +66,24 @@ func TestDiagnose_StaleRootIsMismatch(t *testing.T) {
 			}
 
 			d := Diagnose(worktree, indexDir, tt.indexName, DefaultMarkerReader())
-
-			if d.Status != StatusMismatch {
-				t.Fatalf("Status = %q, want %q (diagnosis: %+v)", d.Status, StatusMismatch, d)
-			}
-			if d.IndexRoot != staleRoot {
-				t.Errorf("IndexRoot = %q, want %q", d.IndexRoot, staleRoot)
-			}
-			if !strings.Contains(d.Remediation, staleRoot) {
-				t.Errorf("Remediation %q does not name the stale index root %q", d.Remediation, staleRoot)
-			}
-			if !strings.Contains(d.Remediation, worktree) {
-				t.Errorf("Remediation %q does not name the active worktree root %q", d.Remediation, worktree)
-			}
+			assertStaleRootDiagnosis(t, d, worktree, staleRoot)
 		})
+	}
+}
+
+func assertStaleRootDiagnosis(t *testing.T, d Diagnosis, worktree, staleRoot string) {
+	t.Helper()
+	if d.Status != StatusMismatch {
+		t.Fatalf("Status = %q, want %q (diagnosis: %+v)", d.Status, StatusMismatch, d)
+	}
+	if d.IndexRoot != staleRoot {
+		t.Errorf("IndexRoot = %q, want %q", d.IndexRoot, staleRoot)
+	}
+	if !strings.Contains(d.Remediation, staleRoot) {
+		t.Errorf("Remediation %q does not name the stale index root %q", d.Remediation, staleRoot)
+	}
+	if !strings.Contains(d.Remediation, worktree) {
+		t.Errorf("Remediation %q does not name the active worktree root %q", d.Remediation, worktree)
 	}
 }
 
@@ -212,18 +216,18 @@ func TestDiagnose_SymlinkNormalization(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			real := t.TempDir()
+			realDir := t.TempDir()
 			linkParent := t.TempDir()
 			link := filepath.Join(linkParent, "link-to-real")
-			if err := os.Symlink(real, link); err != nil {
+			if err := os.Symlink(realDir, link); err != nil {
 				t.Skipf("symlink not supported in this environment: %v", err)
 			}
 
-			indexDir := filepath.Join(real, tt.indexDir)
+			indexDir := filepath.Join(realDir, tt.indexDir)
 			// The index declares the *real* path; the "active worktree" is
 			// expressed via the symlink. Textually these differ, but they
 			// resolve to the same path on disk.
-			if err := WriteMarkerFile(indexDir, MarkerFileName, real); err != nil {
+			if err := WriteMarkerFile(indexDir, MarkerFileName, realDir); err != nil {
 				t.Fatalf("WriteMarkerFile: %v", err)
 			}
 

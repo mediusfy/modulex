@@ -106,7 +106,7 @@ type stubConsumerInfoJS struct {
 	err error
 }
 
-func (s stubConsumerInfoJS) ConsumerInfo(_ string, _ string, _ ...nats.JSOpt) (*nats.ConsumerInfo, error) {
+func (s stubConsumerInfoJS) ConsumerInfo(_, _ string, _ ...nats.JSOpt) (*nats.ConsumerInfo, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
