@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-29
+
+This release moves the `nats`, `rabbitmq`, `watermill` and `grpc` adapters
+into their own Go modules, joining `connect` and `kafka`. Each adapter is now
+tagged separately (`<adapter>/vX.Y.Z`) and requires this release or later.
+
 ### Added
 
 - `make check-nested-release` (`scripts/check-nested-release.sh`) builds each
@@ -14,128 +20,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rabbitmq`, `watermill`) without its `replace` directive, against the root
   version its `go.mod` requires, the way a consumer of a tag such as
   `connect/v0.1.0` would. Run it before tagging a nested module.
-  `COMPATIBILITY.md` now documents the nested-module release order: these
-  adapters need the next root release, because they use `internal/rpc` or
-  `internal/poolsub`, which v0.18.0 does not contain.
+  `COMPATIBILITY.md` now documents the nested-module release order. The
+  adapters need v0.19.0 or later, because they use `internal/rpc` or
+  `internal/poolsub`, which v0.18.0 does not contain (#308).
 
 - Wired optional `modulex.Tracer` spans through `services/prreview/receiver`
   (`receiver.handle`) and `services/prreview/worker` (`worker.Handle`,
   `worker.reviewOnce`, `worker.runEngineAndAI`) using nil-safe
   `services/prreview/internal/traceutil` helpers, attaching safe request
-  metadata and recording errors on failure.
+  metadata and recording errors on failure (#306).
 
 - Added `apperrors.Flatten` to share `errors.Join` error-tree flattening
-  between `agentreview` and `tools/mcpserver`.
+  between `agentreview` and `tools/mcpserver` (#305).
 
 - Added `contract.Diagnostic` and `contract.Inspect` to share contract
   load/parse/validation diagnostic handling between `tools/agentcli` and
-  `tools/mcpserver`.
-
-### Changed
-
-- Resolved Wave 5 production Go SonarCloud findings by extracting helpers to
-  reduce cognitive complexity (`nats`, `services/prreview/{ai,worker}`,
-  `tools/modboundary`, `contract`, `review`, `discovery`), replacing
-  8-parameter functions with parameter structs (`services/prreview/githubauth`,
-  `rabbitmq`), grouping consecutive same-type parameters (`nats/jetstream`,
-  `watermill`, `services/prreview/store`), deduplicating flag/prefix/error
-  literals (`tools/agentcli/cmd/modulex`, `modtest`, `verify`), and updating
-  `TECH_DEBT.md`.
-
-- Extracted `internal/rpc` (`HealthRouter`, `HealthChecker`, `ReadinessService`,
-  `ServerErrorConfig`, `DefaultCode`, `LogHiddenError`) to share health-check
-  routing and server error mapping between `connect` and `grpc` without
-  changing public APIs.
-
-- Extracted `internal/textutil.TruncateUTF8` to share rune-safe string
-  truncation between `patchapply` and `services/prreview/ai`.
-
-- Simplified `services/prreview/store` (`nowOrDefault`),
-  `services/prreview/worker` (`prepareReview`, `runEngineAndAI`), and
-  `services/prreview/engine` (`newGitRunner`, `fetchAndWarm`), split oversized
-  test functions in `review/protectedpaths_test.go`, `wire_test.go`, and
-  `modulex_test.go`, and updated `TECH_DEBT.md` to archive resolved items.
-
-- Consolidated `patchapply` secret redaction onto `provenance.RedactSecrets`,
-  eliminating the duplicate `secretPatterns` list and `redact()` helper.
-
-- Extracted `runDurableFetchLoop` in `nats` to share the pull/backoff loop
-  between `durableConsumeLoop` and `concurrentDurableConsumeLoop`.
-
-- Aligned `services/prreview`, `agentdocs`, `tools/scaffold`, and adapter
-  packages (`grpc`, `httpx`, `otel`, `nats`, `kafka`, `rabbitmq`) with
-  `CODING_STANDARDS.md` by replacing mutable package-level variables with
-  helper functions and wrapping `apperrors.Error` sentinels on `fmt.Errorf`
-  returns.
-
-- Split `nats/`, `rabbitmq/`, `watermill/`, and `grpc/` (along with
-  `examples/hexagonal/`, `examples/deployment/`, and `integration/`) into
-  nested Go modules (`github.com/mediusfy/modulex/{nats,rabbitmq,watermill,grpc}`),
-  removing `nats-server/v2`, `nats.go`, `amqp091-go`, `watermill`, and direct
-  `google.golang.org/grpc` dependencies from the root `go.mod`.
-
-- Extracted shared `internal/poolsub` and `internal/verifygate` helpers,
-  unified JetStream durable keep-alive loops, simplified `Worker.reviewOnce`
-  and `TestHandle`, and aligned remaining `logKey*` constants.
-
-- Documented repository-wide code review findings in `TECH_DEBT.md`,
-  consolidated shared helpers across `health.go`, `diagnostics.go`, `dag.go`,
-  `grpc`, `nats`, `review`, `tools/agentcli`, and `services/prreview`, and
-  expanded `e2e_test.go` to >=90% core statement coverage.
-
-### Docs
-
-- Synced adapter READMEs (`connect/README.md`, `nats/README.md`,
-  `rabbitmq/README.md`, and new `watermill/README.md`), planning guides
-  (`docs/planning/agent-cli-guide.md`,
-  `docs/planning/eventbus-capabilities-guide.md`,
-  `docs/planning/durable-consumer-operations-guide.md`), and the agent
-  contract (`modulex.agent.yaml`,
-  `contract/testdata/modulex.agent.example.yaml`, `AGENTS.md`, `CLAUDE.md`)
-  with current adapter APIs, `verify.PlanForModules`, and `kafka.EventBus`.
-
-### Fixed
-
-- `editors/tool-surface.json`, the VS Code extension, and the IntelliJ plugin
-  now pass `root` to `recommend_verification`, enabling module-aware focused
-  checks (`verify.PlanForModules`) for nested modules such as `kafka/` and
-  `connect/`.
-
-- `services/prreview` now closes its Firestore or PostgreSQL store client on
-  shutdown via `Store.Close()` (`cmd/receiver` and `cmd/worker`).
-
-- `scripts/check-api-compat.sh` now includes `./apperrors` in the compatibility
-  surface, and `make vuln` now runs `govulncheck` across all `NESTED_MODULES`
-  in addition to the root module.
-
-- `kafka.EventBus` now rejects `kgo.ConsumeTopics` in `WithClientOptions`
-  (`ErrConsumeTopicsOption`), marks unresolved `ReplayNew` offsets before
-  allowing rebalances, bounds durable handler contexts to the poll's
-  rebalance budget, and drains completed async dead-letter writes without
-  waiting for the retry sleep window.
-
-### Added
+  `tools/mcpserver` (#304).
 
 - `app.WithModuleFactory` registers a factory `func(*modulex.Manager) ([]modulex.Module, error)`
   that constructs modules from the initialized `*modulex.Manager` after
-  `WithSetup` runs and before `InitModules`.
+  `WithSetup` runs and before `InitModules` (#301).
 
 - `httpx.NewServerModule` builds a lifecycle-managed HTTP server module
   directly from `*modulex.Manager` (with `WithDependsOn`,
   `WithReadHeaderTimeout`, and `WithServerConfig`), eliminating placeholder
-  `&http.Server{}` pointers.
+  `&http.Server{}` pointers (#301).
 
 - `httpx` REST/JSON helpers: `WriteJSON`, `DecodeJSON[T]` (bounded by
   `http.MaxBytesReader`, `DisallowUnknownFields`, and single-object check),
   `ErrorMapping`, `DefaultErrorMapping`, `WriteError`, and
-  `WithExposeInternalErrors`.
+  `WithExposeInternalErrors` (#301).
 
 - `modulex.BaseModule` (embeddable no-op `Module`/`Starter`/`Stopper`) and
-  `modulex.StartFunc` for lightweight lifecycle modules.
+  `modulex.StartFunc` for lightweight lifecycle modules (#301).
 
 - New `sqldb` package (`github.com/mediusfy/modulex/sqldb`, zero new
   dependencies) providing `NewModule` and `OpenModule` for `*sql.DB`
-  readiness checks (`PingContext`) on `Init` and `Close()` on `Stop`.
+  readiness checks (`PingContext`) on `Init` and `Close()` on `Stop` (#301).
 
 - `rabbitmq.EventBus` now implements `modulex.DurableConsumer` when built
   with the new `WithExchange` option, which routes `Publish` through a
@@ -144,13 +65,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<topic>.<consumer>`; a Nacked message is retried with backoff up to
   `WithDurableMaxDeliver` attempts, then moved to a dead-letter queue
   (`WithDurableRetryBackoff`, `WithDurableDeadLetterSuffix`). Without
-  `WithExchange`, `SubscribeDurable` returns `ErrExchangeRequired`.
+  `WithExchange`, `SubscribeDurable` returns `ErrExchangeRequired` (#294).
 
 - `services/prreview` now embeds a stable `<!-- modulex-prreview:comment -->`
   marker in rendered PR review comments and reconciles existing App-owned
   comments via `CommentFinder` / `RESTCommenter.FindComment` when `CommentID`
   is not yet persisted, preventing duplicate comments after a crash or lease
-  takeover.
+  takeover (#297).
 
 - New Connect adapter, `github.com/mediusfy/modulex/connect`, in its own Go
   module so the root module gains no dependency. It is the Connect
@@ -163,39 +84,111 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   context in request headers, and `NewHealthHandler` serves grpc.health.v1
   Check and Watch from the Manager's health and readiness checks. Serve it
   with `httpx.Serve`; `H2CProtocols` enables plaintext HTTP/2 for gRPC
-  clients. Releases are tagged `connect/vX.Y.Z`.
-
-- New Kafka adapter, `github.com/mediusfy/modulex/kafka`, in its own Go
-  module so the root module gains no dependency. Built on franz-go, it
-  implements `modulex.EventBus` (broadcast `Subscribe`, acknowledged
-  `Publish` plus `PublishWithKey`) and `modulex.DurableConsumer` (consumer
-  groups, in-place retry with backoff up to `WithDurableMaxDeliver`, then a
-  `<topic>.dlq` dead-letter topic). Releases are tagged `kafka/vX.Y.Z`.
-
-- `grpc.StreamServerErrorInterceptor` and `grpc.StreamClientErrorInterceptor`
-  bring the unary error handling to streaming RPCs. The server side maps a
-  streaming handler's returned error with the service's `ErrorMapping` and
-  hides `codes.Internal`/`codes.Unknown` messages; the client side translates
-  every `SendMsg`, `RecvMsg`, `Header` and `CloseSend` error to this
-  package's sentinels. `ServerOptions` and `DialOptions` now include them, so
-  a streaming handler's unmapped internal error no longer reaches the caller
-  verbatim. `ServerOptions` also accepts `ServerErrorInterceptorOption`s,
-  such as `WithServerErrorLogger`, and passes them to both interceptors.
+  clients. Releases are tagged `connect/vX.Y.Z` (#292).
 
 - `kafka.EventBus.SubscribeWithOptions` runs broadcast Kafka handlers on a
   bounded `workerpool` (up to `Workers` at once, `QueueCapacity` waiting),
   matching the NATS, RabbitMQ, and Watermill adapters. Handler errors and
-  panics are logged, and `Close` drains accepted handlers.
+  panics are logged, and `Close` drains accepted handlers (#296).
 
 - `mcpserver`'s `recommend_verification` tool now accepts an optional `root`
   parameter. When set, it discovers the repository's Go modules on disk and
-  plans via `verify.PlanForModules`; when omitted, it preserves `verify.PlanFor`.
+  plans via `verify.PlanForModules`; when omitted, it preserves `verify.PlanFor` (#296).
+
+### Changed
+
+- **Breaking:** split `nats/`, `rabbitmq/`, `watermill/`, and `grpc/` (along with
+  `examples/hexagonal/`, `examples/deployment/`, and `integration/`) into
+  nested Go modules (`github.com/mediusfy/modulex/{nats,rabbitmq,watermill,grpc}`),
+  removing `nats-server/v2`, `nats.go`, `amqp091-go`, `watermill`, and direct
+  `google.golang.org/grpc` dependencies from the root `go.mod` (#302). The root module no longer contains these packages: add the nested
+  module you use with `go get github.com/mediusfy/modulex/<adapter>@latest`.
+  See [Migrating to v0.19.0](docs/planning/migration-guide.md#migrating-to-v0190-adapters-in-their-own-modules).
+
+- `grpc.HealthChecker` is now an alias of the shared `internal/rpc` interface
+  (same methods, so implementations are unaffected), `grpc.HealthServer` is no
+  longer comparable with `==`, and the `ServerErrorInterceptorOption` function
+  type now configures an internal type. Code that only calls the exported
+  constructors and options is unaffected (#305).
+
+- Resolved Wave 5 production Go SonarCloud findings by extracting helpers to
+  reduce cognitive complexity (`nats`, `services/prreview/{ai,worker}`,
+  `tools/modboundary`, `contract`, `review`, `discovery`), replacing
+  8-parameter functions with parameter structs (`services/prreview/githubauth`,
+  `rabbitmq`), grouping consecutive same-type parameters (`nats/jetstream`,
+  `watermill`, `services/prreview/store`), deduplicating flag/prefix/error
+  literals (`tools/agentcli/cmd/modulex`, `modtest`, `verify`), and updating
+  `TECH_DEBT.md` (#307).
+
+- Extracted `internal/rpc` (`HealthRouter`, `HealthChecker`, `ReadinessService`,
+  `ServerErrorConfig`, `DefaultCode`, `LogHiddenError`) to share health-check
+  routing and server error mapping between `connect` and `grpc` without
+  changing public APIs (#305).
+
+- Extracted `internal/textutil.TruncateUTF8` to share rune-safe string
+  truncation between `patchapply` and `services/prreview/ai` (#305).
+
+- Simplified `services/prreview/store` (`nowOrDefault`),
+  `services/prreview/worker` (`prepareReview`, `runEngineAndAI`), and
+  `services/prreview/engine` (`newGitRunner`, `fetchAndWarm`), split oversized
+  test functions in `review/protectedpaths_test.go`, `wire_test.go`, and
+  `modulex_test.go`, and updated `TECH_DEBT.md` to archive resolved items (#305).
+
+- Consolidated `patchapply` secret redaction onto `provenance.RedactSecrets`,
+  eliminating the duplicate `secretPatterns` list and `redact()` helper (#304).
+
+- Extracted `runDurableFetchLoop` in `nats` to share the pull/backoff loop
+  between `durableConsumeLoop` and `concurrentDurableConsumeLoop` (#304).
+
+- Aligned `services/prreview`, `agentdocs`, `tools/scaffold`, and adapter
+  packages (`grpc`, `httpx`, `otel`, `nats`, `kafka`, `rabbitmq`) with
+  `CODING_STANDARDS.md` by replacing mutable package-level variables with
+  helper functions and wrapping `apperrors.Error` sentinels on `fmt.Errorf`
+  returns (#304).
+
+- Extracted shared `internal/poolsub` and `internal/verifygate` helpers,
+  unified JetStream durable keep-alive loops, simplified `Worker.reviewOnce`
+  and `TestHandle`, and aligned remaining `logKey*` constants (#300).
+
+- Documented repository-wide code review findings in `TECH_DEBT.md`,
+  consolidated shared helpers across `health.go`, `diagnostics.go`, `dag.go`,
+  `grpc`, `nats`, `review`, `tools/agentcli`, and `services/prreview`, and
+  expanded `e2e_test.go` to >=90% core statement coverage (#303).
+
+### Docs
+
+- Synced adapter READMEs (`connect/README.md`, `nats/README.md`,
+  `rabbitmq/README.md`, and new `watermill/README.md`), planning guides
+  (`docs/planning/agent-cli-guide.md`,
+  `docs/planning/eventbus-capabilities-guide.md`,
+  `docs/planning/durable-consumer-operations-guide.md`), and the agent
+  contract (`modulex.agent.yaml`,
+  `contract/testdata/modulex.agent.example.yaml`, `AGENTS.md`, `CLAUDE.md`)
+  with current adapter APIs, `verify.PlanForModules`, and `kafka.EventBus` (#299).
 
 ### Fixed
 
+- `editors/tool-surface.json`, the VS Code extension, and the IntelliJ plugin
+  now pass `root` to `recommend_verification`, enabling module-aware focused
+  checks (`verify.PlanForModules`) for nested modules such as `kafka/` and
+  `connect/` (#298).
+
+- `services/prreview` now closes its Firestore or PostgreSQL store client on
+  shutdown via `Store.Close()` (`cmd/receiver` and `cmd/worker`) (#298).
+
+- `scripts/check-api-compat.sh` now includes `./apperrors` in the compatibility
+  surface, and `make vuln` now runs `govulncheck` across all `NESTED_MODULES`
+  in addition to the root module (#298).
+
+- `kafka.EventBus` now rejects `kgo.ConsumeTopics` in `WithClientOptions`
+  (`ErrConsumeTopicsOption`), marks unresolved `ReplayNew` offsets before
+  allowing rebalances, bounds durable handler contexts to the poll's
+  rebalance budget, and drains completed async dead-letter writes without
+  waiting for the retry sleep window (#293).
+
 - `verify.PlanFor` now recognizes the `kafka/` and `connect/` nested Go
   modules and recommends module-local `go -C <dir> test ./...` / `go -C <dir>
-  vet ./...` checks instead of root-module patterns.
+  vet ./...` checks instead of root-module patterns (#296).
 
 ## [0.18.0] - 2026-12-27
 
@@ -226,6 +219,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `discovery.DiscoverContext(ctx, root)` bounds the `git status` call that
   `Discover` makes and returns ctx's error if the scan is cancelled. The MCP
   server passes each request's context through (#285).
+
+- New Kafka adapter, `github.com/mediusfy/modulex/kafka`, in its own Go
+  module so the root module gains no dependency. Built on franz-go, it
+  implements `modulex.EventBus` (broadcast `Subscribe`, acknowledged
+  `Publish` plus `PublishWithKey`) and `modulex.DurableConsumer` (consumer
+  groups, in-place retry with backoff up to `WithDurableMaxDeliver`, then a
+  `<topic>.dlq` dead-letter topic). Releases are tagged `kafka/vX.Y.Z`.
+  Shipped in the v0.18.0 tag but missing from its notes until v0.19.0.
+
+- `grpc.StreamServerErrorInterceptor` and `grpc.StreamClientErrorInterceptor`
+  bring the unary error handling to streaming RPCs. The server side maps a
+  streaming handler's returned error with the service's `ErrorMapping` and
+  hides `codes.Internal`/`codes.Unknown` messages; the client side translates
+  every `SendMsg`, `RecvMsg`, `Header` and `CloseSend` error to this
+  package's sentinels. `ServerOptions` and `DialOptions` now include them, so
+  a streaming handler's unmapped internal error no longer reaches the caller
+  verbatim. `ServerOptions` also accepts `ServerErrorInterceptorOption`s,
+  such as `WithServerErrorLogger`, and passes them to both interceptors.
+  Shipped in the v0.18.0 tag but missing from its notes until v0.19.0.
 
 ### Changed
 
@@ -2135,7 +2147,8 @@ Initial v0 prerelease.
   service locator, and pluggable event-bus adapters (Chi, NATS, RabbitMQ,
   Watermill, OpenTelemetry).
 
-[Unreleased]: https://github.com/mediusfy/modulex/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/mediusfy/modulex/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/mediusfy/modulex/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/mediusfy/modulex/compare/v0.17.2...v0.18.0
 [0.17.2]: https://github.com/mediusfy/modulex/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/mediusfy/modulex/compare/v0.17.0...v0.17.1
