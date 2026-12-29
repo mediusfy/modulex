@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -91,15 +92,7 @@ func (c *Client) Variants(ctx context.Context, targetingKey string) map[string]s
 }
 
 func (c *Client) wanted(key string) bool {
-	if len(c.Keys) == 0 {
-		return true
-	}
-	for _, k := range c.Keys {
-		if k == key {
-			return true
-		}
-	}
-	return false
+	return len(c.Keys) == 0 || slices.Contains(c.Keys, key)
 }
 
 func (c *Client) evaluate(ctx context.Context, targetingKey string) ([]ofrepFlag, error) {
