@@ -31,6 +31,9 @@
 //	QUEUE_BACKEND           "cloudtasks" (default) or "nats"
 //	TASKS_QUEUE_PATH        queue path for follow-up tasks (QUEUE_BACKEND=cloudtasks)
 //	INVOKER_SERVICE_ACCOUNT OIDC service account for follow-up tasks (QUEUE_BACKEND=cloudtasks)
+//	FLAGD_OFREP_URL         flagd OFREP origin for A/B variants (unset: none)
+//	EXPERIMENT_FLAGS        comma-separated flag keys to evaluate (unset: every modulex flag)
+//	RELEASE_VERSION/RELEASE_SHA build identity for GET /version and X-Release
 //	NATS_URL                NATS server URL (QUEUE_BACKEND=nats; default nats.DefaultURL)
 //	NATS_STREAM             JetStream stream name for review tasks (QUEUE_BACKEND=nats; default "PRREVIEW_REVIEWS")
 //	NATS_CONSUMER           durable consumer name (QUEUE_BACKEND=nats; default "prreview-worker")
@@ -61,6 +64,7 @@ import (
 	"github.com/mediusfy/modulex/services/prreview/githubauth"
 	"github.com/mediusfy/modulex/services/prreview/internal/bootstrap"
 	"github.com/mediusfy/modulex/services/prreview/internal/disposition"
+	"github.com/mediusfy/modulex/services/prreview/internal/flags"
 	"github.com/mediusfy/modulex/services/prreview/queue"
 	"github.com/mediusfy/modulex/services/prreview/tenants"
 	"github.com/mediusfy/modulex/services/prreview/webhook"
@@ -161,6 +165,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 		Tenants:    &tenants.SecretManager{Client: secrets, ProjectID: project},
 		LeaseTTL:   leaseTTL,
 		Log:        log,
+	}
+	if fc := flags.FromEnv(log); fc != nil {
+		w.Flags = fc
 	}
 
 	switch backend := bootstrap.EnvOr("QUEUE_BACKEND", "cloudtasks"); backend {

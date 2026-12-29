@@ -108,6 +108,17 @@ docker build -f services/prreview/Dockerfile --target receiver -t <registry>/prr
 docker build -f services/prreview/Dockerfile --target worker   -t <registry>/prreview-worker .
 ```
 
+Pass `--build-arg RELEASE_SHA=<full sha> --build-arg RELEASE_VERSION=<YYYY.MM.DD-shortsha>` to
+stamp the build: both binaries then answer `GET /version` with
+`{"service","version","sha","variant"}` and send `X-Release` on every response (the mediusfy
+deploy-versioning convention; `RELEASE_VARIANT` names a variant deployment).
+
+A/B variants come from flagd over OFREP. Set `FLAGD_OFREP_URL` (for example the flagd tailnet
+proxy, `http://<ip>:8016`) on the worker and, optionally, `EXPERIMENT_FLAGS` to the keys to
+evaluate. Each job evaluates the flags whose `metadata.product` is `modulex` with the repository
+(`owner/repo`) as targeting key, so a repository stays in one variant, and puts every served
+variant on the `worker.Handle` span as `flag.<key>`. Unset, or flagd down, means no variants.
+
 ## Self-hosted backends (Postgres + NATS)
 
 The default deployment is the GCP one above. For a self-hosted cluster

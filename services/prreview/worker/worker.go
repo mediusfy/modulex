@@ -52,6 +52,7 @@ const (
 	logKeyProvider = "provider"
 	logKeySHA      = "sha"
 	logKeyTokens   = "tokens"
+	logKeyVariants = "variants"
 )
 
 // Worker wires the job pipeline. Every dependency is an interface with an
@@ -83,6 +84,14 @@ type Worker struct {
 	Now      func() time.Time
 	// NewOwner mints the lease fencing token; overridable in tests.
 	NewOwner func() string
+	// Flags serves A/B variants per repository; optional (nil serves none).
+	Flags FlagEvaluator
+}
+
+// FlagEvaluator returns flag key -> variant for a targeting key and never fails:
+// an unavailable flag service yields no variants.
+type FlagEvaluator interface {
+	Variants(ctx context.Context, targetingKey string) map[string]string
 }
 
 func (w *Worker) now() time.Time {
@@ -106,17 +115,34 @@ func (w *Worker) newOwner() string {
 
 // Handle processes one review task.
 func (w *Worker) Handle(ctx context.Context, req webhook.ReviewRequest) (err error) {
-	ctx, span := traceutil.Start(ctx, w.Tracer, "worker.Handle", map[string]any{
+	attrs := map[string]any{
 		"delivery_id": req.DeliveryID,
 		"owner":       req.Owner,
 		"repo":        req.Repo,
 		"pr_number":   req.PRNumber,
-	})
+	}
+	w.addVariants(ctx, req, attrs)
+	ctx, span := traceutil.Start(ctx, w.Tracer, "worker.Handle", attrs)
 	defer func() {
 		traceutil.RecordError(span, err)
 		span.End()
 	}()
 	return w.handle(ctx, req, true)
+}
+
+// addVariants puts each served A/B variant on the job's span as flag.<key>,
+// bucketed per repository so a repository stays in one variant.
+func (w *Worker) addVariants(ctx context.Context, req webhook.ReviewRequest, attrs map[string]any) {
+	if w.Flags == nil {
+		return
+	}
+	variants := w.Flags.Variants(ctx, req.Owner+"/"+req.Repo)
+	for key, variant := range variants {
+		attrs["flag."+key] = variant
+	}
+	if len(variants) > 0 && w.Log != nil {
+		w.Log.InfoContext(ctx, "experiment variants", logKeyVariants, variants)
+	}
 }
 
 // handle processes one review task. followHead allows one re-run for the

@@ -12,6 +12,12 @@ RUN CGO_ENABLED=0 go build -o /out/receiver ./cmd/receiver \
 
 # The receiver is pure network + Firestore + Tasks: distroless.
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS receiver
+# Build identity for GET /version and X-Release:
+#   --build-arg RELEASE_SHA=$(git rev-parse HEAD) --build-arg RELEASE_VERSION=$(date -u +%Y.%m.%d)-$(git rev-parse --short=7 HEAD)
+ARG RELEASE_SHA=""
+ARG RELEASE_VERSION=""
+ENV RELEASE_SHA=$RELEASE_SHA RELEASE_VERSION=$RELEASE_VERSION
+LABEL org.opencontainers.image.revision=$RELEASE_SHA org.opencontainers.image.version=$RELEASE_VERSION
 COPY --from=build /out/receiver /receiver
 ENTRYPOINT ["/receiver"]
 
@@ -25,6 +31,10 @@ FROM golang:1.26@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git make \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/worker /worker
+ARG RELEASE_SHA=""
+ARG RELEASE_VERSION=""
+ENV RELEASE_SHA=$RELEASE_SHA RELEASE_VERSION=$RELEASE_VERSION
+LABEL org.opencontainers.image.revision=$RELEASE_SHA org.opencontainers.image.version=$RELEASE_VERSION
 USER 65532:65532
 # The nonroot uid has no home; tenant checks that run go/make need a
 # writable cache, and /tmp is the only writable path on Cloud Run.

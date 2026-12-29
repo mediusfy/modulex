@@ -597,6 +597,37 @@ func TestWorkerTracing(t *testing.T) {
 		}
 	})
 
+	t.Run("puts served variants on the job span", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			variants map[string]string
+			want     map[string]any
+		}{
+			{"two variants", map[string]string{"review-prompt": "treatment", "model": "b"}, map[string]any{"flag.review-prompt": "treatment", "flag.model": "b"}},
+			{"no variants", map[string]string{}, map[string]any{}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tracer := &tracetest.Tracer{}
+				f := newFixture("")
+				f.w.Tracer = tracer
+				fe := &fakeFlags{variants: tc.variants}
+				f.w.Flags = fe
+				if err := f.w.Handle(context.Background(), req()); err != nil {
+					t.Fatalf("Handle() error = %v", err)
+				}
+				if fe.key != "mediusfy/demo" {
+					t.Errorf("targeting key = %q, want mediusfy/demo", fe.key)
+				}
+				tracetest.AssertSpan(t, tracer.Spans[0], "worker.Handle", 0, tc.want)
+				for k := range tracer.Spans[0].Attrs {
+					if _, ok := tc.want[k]; !ok && strings.HasPrefix(k, "flag.") {
+						t.Errorf("unexpected span attr %q", k)
+					}
+				}
+			})
+		}
+	})
+
 	t.Run("records error and ends all spans on engine failure", func(t *testing.T) {
 		tracer := &tracetest.Tracer{}
 		f := newFixture("")
@@ -613,4 +644,14 @@ func TestWorkerTracing(t *testing.T) {
 			tracetest.AssertSpan(t, sp, wantNames[i], 1, nil)
 		}
 	})
+}
+
+type fakeFlags struct {
+	variants map[string]string
+	key      string
+}
+
+func (f *fakeFlags) Variants(_ context.Context, key string) map[string]string {
+	f.key = key
+	return f.variants
 }
