@@ -6,7 +6,9 @@ Accepted. Implementation plan items 1-4 and 6 are complete: benchmarks,
 the `workerpool` processor, opt-in `SubscribeWithOptions` integration for
 Watermill and RabbitMQ, and the explicitly concurrent JetStream mode
 (`nats.JetStreamEventBus.SubscribeDurableWithOptions`) have merged. Core
-NATS follows adapter rule 4 with `nats.EventBus.SubscribeWithOptions`.
+NATS follows adapter rule 4 with `nats.EventBus.SubscribeWithOptions`, and
+RabbitMQ durable consumers have the same concurrent mode
+(`rabbitmq.EventBus.SubscribeDurableWithOptions`).
 Item 6 also gained `workerpool.Monitor`, which collects every
 subscription pool's `Stats` in one place. Item 5 (optional `ants/v2`
 adapter) was evaluated against benchmarks on 2026-12-29 and is **not
