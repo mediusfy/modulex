@@ -145,12 +145,14 @@ func New(options Options) (*Processor, error) {
 		done:    make(chan struct{}),
 		monitor: options.Monitor,
 	}
+	// Register before starting workers so a snapshot taken as soon as New
+	// returns always includes this processor.
+	if p.monitor != nil {
+		p.monitor.add(p, options.Name)
+	}
 	p.wg.Add(options.Workers)
 	for i := 0; i < options.Workers; i++ {
 		go p.worker()
-	}
-	if p.monitor != nil {
-		p.monitor.add(p, options.Name)
 	}
 	return p, nil
 }

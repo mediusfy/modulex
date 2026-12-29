@@ -232,6 +232,8 @@ type Manager struct {
 	// attribMu protects the service attribution fields below, which
 	// Diagnostics reports per module. activeModule is the module whose
 	// Init or Start runPhase is currently running ("" outside a phase).
+	// Lock order: mu before attribMu (RegisterService and ModuleContract
+	// take attribMu while holding mu); never take mu while holding attribMu.
 	attribMu         sync.Mutex
 	activeModule     string
 	serviceProviders map[string]string
