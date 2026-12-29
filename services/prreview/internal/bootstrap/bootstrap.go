@@ -99,6 +99,7 @@ func RequireEnvs(names ...string) ([]string, error) {
 // os.Exit, so a command has exactly one exit point and every deferred
 // cleanup inside run has already happened.
 func Run(name string, run func(context.Context, *slog.Logger) error) int {
+	current = ReleaseFromEnv(name)
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -200,18 +201,19 @@ func ConnectJetStream() (*nats.Conn, nats.JetStreamContext, error) {
 	return conn, js, nil
 }
 
-// HealthMux returns a mux serving only /health.
+// HealthMux returns a mux serving only /health and /version.
 func HealthMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	AddHealth(mux)
 	return mux
 }
 
-// AddHealth registers the /health endpoint on mux.
+// AddHealth registers the /health endpoint and GET /version (the release Run read) on mux.
 func AddHealth(mux *http.ServeMux) {
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	AddVersion(mux, current)
 }
 
 // Serve listens on $PORT (default 8080) with explicit server timeouts until
@@ -228,7 +230,7 @@ func Serve(ctx context.Context, mux *http.ServeMux, log *slog.Logger, msg string
 		return fmt.Errorf("listen: %w", err)
 	}
 	log.InfoContext(ctx, msg, append([]any{LogKeyPort, port}, attrs...)...)
-	return serve(ctx, ln, newServer(mux), log, ShutdownTimeout)
+	return serve(ctx, ln, newServer(WithRelease(mux, current)), log, ShutdownTimeout)
 }
 
 // newServer returns an http.Server with explicit timeouts: the default
