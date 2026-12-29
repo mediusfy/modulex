@@ -586,7 +586,7 @@ type consumeLoopConfig struct {
 }
 
 func (r *EventBus) consumeLoop(ctx context.Context, cfg consumeLoopConfig) {
-	defer r.finishConsumer(ctx, cfg.tag, cfg.cancel, cfg.stopped, cfg.processor)
+	defer r.finishConsumer(ctx, cfg.tag, cfg.msgs, cfg.cancel, cfg.stopped, cfg.processor)
 	for {
 		select {
 		case <-ctx.Done():
@@ -605,9 +605,10 @@ func (r *EventBus) consumeLoop(ctx context.Context, cfg consumeLoopConfig) {
 }
 
 // finishConsumer tears down one consumer when its loop exits: it cancels the
-// consumer at the broker, drains processor (if any), and marks the consumer
-// stopped.
-func (r *EventBus) finishConsumer(ctx context.Context, tag string, cancel context.CancelFunc, stopped chan struct{}, processor *workerpool.Processor) {
+// consumer at the broker, returns deliveries the loop never read, drains
+// processor (if any), and marks the consumer stopped.
+func (r *EventBus) finishConsumer(ctx context.Context, tag string, msgs <-chan amqp.Delivery, cancel context.CancelFunc, stopped chan struct{},
+	processor *workerpool.Processor) {
 	cancel()
 	// Cancel this consumer at the broker whenever this loop exits, for
 	// any reason: ctx cancellation (including Close's own cancel, or an
@@ -623,7 +624,9 @@ func (r *EventBus) finishConsumer(ctx context.Context, tag string, cancel contex
 	// -- like the duplicate-tag problem this adapter's unique tags
 	// already guard against -- would take down the whole shared
 	// channel).
-	_ = r.ch.Cancel(tag, false)
+	if err := r.ch.Cancel(tag, false); err == nil {
+		r.requeueUnread(ctx, tag, msgs)
+	}
 	if processor != nil {
 		// ctx is usually already cancelled here (that is why the loop
 		// exited), so drain in-flight deliveries on a context that keeps
@@ -636,6 +639,20 @@ func (r *EventBus) finishConsumer(ctx context.Context, tag string, cancel contex
 		close(stopped)
 	}
 	r.mu.Unlock()
+}
+
+// requeueUnread returns to their queues the deliveries the broker sent tag
+// that its loop never read. Without it they stay unacknowledged, invisible to
+// every other consumer, until the channel closes, which on a long-lived
+// shared channel can be never. After a successful Cancel the client closes
+// msgs once its buffer is drained, so this returns.
+func (r *EventBus) requeueUnread(ctx context.Context, tag string, msgs <-chan amqp.Delivery) {
+	for d := range msgs {
+		if err := d.Nack(false, true); err != nil {
+			r.logger.ErrorContext(ctx, "failed to requeue unread message",
+				slog.String("consumer_tag", tag), slog.Any(logKeyError, err))
+		}
+	}
 }
 
 // isContextDoneErr reports whether err is (or wraps) context.Canceled or

@@ -395,7 +395,10 @@ func TestEndToEnd_DiagnosticsConfigAndTaskSupervision(t *testing.T) {
 	stopErr := mgr.StopModules(ctx)
 	require.Error(t, stopErr)
 	assert.Equal(t, modulex.StateStopped, mgr.State())
-	assert.GreaterOrEqual(t, taskErrCalls.Load(), int32(2))
+	// The task error handler runs after a task's handle finishes and the
+	// task leaves m.tasks (tasks.go), so neither Wait nor StopModules
+	// orders it before this check.
+	assert.Eventually(t, func() bool { return taskErrCalls.Load() >= 2 }, 2*time.Second, 5*time.Millisecond)
 	// Idempotent second StopModules returns nil.
 	require.NoError(t, mgr.StopModules(ctx))
 }

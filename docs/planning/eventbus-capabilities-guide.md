@@ -206,7 +206,9 @@ err := eb.SubscribeDurable(ctx, "orders.created", handle,
   consumer dies holding a message. `DeliveryCount` comes from the quorum
   queue's `x-delivery-count` header.
 - **Ordering**: prefetch 1 per subscription, so each message is resolved
-  before the next is delivered.
+  before the next is delivered. `SubscribeDurableWithOptions` trades that
+  order for concurrency: prefetch becomes `Workers + QueueCapacity` and up
+  to `Workers` handlers run at once, with every other rule here unchanged.
 - **Dead-letter**: `DeadLetter`, or a `Nack` on the last attempt, rejects
   the message and the broker moves it to `<topic>.<consumer>` plus
   `WithDurableDeadLetterSuffix` (default `.dlq`). An empty suffix drops it.
