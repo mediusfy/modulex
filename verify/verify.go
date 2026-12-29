@@ -361,22 +361,7 @@ func (p planner) focusedChecksForFile(path string) []CheckSpec {
 		return p.focusedChecksForExample(path)
 
 	case path == "go.mod" || path == "go.sum":
-		return []CheckSpec{
-			{
-				Name:         "check-api-compat",
-				Command:      "make check-api-compat",
-				Category:     provenance.VerificationFocused,
-				Reason:       fmt.Sprintf("%s changed; dependency changes can affect the public API surface", path),
-				RequiredTool: "go",
-			},
-			{
-				Name:         "go-mod-verify",
-				Command:      "go mod verify",
-				Category:     provenance.VerificationFocused,
-				Reason:       fmt.Sprintf("%s changed; verify downloaded modules match go.sum checksums", path),
-				RequiredTool: "go",
-			},
-		}
+		return goModChecks(path)
 
 	case path == "CHANGELOG.md":
 		return []CheckSpec{
@@ -401,6 +386,25 @@ func (p planner) focusedChecksForFile(path string) []CheckSpec {
 			return nestedModuleChecks(path, dir)
 		}
 		return fallbackToFullGates(path)
+	}
+}
+
+func goModChecks(path string) []CheckSpec {
+	return []CheckSpec{
+		{
+			Name:         "check-api-compat",
+			Command:      "make check-api-compat",
+			Category:     provenance.VerificationFocused,
+			Reason:       fmt.Sprintf("%s changed; dependency changes can affect the public API surface", path),
+			RequiredTool: "go",
+		},
+		{
+			Name:         "go-mod-verify",
+			Command:      "go mod verify",
+			Category:     provenance.VerificationFocused,
+			Reason:       fmt.Sprintf("%s changed; verify downloaded modules match go.sum checksums", path),
+			RequiredTool: "go",
+		},
 	}
 }
 

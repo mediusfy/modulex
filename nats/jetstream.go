@@ -835,7 +835,7 @@ func nextDurableFetchBackoff(d time.Duration) time.Duration {
 	return d
 }
 
-// isTerminalFetchError reports whether err from sub.Fetch indicates a
+// isTerminalFetchErrorMatch reports whether err from sub.Fetch indicates a
 // condition that will never resolve itself by retrying: the connection is
 // permanently closed, or the pull consumer no longer exists server-side
 // (deleted, or the subscription/consumer was otherwise torn down). Retrying
@@ -857,17 +857,9 @@ func nextDurableFetchBackoff(d time.Duration) time.Duration {
 // client, and are inherently fragile to upstream wording changes. If they
 // under-match, the only consequence is that durableConsumeLoop falls back
 // to its (already-implemented) exponential backoff instead of exiting
-// immediately — not a hot loop — so isTerminalFetchErrorMatch's matchedVia
-// result lets the caller log when this fallback, rather than a sentinel,
-// is what matched, making that drift observable instead of silent.
-func isTerminalFetchError(err error) bool {
-	matched, _ := isTerminalFetchErrorMatch(err)
-	return matched
-}
-
-// isTerminalFetchErrorMatch is isTerminalFetchError's implementation, also
-// reporting whether the match came from a typed sentinel ("sentinel") or
-// the string-substring fallback ("substring"), for caller-side logging.
+// immediately — not a hot loop — so matchedVia lets the caller log when
+// this fallback, rather than a sentinel, is what matched, making that
+// drift observable instead of silent.
 func isTerminalFetchErrorMatch(err error) (matched bool, matchedVia string) {
 	switch {
 	case errors.Is(err, nats.ErrConnectionClosed),

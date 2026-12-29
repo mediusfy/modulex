@@ -18,12 +18,15 @@ import (
 
 const (
 	// The hosted Debian worker installs Git here. Do not search the tenant checkout.
-	workerGit     = "/usr/bin/git"
-	queued        = "queued"
-	running       = "running"
-	completed     = "completed"
-	blocked       = "blocked"
-	commentMarker = "<!-- modulex-prreview:comment -->"
+	workerGit         = "/usr/bin/git"
+	queued            = "queued"
+	running           = "running"
+	completed         = "completed"
+	blocked           = "blocked"
+	statusPass        = string(provenance.StatusPass)
+	statusFail        = string(provenance.StatusFail)
+	statusUnavailable = string(provenance.StatusUnavailable)
+	commentMarker     = "<!-- modulex-prreview:comment -->"
 )
 
 type report struct {
@@ -111,22 +114,24 @@ func (r *report) render() string {
 }
 
 func (r *report) writeProgress(b *strings.Builder) {
-	if r.state == running || r.state == queued {
-		if r.site != "" {
-			name := "reviewing"
-			if r.state == queued {
-				name = "waiting"
-			}
-			fmt.Fprintf(b, "![%s](%s/%s.svg)\n\n", r.state, r.site, name)
+	if r.state != running && r.state != queued {
+		if r.stage != "" {
+			fmt.Fprintf(b, "> [!WARNING]\n> %s\n\n", r.stage)
 		}
-		fmt.Fprintf(b, "%s", r.stage)
-		if r.files != nil {
-			fmt.Fprintf(b, " · %s", fileCount(len(r.files)))
-		}
-		b.WriteString("…\n\n")
-	} else if r.stage != "" {
-		fmt.Fprintf(b, "> [!WARNING]\n> %s\n\n", r.stage)
+		return
 	}
+	if r.site != "" {
+		name := "reviewing"
+		if r.state == queued {
+			name = "waiting"
+		}
+		fmt.Fprintf(b, "![%s](%s/%s.svg)\n\n", r.state, r.site, name)
+	}
+	fmt.Fprintf(b, "%s", r.stage)
+	if r.files != nil {
+		fmt.Fprintf(b, " · %s", fileCount(len(r.files)))
+	}
+	b.WriteString("…\n\n")
 }
 
 func fileCount(count int) string {
@@ -192,9 +197,9 @@ func (r *report) statusLabel(status string) string {
 		switch status {
 		case running:
 			return "![running](" + r.site + "/checking.svg) running"
-		case "fail", blocked, "unavailable":
+		case statusFail, blocked, statusUnavailable:
 			return "![warning](" + r.site + "/blocked.svg) " + status
-		case "pass":
+		case statusPass:
 			return "✅ pass"
 		}
 	}

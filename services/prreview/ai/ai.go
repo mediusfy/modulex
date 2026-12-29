@@ -185,7 +185,7 @@ func anthropicComment(ctx context.Context, cfg Config, results []provenance.Veri
 	client := anthropic.NewClient(option.WithAPIKey(cfg.APIKey))
 	adaptive := anthropic.ThinkingConfigAdaptiveParam{}
 	resp, err := client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:     anthropic.Model(model),
+		Model:     model,
 		MaxTokens: 4096,
 		Thinking:  anthropic.ThinkingConfigParamUnion{OfAdaptive: &adaptive},
 		System:    []anthropic.TextBlockParam{{Text: systemPrompt}},

@@ -151,7 +151,7 @@ func New(options Options) (*Processor, error) {
 		p.monitor.add(p, options.Name)
 	}
 	p.wg.Add(options.Workers)
-	for i := 0; i < options.Workers; i++ {
+	for range options.Workers {
 		go p.worker()
 	}
 	return p, nil

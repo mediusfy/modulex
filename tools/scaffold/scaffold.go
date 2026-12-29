@@ -184,7 +184,15 @@ func Generate(cfg Config) (*Result, error) {
 		return nil, fmt.Errorf("scaffold: parse templates: %w", err)
 	}
 
-	result := &Result{TargetDir: targetDir}
+	files, err := writeScaffoldFiles(tmpl, targetDir, data)
+	if err != nil {
+		return nil, err
+	}
+	return &Result{TargetDir: targetDir, Files: files}, nil
+}
+
+func writeScaffoldFiles(tmpl *template.Template, targetDir string, data Data) ([]string, error) {
+	var files []string
 	for _, spec := range scaffoldFileSpecs() {
 		relPath, err := renderPath(spec.relPath, data)
 		if err != nil {
@@ -203,10 +211,9 @@ func Generate(cfg Config) (*Result, error) {
 		if err := os.WriteFile(outPath, content, 0o644); err != nil {
 			return nil, fmt.Errorf("scaffold: write %s: %w", outPath, err)
 		}
-		result.Files = append(result.Files, outPath)
+		files = append(files, outPath)
 	}
-
-	return result, nil
+	return files, nil
 }
 
 // checkTargetDir refuses to write into an existing, non-empty targetDir

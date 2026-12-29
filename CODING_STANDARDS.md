@@ -11,7 +11,8 @@
 
 ### Hexagonal (Ports & Adapters)
 
-
+- Keep domain/service logic independent of transport and broker adapters; define interfaces in `ports/` (or in the consuming package) and wire concrete implementations at the composition root.
+- Keep the core `modulex` package free of optional adapter dependencies (`make check-consumer-boundary`) and keep feature modules isolated (`make check-module-boundary`). See `examples/hexagonal/` and `examples/deployment/`.
 
 ## 2. Imports
 

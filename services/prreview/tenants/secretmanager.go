@@ -12,6 +12,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+const providerAnthropic = "anthropic"
+
 // SecretManager resolves installation AI keys from Secret Manager
 // (MOD-86): one secret per installation named prreview-ai-<installationID>,
 // payload either a bare API key (legacy: implies provider "anthropic") or
@@ -67,7 +69,7 @@ func parseAIConfigPayload(payload []byte) AIConfig {
 			// missing its provider field, never a legacy anthropic one —
 			// defaulting that case to anthropic would silently disable AI
 			// commentary instead of surfacing the misconfiguration.
-			cfg.Provider = "anthropic"
+			cfg.Provider = providerAnthropic
 		}
 		return AIConfig{Provider: cfg.Provider, APIKey: cfg.APIKey, Model: cfg.Model, BaseURL: cfg.BaseURL}
 	}
@@ -77,7 +79,7 @@ func parseAIConfigPayload(payload []byte) AIConfig {
 	var quoted string
 	if json.Unmarshal(payload, &quoted) == nil {
 		if raw := strings.TrimSpace(quoted); raw != "" {
-			return AIConfig{Provider: "anthropic", APIKey: raw}
+			return AIConfig{Provider: providerAnthropic, APIKey: raw}
 		}
 		return AIConfig{}
 	}
@@ -85,7 +87,7 @@ func parseAIConfigPayload(payload []byte) AIConfig {
 	// format existed. Always anthropic, since that predates
 	// multi-provider support entirely.
 	if raw := strings.TrimSpace(string(payload)); raw != "" {
-		return AIConfig{Provider: "anthropic", APIKey: raw}
+		return AIConfig{Provider: providerAnthropic, APIKey: raw}
 	}
 	return AIConfig{}
 }

@@ -328,6 +328,16 @@ func Plan(ctx context.Context, root, intent string, files []string) (PlanRecord,
 		Approvals:       []ApprovalRequirement{},
 	}
 
+	classifyPlannedFiles(&rec, repo, rules, cleaned)
+
+	vp := verify.PlanForModules(cleaned, repo.Modules)
+	rec.FocusedChecks = plannedChecks(vp.FocusedChecks, repo.Root)
+	rec.FullGates = plannedChecks(vp.FullGates, repo.Root)
+	rec.Rollback = rollbackFor(repo, rec.Files)
+	return rec, nil
+}
+
+func classifyPlannedFiles(rec *PlanRecord, repo discovery.Repository, rules planRules, cleaned []string) {
 	modules := map[string]bool{}
 	impacts := map[string]*BoundaryImpact{}
 	for _, f := range cleaned {
@@ -352,12 +362,6 @@ func Plan(ctx context.Context, root, intent string, files []string) (PlanRecord,
 	for _, name := range sortedKeys(impacts) {
 		rec.Boundaries = append(rec.Boundaries, *impacts[name])
 	}
-
-	vp := verify.PlanForModules(cleaned, repo.Modules)
-	rec.FocusedChecks = plannedChecks(vp.FocusedChecks, repo.Root)
-	rec.FullGates = plannedChecks(vp.FullGates, repo.Root)
-	rec.Rollback = rollbackFor(repo, rec.Files)
-	return rec, nil
 }
 
 // planRules is the subset of the contract Plan applies to each file.
