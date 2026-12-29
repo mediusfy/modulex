@@ -267,12 +267,11 @@ func Plan(ctx context.Context, root, intent string, files []string) (PlanRecord,
 	if err != nil {
 		return PlanRecord{}, err
 	}
-	var boundaries []contract.Boundary
-	var protected, generated []string
+	rules := planRules{}
 	if c != nil {
-		boundaries = c.Boundaries
-		protected = protectedWithContract(c.ProtectedPaths)
-		generated = c.GeneratedPaths
+		rules.boundaries = c.Boundaries
+		rules.protected = protectedWithContract(c.ProtectedPaths)
+		rules.generated = c.GeneratedPaths
 	}
 
 	rec := PlanRecord{
@@ -289,35 +288,19 @@ func Plan(ctx context.Context, root, intent string, files []string) (PlanRecord,
 	modules := map[string]bool{}
 	impacts := map[string]*BoundaryImpact{}
 	for _, f := range cleaned {
-		pf := PlannedFile{Path: f, Module: enclosingModule(f, repo.Modules)}
-		if _, statErr := os.Stat(filepath.Join(repo.Root, filepath.FromSlash(f))); statErr == nil {
-			pf.Exists = true
-		}
+		pf := rules.classify(repo, f)
 		if pf.Module != "" {
 			modules[pf.Module] = true
 		}
-		for _, b := range boundaries {
-			if !pathCovered(f, b.Paths) {
-				continue
-			}
-			pf.Boundaries = append(pf.Boundaries, b.Name)
-			imp, ok := impacts[b.Name]
-			if !ok {
-				imp = &BoundaryImpact{Name: b.Name, Rule: b.Rule}
-				impacts[b.Name] = imp
-			}
-			imp.Files = append(imp.Files, f)
+		for _, name := range pf.Boundaries {
+			impacts[name] = addImpact(impacts[name], rules.boundary(name), f)
 		}
-		if p, ok := review.FirstProtectedMatch(protected, f); ok {
-			pf.ProtectedBy = p
+		if pf.ProtectedBy != "" {
 			rec.Approvals = append(rec.Approvals, ApprovalRequirement{
 				Kind:   "protected_path",
 				Path:   f,
-				Reason: fmt.Sprintf("matches protected path %q; get explicit human approval before changing it (docs/planning/agent-safety-policy.md)", p),
+				Reason: fmt.Sprintf("matches protected path %q; get explicit human approval before changing it (docs/planning/agent-safety-policy.md)", pf.ProtectedBy),
 			})
-		}
-		if p, ok := review.FirstProtectedMatch(generated, f); ok {
-			pf.GeneratedBy = p
 		}
 		rec.Files = append(rec.Files, pf)
 	}
@@ -332,6 +315,50 @@ func Plan(ctx context.Context, root, intent string, files []string) (PlanRecord,
 	rec.FullGates = plannedChecks(vp.FullGates, repo.Root)
 	rec.Rollback = rollbackFor(repo, rec.Files)
 	return rec, nil
+}
+
+// planRules is the subset of the contract Plan applies to each file.
+type planRules struct {
+	boundaries []contract.Boundary
+	protected  []string
+	generated  []string
+}
+
+// classify describes one intended file: whether it exists, its module, the
+// boundaries covering it, and the protected and generated patterns it
+// matches.
+func (r planRules) classify(repo discovery.Repository, f string) PlannedFile {
+	pf := PlannedFile{Path: f, Module: enclosingModule(f, repo.Modules)}
+	if _, err := os.Stat(filepath.Join(repo.Root, filepath.FromSlash(f))); err == nil {
+		pf.Exists = true
+	}
+	for _, b := range r.boundaries {
+		if pathCovered(f, b.Paths) {
+			pf.Boundaries = append(pf.Boundaries, b.Name)
+		}
+	}
+	pf.ProtectedBy, _ = review.FirstProtectedMatch(r.protected, f)
+	pf.GeneratedBy, _ = review.FirstProtectedMatch(r.generated, f)
+	return pf
+}
+
+// boundary returns the contract boundary named name.
+func (r planRules) boundary(name string) contract.Boundary {
+	for _, b := range r.boundaries {
+		if b.Name == name {
+			return b
+		}
+	}
+	return contract.Boundary{Name: name}
+}
+
+// addImpact appends file to imp, creating imp for b if it is nil.
+func addImpact(imp *BoundaryImpact, b contract.Boundary, file string) *BoundaryImpact {
+	if imp == nil {
+		imp = &BoundaryImpact{Name: b.Name, Rule: b.Rule}
+	}
+	imp.Files = append(imp.Files, file)
+	return imp
 }
 
 func cleanPlanPaths(files []string) ([]string, error) {

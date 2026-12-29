@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,7 +75,9 @@ func writeWorkflowFixture(t *testing.T, contractYAML string) string {
 	return root
 }
 
-func TestPlan_RecordsModulesBoundariesApprovalsAndRollback(t *testing.T) {
+// fixturePlan plans a fixed set of edits against writeWorkflowFixture.
+func fixturePlan(t *testing.T) PlanRecord {
+	t.Helper()
 	root := writeWorkflowFixture(t, workflowContract)
 	fixed := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	prev := now
@@ -87,78 +90,86 @@ func TestPlan_RecordsModulesBoundariesApprovalsAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	if rec.SchemaVersion != PlanSchemaVersion || !rec.CreatedAt.Equal(fixed) || rec.Intent != "add a plugin hook" {
 		t.Fatalf("header = %q %v %q", rec.SchemaVersion, rec.CreatedAt, rec.Intent)
 	}
+	if _, err := json.Marshal(rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
 
-	byPath := map[string]PlannedFile{}
+func TestPlan_CleansAndSortsFiles(t *testing.T) {
+	rec := fixturePlan(t)
 	var order []string
 	for _, f := range rec.Files {
-		byPath[f.Path] = f
 		order = append(order, f.Path)
 	}
-	wantOrder := []string{"core/core.go", "core/new.go", "docs/guide/intro.md", "gen/out.go", "go.mod", "plugins/p.go"}
-	if strings.Join(order, ",") != strings.Join(wantOrder, ",") {
-		t.Fatalf("files = %v, want %v (cleaned, de-duplicated, sorted)", order, wantOrder)
+	want := "core/core.go,core/new.go,docs/guide/intro.md,gen/out.go,go.mod,plugins/p.go"
+	if got := strings.Join(order, ","); got != want {
+		t.Fatalf("files = %s, want %s (cleaned, de-duplicated, sorted)", got, want)
 	}
+}
 
-	if f := byPath["core/core.go"]; !f.Exists || f.Module != "." || len(f.Boundaries) != 1 || f.Boundaries[0] != "core" {
-		t.Errorf("core/core.go = %+v, want existing, root module, core boundary", f)
+func TestPlan_ClassifiesEachFile(t *testing.T) {
+	rec := fixturePlan(t)
+	byPath := map[string]PlannedFile{}
+	for _, f := range rec.Files {
+		byPath[f.Path] = f
 	}
-	if f := byPath["core/new.go"]; f.Exists {
-		t.Errorf("core/new.go = %+v, want a new file", f)
+	tests := []struct {
+		path string
+		want PlannedFile
+	}{
+		{path: "core/core.go", want: PlannedFile{Path: "core/core.go", Exists: true, Module: ".", Boundaries: []string{"core"}}},
+		{path: "core/new.go", want: PlannedFile{Path: "core/new.go", Module: ".", Boundaries: []string{"core"}}},
+		{path: "plugins/p.go", want: PlannedFile{Path: "plugins/p.go", Exists: true, Module: "plugins"}},
+		{path: "docs/guide/intro.md", want: PlannedFile{Path: "docs/guide/intro.md", Exists: true, Module: ".", ProtectedBy: "docs/**/*.md"}},
+		{path: "gen/out.go", want: PlannedFile{Path: "gen/out.go", Exists: true, Module: ".", GeneratedBy: "gen/**"}},
+		{path: "go.mod", want: PlannedFile{Path: "go.mod", Exists: true, Module: ".", ProtectedBy: "go.mod"}},
 	}
-	if f := byPath["plugins/p.go"]; f.Module != "plugins" || len(f.Boundaries) != 0 {
-		t.Errorf("plugins/p.go = %+v, want nested module plugins, no boundary", f)
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			got, _ := json.Marshal(byPath[tt.path])
+			want, _ := json.Marshal(tt.want)
+			if string(got) != string(want) {
+				t.Fatalf("file = %s, want %s", got, want)
+			}
+		})
 	}
-	if f := byPath["docs/guide/intro.md"]; f.ProtectedBy != "docs/**/*.md" {
-		t.Errorf("docs/guide/intro.md ProtectedBy = %q, want docs/**/*.md", f.ProtectedBy)
-	}
-	if f := byPath["gen/out.go"]; f.GeneratedBy != "gen/**" {
-		t.Errorf("gen/out.go GeneratedBy = %q, want gen/**", f.GeneratedBy)
-	}
+}
 
-	if strings.Join(rec.AffectedModules, ",") != ".,plugins" {
-		t.Errorf("AffectedModules = %v, want [. plugins]", rec.AffectedModules)
+func TestPlan_AggregatesModulesBoundariesAndApprovals(t *testing.T) {
+	rec := fixturePlan(t)
+	if got := strings.Join(rec.AffectedModules, ","); got != ".,plugins" {
+		t.Errorf("AffectedModules = %s, want .,plugins", got)
 	}
-	if len(rec.Boundaries) != 1 || rec.Boundaries[0].Name != "core" || rec.Boundaries[0].Rule == "" ||
-		strings.Join(rec.Boundaries[0].Files, ",") != "core/core.go,core/new.go" {
-		t.Errorf("Boundaries = %+v", rec.Boundaries)
+	gotB, _ := json.Marshal(rec.Boundaries)
+	wantB := `[{"name":"core","rule":"enforced by make check-core","files":["core/core.go","core/new.go"]}]`
+	if string(gotB) != wantB {
+		t.Errorf("Boundaries = %s, want %s", gotB, wantB)
 	}
-
-	approved := map[string]string{}
+	var approved []string
 	for _, a := range rec.Approvals {
-		if a.Kind != "protected_path" {
-			t.Errorf("approval kind = %q", a.Kind)
-		}
-		approved[a.Path] = a.Reason
+		approved = append(approved, a.Kind+":"+a.Path)
 	}
-	if len(approved) != 2 || approved["go.mod"] == "" || approved["docs/guide/intro.md"] == "" {
-		t.Errorf("Approvals = %+v, want go.mod and docs/guide/intro.md", rec.Approvals)
+	if got := strings.Join(approved, ","); got != "protected_path:docs/guide/intro.md,protected_path:go.mod" {
+		t.Errorf("Approvals = %s", got)
 	}
+}
 
+func TestPlan_ChecksAndRollback(t *testing.T) {
+	rec := fixturePlan(t)
 	if len(rec.FullGates) == 0 {
 		t.Error("FullGates is empty; the plan must always carry the full gates")
 	}
-	var sawPluginTest bool
-	for _, c := range rec.FocusedChecks {
-		if strings.Contains(c.Command, "-C plugins") {
-			sawPluginTest = true
-		}
-	}
-	if !sawPluginTest {
+	if !slices.ContainsFunc(rec.FocusedChecks, func(c CheckView) bool { return strings.Contains(c.Command, "-C plugins") }) {
 		t.Errorf("FocusedChecks = %+v, want a check run from the plugins module", rec.FocusedChecks)
 	}
-
 	// The fixture is not a git repository, so rollback goes through the
 	// patchapply journal.
 	if rec.Rollback.Strategy != "journal" || len(rec.Rollback.Steps) == 0 {
 		t.Errorf("Rollback = %+v, want journal strategy", rec.Rollback)
-	}
-
-	if _, err := json.Marshal(rec); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -215,33 +226,37 @@ func TestInspect_JoinsDiscoveryAndContract(t *testing.T) {
 	if !rep.ContractPresent || rep.ContractError != "" {
 		t.Fatalf("contract state = %v %q", rep.ContractPresent, rep.ContractError)
 	}
-	if len(rep.Modules) != 2 {
-		t.Errorf("Modules = %+v, want root and plugins", rep.Modules)
+	got := map[string]any{
+		"modules":         len(rep.Modules),
+		"projects":        rep.Projects,
+		"boundaries":      rep.Boundaries,
+		"commands":        rep.Commands,
+		"focused_checks":  rep.FocusedChecks,
+		"full_gates":      rep.FullGates,
+		"protected_paths": rep.ProtectedPaths,
+		"generated_paths": rep.GeneratedPaths,
 	}
-	if len(rep.Projects) != 1 || rep.Projects[0].ModulePath != "example.com/demo" {
-		t.Errorf("Projects = %+v", rep.Projects)
+	want := map[string]any{
+		"modules":         2,
+		"projects":        []ProjectView{{Name: "demo", Path: ".", ModulePath: "example.com/demo"}},
+		"boundaries":      []BoundaryView{{Name: "core", Description: "core must stay small", Paths: []string{"core"}, Rule: "enforced by make check-core"}},
+		"commands":        []CommandView{{Name: "go-test", Command: "go test ./...", Class: "safe"}},
+		"focused_checks":  []CheckView{{Name: "fmt", Command: "gofmt -l .", RequiredTool: "gofmt"}},
+		"full_gates":      []CheckView{{Name: "build", Command: "make build", RequiredTool: "go"}},
+		"protected_paths": []string{"go.mod", "docs/**/*.md", "modulex.agent.yaml"},
+		"generated_paths": []string{"gen/**"},
 	}
-	if len(rep.Boundaries) != 1 || rep.Boundaries[0].Paths[0] != "core" {
-		t.Errorf("Boundaries = %+v", rep.Boundaries)
-	}
-	if len(rep.Commands) != 1 || rep.Commands[0].Class != "safe" {
-		t.Errorf("Commands = %+v", rep.Commands)
-	}
-	if len(rep.FocusedChecks) != 1 || len(rep.FullGates) != 1 || rep.FullGates[0].RequiredTool != "go" {
-		t.Errorf("checks = %+v / %+v", rep.FocusedChecks, rep.FullGates)
-	}
-	if strings.Join(rep.ProtectedPaths, ",") != "go.mod,docs/**/*.md,modulex.agent.yaml" {
-		t.Errorf("ProtectedPaths = %v, want the declared ones plus the contract", rep.ProtectedPaths)
-	}
-	if strings.Join(rep.GeneratedPaths, ",") != "gen/**" {
-		t.Errorf("GeneratedPaths = %v", rep.GeneratedPaths)
+	for key := range want {
+		g, _ := json.Marshal(got[key])
+		w, _ := json.Marshal(want[key])
+		if string(g) != string(w) {
+			t.Errorf("%s = %s, want %s", key, g, w)
+		}
 	}
 	// definitely-not-a-real-tool is not one discovery probes, so it is not
 	// reported missing; only probed tools are.
-	for _, m := range rep.MissingTools {
-		if m == "definitely-not-a-real-tool" {
-			t.Errorf("MissingTools = %v reports a tool discovery never probed", rep.MissingTools)
-		}
+	if slices.Contains(rep.MissingTools, "definitely-not-a-real-tool") {
+		t.Errorf("MissingTools = %v reports a tool discovery never probed", rep.MissingTools)
 	}
 }
 

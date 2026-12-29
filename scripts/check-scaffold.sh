@@ -77,7 +77,7 @@ status=$?
 set -e
 # singlechecker exits 3 when the analyzer reports diagnostics; any other
 # non-zero status is a load or build failure, which must not count as a catch.
-if [ "$status" -ne 3 ]; then
+if [[ "$status" -ne 3 ]]; then
 	echo "FAIL: expected modboundary to report the forbidden import of billing/adapters from invoicing (exit 3), got exit $status" >&2
 	exit 1
 fi
