@@ -71,6 +71,8 @@ func (r *EventBus) submitDurableDelivery(ctx context.Context, queue string, hand
 		r.handleDurableDelivery(ctx, queue, handler, d)
 		return nil
 	})
+	// claim fails when a worker or handBackAll already took d; then d is
+	// resolved by that owner and must not be handed back a second time.
 	if err != nil && pending.claim(d) {
 		r.handBack(ctx, queue, d)
 	}
@@ -121,9 +123,15 @@ func (p *pendingDeliveries) claim(d *amqp.Delivery) bool {
 // messages waiting behind running handlers need not wait for them.
 func (p *pendingDeliveries) handBackAll(ctx context.Context, r *EventBus, queue string) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	unclaimed := make([]*amqp.Delivery, 0, len(p.byID))
 	for tag, d := range p.byID {
 		delete(p.byID, tag)
+		unclaimed = append(unclaimed, d)
+	}
+	p.mu.Unlock()
+	// Nack outside the lock: a slow broker must not hold up a worker's
+	// claim, and each delivery is already owned by this call.
+	for _, d := range unclaimed {
 		r.handBack(ctx, queue, d)
 	}
 }

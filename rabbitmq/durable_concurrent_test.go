@@ -213,3 +213,48 @@ func TestSubscribeDurableWithOptions_HandsBackUnstartedOnCancel(t *testing.T) {
 	}
 	require.NoError(t, eb.Close(ctx))
 }
+
+func TestSubscribeDurableWithOptions_CloseHandsBackQueuedAndWaitsForRunning(t *testing.T) {
+	f := newDurableFixture(t)
+	eb := f.bus(t)
+	queue := f.queue(t, f.topic+".svc")
+	f.queue(t, f.topic+".svc.dlq")
+	ctx, cancel := context.WithTimeout(context.Background(), durableWait)
+	defer cancel()
+
+	started := make(chan string, 4)
+	release := make(chan struct{})
+	var finished atomic.Bool
+	require.NoError(t, eb.SubscribeDurableWithOptions(ctx, f.topic, func(_ context.Context, m modulex.DurableMessage) modulex.AckDecision {
+		started <- string(m.Payload)
+		<-release
+		finished.Store(true)
+		return modulex.Ack
+	}, workerpool.Options{Workers: 1, QueueCapacity: 1}, modulex.WithConsumerName("svc")))
+
+	for _, p := range []string{"a", "b"} {
+		require.NoError(t, eb.Publish(ctx, f.topic, []byte(p)))
+	}
+	first := <-started
+
+	closed := make(chan error, 1)
+	go func() { closed <- eb.Close(ctx) }()
+	// The queued message comes back while the running handler still holds
+	// Close open.
+	queued := string(f.getOne(t, queue))
+	assert.ElementsMatch(t, []string{"a", "b"}, []string{first, queued})
+	select {
+	case err := <-closed:
+		t.Fatalf("Close returned (%v) while a handler was still running", err)
+	default:
+	}
+
+	close(release)
+	select {
+	case err := <-closed:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("Close did not return after the running handler finished")
+	}
+	assert.True(t, finished.Load(), "Close must wait for the running handler")
+}
