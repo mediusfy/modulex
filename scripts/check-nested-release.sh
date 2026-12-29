@@ -42,9 +42,20 @@ for dir in "$@"; do
     required="$(cd "$src" && go list -m -f '{{.Version}}' "$root_module")"
     echo "--- $dir (requires $root_module $required) ---"
 
+    # Fail clearly when the required root version is not on the proxy yet,
+    # for example when the require line was bumped before the root tag was
+    # pushed, instead of with a generic build error.
+    if ! (cd "$work" && GOWORK=off GOFLAGS=-mod=mod go mod download "$root_module@$required" >/dev/null 2>&1); then
+        echo "error: $root_module@$required is not available from the module proxy; push that root tag first" >&2
+        failed+=("$dir@$required (root version not published)")
+        continue
+    fi
+
     dst="$work/$dir"
     mkdir -p "$(dirname "$dst")"
     cp -R "$src" "$dst"
+    # -mod=mod lets go update go.mod and go.sum in the temporary copy only,
+    # the same resolution a consumer's `go get` performs.
     if ! (
         cd "$dst" &&
             go mod edit -dropreplace "$root_module" &&
