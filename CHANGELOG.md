@@ -90,97 +90,6 @@ tagged separately (`<adapter>/vX.Y.Z`) and requires this release or later.
   load/parse/validation diagnostic handling between `tools/agentcli` and
   `tools/mcpserver` (#304).
 
-### Changed
-
-- Resolved Wave 5 production Go SonarCloud findings by extracting helpers to
-  reduce cognitive complexity (`nats`, `services/prreview/{ai,worker}`,
-  `tools/modboundary`, `contract`, `review`, `discovery`), replacing
-  8-parameter functions with parameter structs (`services/prreview/githubauth`,
-  `rabbitmq`), grouping consecutive same-type parameters (`nats/jetstream`,
-  `watermill`, `services/prreview/store`), deduplicating flag/prefix/error
-  literals (`tools/agentcli/cmd/modulex`, `modtest`, `verify`), and updating
-  `TECH_DEBT.md`.
-
-- Extracted `internal/rpc` (`HealthRouter`, `HealthChecker`, `ReadinessService`,
-  `ServerErrorConfig`, `DefaultCode`, `LogHiddenError`) to share health-check
-  routing and server error mapping between `connect` and `grpc` without
-  changing public APIs.
-
-- Extracted `internal/textutil.TruncateUTF8` to share rune-safe string
-  truncation between `patchapply` and `services/prreview/ai`.
-
-- Simplified `services/prreview/store` (`nowOrDefault`),
-  `services/prreview/worker` (`prepareReview`, `runEngineAndAI`), and
-  `services/prreview/engine` (`newGitRunner`, `fetchAndWarm`), split oversized
-  test functions in `review/protectedpaths_test.go`, `wire_test.go`, and
-  `modulex_test.go`, and updated `TECH_DEBT.md` to archive resolved items.
-
-- Consolidated `patchapply` secret redaction onto `provenance.RedactSecrets`,
-  eliminating the duplicate `secretPatterns` list and `redact()` helper.
-
-- Extracted `runDurableFetchLoop` in `nats` to share the pull/backoff loop
-  between `durableConsumeLoop` and `concurrentDurableConsumeLoop`.
-
-- Aligned `services/prreview`, `agentdocs`, `tools/scaffold`, and adapter
-  packages (`grpc`, `httpx`, `otel`, `nats`, `kafka`, `rabbitmq`) with
-  `CODING_STANDARDS.md` by replacing mutable package-level variables with
-  helper functions and wrapping `apperrors.Error` sentinels on `fmt.Errorf`
-  returns.
-
-- Split `nats/`, `rabbitmq/`, `watermill/`, and `grpc/` (along with
-  `examples/hexagonal/`, `examples/deployment/`, and `integration/`) into
-  nested Go modules (`github.com/mediusfy/modulex/{nats,rabbitmq,watermill,grpc}`),
-  removing `nats-server/v2`, `nats.go`, `amqp091-go`, `watermill`, and direct
-  `google.golang.org/grpc` dependencies from the root `go.mod`.
-
-- Extracted shared `internal/poolsub` and `internal/verifygate` helpers,
-  unified JetStream durable keep-alive loops, simplified `Worker.reviewOnce`
-  and `TestHandle`, and aligned remaining `logKey*` constants.
-
-- Documented repository-wide code review findings in `TECH_DEBT.md`,
-  consolidated shared helpers across `health.go`, `diagnostics.go`, `dag.go`,
-  `grpc`, `nats`, `review`, `tools/agentcli`, and `services/prreview`, and
-  expanded `e2e_test.go` to >=90% core statement coverage.
-
-### Docs
-
-- Synced adapter READMEs (`connect/README.md`, `nats/README.md`,
-  `rabbitmq/README.md`, and new `watermill/README.md`), planning guides
-  (`docs/planning/agent-cli-guide.md`,
-  `docs/planning/eventbus-capabilities-guide.md`,
-  `docs/planning/durable-consumer-operations-guide.md`), and the agent
-  contract (`modulex.agent.yaml`,
-  `contract/testdata/modulex.agent.example.yaml`, `AGENTS.md`, `CLAUDE.md`)
-  with current adapter APIs, `verify.PlanForModules`, and `kafka.EventBus`.
-
-### Fixed
-
-- RabbitMQ subscriptions of every kind (`Subscribe`, `SubscribeWithOptions`,
-  `SubscribeDurable`) now requeue deliveries their consume loop never read
-  when they stop, instead of leaving them unacknowledged until the channel
-  closes.
-
-- `editors/tool-surface.json`, the VS Code extension, and the IntelliJ plugin
-  now pass `root` to `recommend_verification`, enabling module-aware focused
-  checks (`verify.PlanForModules`) for nested modules such as `kafka/` and
-  `connect/`.
-
-- `services/prreview` now closes its Firestore or PostgreSQL store client on
-  shutdown via `Store.Close()` (`cmd/receiver` and `cmd/worker`).
-
-- `scripts/check-api-compat.sh` now includes `./apperrors` in the compatibility
-  surface, and `make vuln` now runs `govulncheck` across all `NESTED_MODULES`
-  in addition to the root module.
-
-- `kafka.EventBus` now rejects `kgo.ConsumeTopics` in `WithClientOptions`
-  (`ErrConsumeTopicsOption`), marks unresolved `ReplayNew` offsets before
-  allowing rebalances, bounds durable handler contexts to the poll's
-  rebalance budget, and drains completed async dead-letter writes without
-  waiting for the retry sleep window.
-
-### Added
->>>>>>> 6399b93 (refactor: resolve Wave 6 SonarCloud findings)
-
 - `app.WithModuleFactory` registers a factory `func(*modulex.Manager) ([]modulex.Module, error)`
   that constructs modules from the initialized `*modulex.Manager` after
   `WithSetup` runs and before `InitModules` (#301).
@@ -1242,14 +1151,7 @@ No public API changes; this is a dependency, CI and tooling patch release.
   `docs/planning/agent-diff-review-guide.md`'s new "Protected paths"
   section. `CheckProtectedPaths` now applies the file-scoped exceptions
   `docs/planning/agent-safety-policy.md` documents for `CHANGELOG.md`
-  (adding to `## [Unreleased]
-
-### Changed
-
-- Resolved Wave 6 SonarCloud findings across `.github/scripts/ai_context.py`,
-  `editors/vscode/src/*`, `services/prreview/Dockerfile`, and Go test/fixture
-  files (`approval`, `semindex`, `nats`, `modulex_test.go`, `tools/modboundary`),
-  and updated `TECH_DEBT.md`.` is allowed) and `go.mod` (only `retract`
+  (adding to `## [Unreleased]` is allowed) and `go.mod` (only `retract`
   directives are protected) instead of flagging every change to either
   file — the naive whole-file match would have flagged this very changelog
   entry. `contract.Contract.Validate` now also rejects a malformed
