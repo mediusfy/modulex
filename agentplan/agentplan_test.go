@@ -304,3 +304,62 @@ func TestPlan_RejectsInvalidContract(t *testing.T) {
 		})
 	}
 }
+
+func TestInspect_HidesDeclarationsWithSecrets(t *testing.T) {
+	const secret = "abcdef123456"
+	body := strings.Replace(workflowContract, "description: core must stay small", "description: api_key="+secret, 1)
+	rep, err := Inspect(context.Background(), writeWorkflowFixture(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(rep.ContractError, "validation:") || len(rep.Boundaries) != 0 {
+		t.Fatalf("ContractError=%q Boundaries=%+v, want a validation error and no declarations", rep.ContractError, rep.Boundaries)
+	}
+	out, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), secret) {
+		t.Fatalf("report leaks the secret value: %s", out)
+	}
+	if !slices.Equal(rep.ProtectedPaths, []string{"modulex.agent.yaml"}) {
+		t.Fatalf("ProtectedPaths = %v, want the contract file", rep.ProtectedPaths)
+	}
+}
+
+func TestInspect_UnparseableContractStaysProtected(t *testing.T) {
+	rep, err := Inspect(context.Background(), writeWorkflowFixture(t, "projects: ["))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rep.ProtectedPaths, []string{"modulex.agent.yaml"}) {
+		t.Fatalf("ProtectedPaths = %v, want the contract file", rep.ProtectedPaths)
+	}
+}
+
+func TestPlan_RejectsSymlinkEscape(t *testing.T) {
+	root := writeWorkflowFixture(t, workflowContract)
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "file.go"), []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for _, f := range []string{"link/file.go", "link/new.go", "link"} {
+		if _, err := Plan(context.Background(), root, "", []string{f}); !errors.Is(err, ErrInvalidPlanPath) {
+			t.Errorf("Plan(%q) error = %v, want ErrInvalidPlanPath", f, err)
+		}
+	}
+	if _, err := Plan(context.Background(), root, "", []string{"brand/new/dir/x.go"}); err != nil {
+		t.Errorf("a new file in a new directory inside the repository must plan: %v", err)
+	}
+}
+
+func TestShellJoin(t *testing.T) {
+	got := shellJoin([]string{"core/a.go", "a b.go", "it's.go", "planned*.go"})
+	want := `core/a.go 'a b.go' 'it'\''s.go' 'planned*.go'`
+	if got != want {
+		t.Fatalf("shellJoin = %s, want %s", got, want)
+	}
+}

@@ -401,7 +401,8 @@ test harness and boundary analyzer". On every run it:
    throwaway consumer module outside the repository, whose `go.mod`
    replaces `github.com/mediusfy/modulex` with the checkout and pins the
    root module's dependency versions and `go.sum` (so it needs no network
-   once the root module's dependencies are cached);
+   once the root module's dependencies, and those of `tools/scaffold` and
+   `tools/modboundary`, which needs `golang.org/x/tools`, are cached);
 3. runs `go vet` and `go test -race` over the generated code, which drives
    the generated `module_test.go` through the `modtest` helpers above;
 4. runs `modboundary` over the generated modules and requires a clean
@@ -412,9 +413,10 @@ test harness and boundary analyzer". On every run it:
    `billing/ports` import and requires a clean result again.
 
 Nothing is written inside the repository, so it is safe to run next to
-`go test ./...`. It is one of `verify.FullGates()` and `review.Checks()`,
-so `modulex agent verify`/`handoff` and the PR Review workflow run it; it
-is also part of `make ci`.
+`go test ./...`. It is one of `verify.FullGates()` and `review.Checks()`:
+`modulex agent verify -full` runs it (plain `verify` runs focused checks
+only), and `modulex agent handoff` and the PR Review workflow run it
+through `review.Checks()`. It is also part of `make ci`.
 
 ## See also
 

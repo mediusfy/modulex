@@ -4,6 +4,7 @@ package checkrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -16,6 +17,13 @@ type Result struct {
 	Panic    any
 	Panicked bool
 	NilCheck bool
+	// ContextErr reports that Err is (or wraps) context.DeadlineExceeded or
+	// context.Canceled. It is decided inside the recovered call, so callers
+	// need not run a check's own Is/Unwrap methods outside that boundary.
+	ContextErr bool
+	// Waited is how long this probe waited for the check: its own run, or
+	// the run it joined, up to its timeout.
+	Waited time.Duration
 }
 
 // Passed reports whether the check succeeded without a nil function, panic, or error.
@@ -63,7 +71,9 @@ func (r *Runner) Run(ctx context.Context, checks map[string]func(context.Context
 
 	for name, check := range checks {
 		wg.Go(func() {
+			start := time.Now()
 			res := r.runOne(ctx, name, check, timeout)
+			res.Waited = time.Since(start)
 			mu.Lock()
 			results[name] = res
 			if !res.Passed() {
@@ -126,14 +136,15 @@ func (r *Runner) runOne(ctx context.Context, name string, check func(context.Con
 	}
 	if joined {
 		err := fmt.Errorf("check did not return within %s; it was already running: %w", timeout, waitCtx.Err())
-		return Result{Err: err, ErrMsg: err.Error()}
+		return Result{Err: err, ErrMsg: err.Error(), ContextErr: true}
 	}
 	err := fmt.Errorf("check did not return within %s: %w", timeout, waitCtx.Err())
-	return Result{Err: err, ErrMsg: err.Error()}
+	return Result{Err: err, ErrMsg: err.Error(), ContextErr: true}
 }
 
 // invoke calls check, converting a panic (including one raised by a
-// typed-nil error's Error method) into a failed Result.
+// typed-nil error's Error method or an error's Is/Unwrap method) into a
+// failed Result.
 func invoke(ctx context.Context, check func(context.Context) error) (res Result) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -141,7 +152,11 @@ func invoke(ctx context.Context, check func(context.Context) error) (res Result)
 		}
 	}()
 	if err := check(ctx); err != nil {
-		return Result{Err: err, ErrMsg: err.Error()}
+		return Result{
+			Err:        err,
+			ErrMsg:     err.Error(),
+			ContextErr: errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled),
+		}
 	}
 	return Result{}
 }

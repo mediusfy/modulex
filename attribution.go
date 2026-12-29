@@ -4,12 +4,14 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // runAttributed runs runFn for mod with mod marked as the active module,
 // clearing the mark even if runFn panics.
 func (m *Manager) runAttributed(ctx context.Context, mod Module, runFn func(context.Context, Module) error) error {
-	m.setActiveModule(mod.Name())
+	// RegisterModule stores modules under their trimmed name; match it.
+	m.setActiveModule(strings.TrimSpace(mod.Name()))
 	defer m.setActiveModule("")
 	return runFn(ctx, mod)
 }

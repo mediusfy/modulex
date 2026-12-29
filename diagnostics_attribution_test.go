@@ -264,3 +264,24 @@ func TestDiagnosticsWithChecksRunsHealthAndReadinessConcurrently(t *testing.T) {
 	require.Len(t, d.HealthStatus, 1)
 	assert.NotEqual(t, modulex.CheckStatusPass, d.HealthStatus[0].Status)
 }
+
+// TestModuleContractAttributionTrimsModuleName asserts a module whose Name
+// has surrounding spaces is attributed under the trimmed name it is
+// registered with.
+func TestModuleContractAttributionTrimsModuleName(t *testing.T) {
+	t.Parallel()
+
+	manager := newTestManager(nil)
+	require.NoError(t, manager.RegisterModule(newMockModule(t, mockModuleConfig{
+		name: " billing ",
+		onInit: func(reg modulex.Registry) {
+			require.NoError(t, reg.RegisterService("ledger", 1))
+		},
+	})))
+	require.NoError(t, manager.InitModules(context.Background()))
+
+	contract := manager.ModuleContract()
+	require.Len(t, contract.Modules, 1)
+	assert.Equal(t, "billing", contract.Modules[0].Name)
+	assert.Equal(t, []string{"ledger"}, contract.Modules[0].Provides)
+}

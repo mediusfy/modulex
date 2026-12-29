@@ -149,6 +149,10 @@ func Inspect(ctx context.Context, root string) (InspectReport, error) {
 	}
 	rep.ContractPresent = present
 	rep.ContractError = contractErr
+	if present {
+		// The contract file is protected even when it cannot be read.
+		rep.ProtectedPaths = protectedWithContract(nil)
+	}
 	if c == nil {
 		return rep, nil
 	}
@@ -177,7 +181,8 @@ func Inspect(ctx context.Context, root string) (InspectReport, error) {
 }
 
 // inspectContract loads root's contract. It returns the contract when it
-// parsed (even if invalid, so its declarations can still be shown), whether
+// parsed (even if invalid, so its declarations can still be shown, unless
+// validation found a secret-shaped value), whether
 // one is present, a parse or validation problem as text, and only genuine
 // I/O failures as an error.
 func inspectContract(root string) (*contract.Contract, bool, string, error) {
@@ -190,6 +195,10 @@ func inspectContract(root string) (*contract.Contract, bool, string, error) {
 		return nil, false, "", nil
 	case diag.ParseError != nil:
 		return nil, true, fmt.Sprintf("parse: %v", diag.ParseError), nil
+	case diag.ValidationError != nil && errors.Is(diag.ValidationError, contract.ErrSecretValue):
+		// The message names fields and secret kinds, never values; the
+		// declarations themselves may hold the secret, so none are shown.
+		return nil, true, fmt.Sprintf("validation: %v", diag.ValidationError), nil
 	case diag.ValidationError != nil:
 		return diag.Contract, true, fmt.Sprintf("validation: %v", diag.ValidationError), nil
 	default:
@@ -271,6 +280,9 @@ func Plan(ctx context.Context, root, intent string, files []string) (PlanRecord,
 	repo, err := discovery.DiscoverContext(ctx, root)
 	if err != nil {
 		return PlanRecord{}, fmt.Errorf("discovering %q: %w", root, err)
+	}
+	if err := checkWithinRoot(repo.Root, cleaned); err != nil {
+		return PlanRecord{}, err
 	}
 	c, _, contractErr, err := inspectContract(root)
 	if err != nil {
@@ -401,6 +413,62 @@ func cleanPlanPaths(files []string) ([]string, error) {
 	return out, nil
 }
 
+// checkWithinRoot returns ErrInvalidPlanPath for a file whose deepest
+// existing ancestor (the file itself, if it exists) resolves through a
+// symlink to a place outside root. Files that do not exist yet are allowed
+// as long as the directory they would be created in is inside root.
+func checkWithinRoot(root string, files []string) error {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("resolving %q: %w", root, err)
+	}
+	for _, f := range files {
+		p := filepath.Join(root, filepath.FromSlash(f))
+		for {
+			if _, err := os.Lstat(p); err == nil {
+				break
+			}
+			parent := filepath.Dir(p)
+			if parent == p {
+				break
+			}
+			p = parent
+		}
+		real, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			// A dangling link cannot be checked; refuse it.
+			return fmt.Errorf("%w: %q: %w", ErrInvalidPlanPath, f, err)
+		}
+		rel, err := filepath.Rel(realRoot, real)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("%w: %q resolves outside the repository", ErrInvalidPlanPath, f)
+		}
+	}
+	return nil
+}
+
+// shellQuote quotes s for a POSIX shell unless it is made only of
+// characters that need no quoting.
+func shellQuote(s string) string {
+	isSafe := func(r rune) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_./-+=@%:,", r)
+	}
+	safe := s != "" && strings.IndexFunc(s, func(r rune) bool { return !isSafe(r) }) < 0
+	if safe {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// shellJoin shell-quotes each of args and joins them with spaces.
+func shellJoin(args []string) string {
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = shellQuote(a)
+	}
+	return strings.Join(quoted, " ")
+}
+
 // enclosingModule returns the Path of the deepest module containing file.
 func enclosingModule(file string, modules []discovery.GoModule) string {
 	best := ""
@@ -455,10 +523,10 @@ func rollbackFor(repo discovery.Repository, files []PlannedFile) Rollback {
 		steps = append(steps, "make the change in a separate git worktree or on its own branch")
 	}
 	if len(edited) > 0 {
-		steps = append(steps, "restore edited files: git restore --source=HEAD -- "+strings.Join(edited, " "))
+		steps = append(steps, "restore edited files: git --literal-pathspecs restore --source=HEAD -- "+shellJoin(edited))
 	}
 	if len(created) > 0 {
-		steps = append(steps, "remove new files (deleting needs approval if they were not created in this session): "+strings.Join(created, " "))
+		steps = append(steps, "remove new files (deleting needs approval if they were not created in this session): "+shellJoin(created))
 	}
 	steps = append(steps, "once committed, undo with git revert <commit> rather than rewriting history")
 	return Rollback{Strategy: "git", Steps: steps}

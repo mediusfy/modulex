@@ -3,6 +3,7 @@ package checkrun
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -163,4 +164,35 @@ func TestRunner_DoesNotStackStuckRuns(t *testing.T) {
 	_, ok := r.Run(context.Background(), checks, time.Second)
 	require.True(t, ok)
 	assert.Equal(t, int32(2), calls.Load())
+}
+
+// panickyIsErr is an error whose Is method panics.
+type panickyIsErr struct{}
+
+func (panickyIsErr) Error() string { return "boom" }
+func (panickyIsErr) Is(error) bool { panic("is exploded") }
+func (panickyIsErr) Unwrap() error { return nil }
+
+func TestRun_ClassifiesErrorsInsideRecovery(t *testing.T) {
+	var r Runner
+	res, _ := r.Run(context.Background(), map[string]func(context.Context) error{
+		"panicky":  func(context.Context) error { return panickyIsErr{} },
+		"canceled": func(context.Context) error { return fmt.Errorf("wrapped: %w", context.Canceled) },
+		"plain":    func(context.Context) error { return errors.New("plain") },
+	}, time.Second)
+
+	assert.True(t, res["panicky"].Panicked, "a panic in the error's Is method must be recovered")
+	assert.True(t, res["canceled"].ContextErr)
+	assert.False(t, res["plain"].ContextErr)
+}
+
+func TestRun_WaitedIsPerCheck(t *testing.T) {
+	var r Runner
+	res, _ := r.Run(context.Background(), map[string]func(context.Context) error{
+		"fast": func(context.Context) error { return nil },
+		"slow": func(context.Context) error { time.Sleep(150 * time.Millisecond); return nil },
+	}, time.Second)
+
+	assert.GreaterOrEqual(t, res["slow"].Waited, 150*time.Millisecond)
+	assert.Less(t, res["fast"].Waited, 75*time.Millisecond, "a fast check must not report the batch duration")
 }

@@ -73,12 +73,12 @@ arguments and/or `-files a,b`, relative to `-root`) and an optional
 | `files` | each intended file (cleaned, de-duplicated, sorted) with `exists`, its enclosing Go `module`, the contract `boundaries` covering it, and the `protected_by` / `generated_by` pattern it matches |
 | `affected_modules` | the Go modules (`.` for the root) the files belong to |
 | `boundaries` | per boundary: its enforcing `rule` and the intended files it covers |
-| `focused_checks`, `full_gates` | `verify.PlanForModules` for those files, so the plan names the checks `agent verify` will run |
+| `focused_checks`, `full_gates` | `verify.PlanForModules` for those files: a recommendation. `agent verify` plans again from the selected git diff rather than from this record, and runs the full gates only with `-full` |
 | `approvals` | one `protected_path` entry per file matching a protected path; the contract file itself is always protected. Matching is by path only, so a protected `CHANGELOG.md` or `go.mod` is listed even though the diff review later exempts additive `[Unreleased]` entries and non-retract `go.mod` edits |
 | `rollback` | `git` strategy (work in a separate worktree when the tree is dirty, `git restore` for edited files, remove new files, `git revert` once committed) or, outside git, the `patchapply` journal |
 
-An absolute path, one escaping the root, or no file at all is a usage
-error (exit 2). A `modulex.agent.yaml` that is present but unparseable or
+An absolute path, one escaping the root (including through a symlink), or
+no file at all is a usage error (exit 2). A `modulex.agent.yaml` that is present but unparseable or
 invalid fails the plan (`agentplan.ErrInvalidContract`, exit 1) rather
 than producing a record with no boundaries or approvals; run `inspect` to
 see the contract error. `plan` only reads the repository; it never writes the

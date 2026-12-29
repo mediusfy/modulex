@@ -3,7 +3,6 @@ package modulex
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -82,36 +81,13 @@ func runChecks(ctx context.Context, runner *checkrun.Runner, checks map[string]f
 	if len(checks) == 0 {
 		return []CheckResult{}
 	}
-	timed := make(map[string]func(context.Context) error, len(checks))
-	durations := make(map[string]*time.Duration, len(checks))
-	for name, check := range checks {
-		if check == nil {
-			timed[name] = nil
-			continue
-		}
-		d := new(time.Duration)
-		durations[name] = d
-		timed[name] = func(ctx context.Context) error {
-			start := time.Now()
-			defer func() { *d = time.Since(start) }()
-			return check(ctx)
-		}
-	}
-
-	start := time.Now()
-	outcomes, _ := runner.Run(ctx, timed, timeout)
-	elapsed := time.Since(start)
+	outcomes, _ := runner.Run(ctx, checks, timeout)
 
 	results := make([]CheckResult, 0, len(outcomes))
 	for name, out := range outcomes {
-		r := CheckResult{Name: name, Status: checkStatus(out)}
-		// A check that finished reports its own duration; one that timed
-		// out (or was joined while already running) reports how long this
-		// call waited for it.
-		r.DurationNs = elapsed
-		if d, ok := durations[name]; ok && r.Status != CheckStatusTimeout && *d > 0 {
-			r.DurationNs = *d
-		}
+		// Waited is this check's own run time, or how long this call waited
+		// for a run it joined or that timed out.
+		r := CheckResult{Name: name, Status: checkStatus(out), DurationNs: out.Waited}
 		if includeErrors {
 			r.Error = checkErrorText(out)
 		}
@@ -129,7 +105,7 @@ func checkStatus(out checkrun.Result) string {
 		return CheckStatusPanic
 	case out.Err == nil:
 		return CheckStatusPass
-	case errors.Is(out.Err, context.DeadlineExceeded) || errors.Is(out.Err, context.Canceled):
+	case out.ContextErr:
 		return CheckStatusTimeout
 	default:
 		return CheckStatusFail

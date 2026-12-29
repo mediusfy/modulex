@@ -6,7 +6,8 @@
 # throwaway consumer module outside the repository (its go.mod requires
 # github.com/mediusfy/modulex, replaced with this checkout, and pins the same
 # dependency versions and go.sum as the root module, so no network is needed
-# once the root module's dependencies are in the module cache). Then it:
+# once the root module's dependencies, and those of tools/scaffold and
+# tools/modboundary (golang.org/x/tools), are in the module cache). Then it:
 #
 #   1. vets the generated code and runs its generated tests (which drive the
 #      modtest harness: lifecycle order, rollback, resource ownership,
@@ -26,9 +27,11 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 consumer="example.com/scaffoldcheck"
 
-bin_dir="$(mktemp -d)"
-work_dir="$(mktemp -d)"
-trap 'rm -rf "$bin_dir" "$work_dir"' EXIT
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+bin_dir="$tmp_dir/bin"
+work_dir="$tmp_dir/work"
+mkdir "$bin_dir" "$work_dir"
 
 (cd "$repo_root/tools/scaffold" && go build -o "$bin_dir/scaffold" ./cmd/scaffold)
 (cd "$repo_root/tools/modboundary" && go build -o "$bin_dir/modboundary" ./cmd/modboundary)
@@ -48,8 +51,10 @@ trap 'rm -rf "$bin_dir" "$work_dir"' EXIT
 		{ print }
 	' "$repo_root/go.mod"
 	printf '\nrequire github.com/mediusfy/modulex v0.0.0\n'
-	printf '\nreplace github.com/mediusfy/modulex => %s\n' "$repo_root"
 } >"$work_dir/go.mod"
+# go mod edit quotes the path when it needs it (for example a checkout
+# path containing spaces).
+(cd "$work_dir" && go mod edit -replace="github.com/mediusfy/modulex=$repo_root")
 cp "$repo_root/go.sum" "$work_dir/go.sum"
 
 for feature in billing invoicing; do
