@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mediusfy/modulex/apperrors"
+	"github.com/mediusfy/modulex/internal/checkrun"
 )
 
 const (
@@ -228,6 +229,16 @@ type Manager struct {
 	startTotal   time.Duration
 	initTimings  map[string]time.Duration
 	startTimings map[string]time.Duration
+	// attribMu protects the service attribution fields below, which
+	// Diagnostics reports per module. activeModule is the module whose
+	// Init or Start runPhase is currently running ("" outside a phase).
+	attribMu         sync.Mutex
+	activeModule     string
+	serviceProviders map[string]string
+	moduleResolves   map[string]map[string]struct{}
+	// checkRunner runs health/readiness checks for DiagnosticsWithChecks,
+	// joining a probe that overlaps a still-running call of the same check.
+	checkRunner checkrun.Runner
 }
 
 var _ Registry = (*Manager)(nil)
@@ -241,20 +252,22 @@ var _ Registry = (*Manager)(nil)
 func NewManager(opts ...ManagerOption) (*Manager, error) {
 	taskCtx, taskCancel := context.WithCancel(context.Background())
 	m := &Manager{
-		services:        make(map[string]any),
-		modules:         make(map[string]Module),
-		moduleOrder:     make([]string, 0),
-		eventBus:        noopEventBus{},
-		loggerCtx:       slog.Default(),
-		state:           StateConfiguring,
-		tracer:          noopTracer{},
-		panicPolicy:     PanicPolicyLog,
-		tasks:           make(map[string]*TaskHandle),
-		taskErrs:        make([]error, 0),
-		taskCtx:         taskCtx,
-		taskCancel:      taskCancel,
-		healthChecks:    make(map[string]func(context.Context) error),
-		readinessChecks: make(map[string]func(context.Context) error),
+		services:         make(map[string]any),
+		modules:          make(map[string]Module),
+		moduleOrder:      make([]string, 0),
+		eventBus:         noopEventBus{},
+		loggerCtx:        slog.Default(),
+		state:            StateConfiguring,
+		tracer:           noopTracer{},
+		panicPolicy:      PanicPolicyLog,
+		tasks:            make(map[string]*TaskHandle),
+		taskErrs:         make([]error, 0),
+		taskCtx:          taskCtx,
+		taskCancel:       taskCancel,
+		healthChecks:     make(map[string]func(context.Context) error),
+		readinessChecks:  make(map[string]func(context.Context) error),
+		serviceProviders: make(map[string]string),
+		moduleResolves:   make(map[string]map[string]struct{}),
 	}
 	for _, opt := range opts {
 		opt(m)
