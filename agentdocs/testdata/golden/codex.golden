@@ -52,6 +52,7 @@ Focused checks are recommended for a specific, scoped change. Full gates are alw
 | check-changelog | `make check-changelog` | verifies CHANGELOG.md is updated when required (PR diff vs origin/main) | git |
 | check-consumer-boundary | `make check-consumer-boundary` | verifies the core package has no adapter dependencies | go |
 | check-module-boundary | `make check-module-boundary` | runs the modboundary analyzer against examples/deployment to enforce feature-module boundaries | go |
+| check-scaffold | `make check-scaffold` | generates feature modules with tools/scaffold and requires them to pass the modtest harness and the modboundary analyzer | go |
 | lint | `make lint` | runs golangci-lint across the repository; required before any push or release | golangci-lint |
 | test | `make test` | runs the full test suite; required before any push or release | go |
 | test-arch | `make test-arch` | runs the full test suite under the race detector; required before any push or release | go |

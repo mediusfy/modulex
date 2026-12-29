@@ -387,6 +387,35 @@ Its `module_test.go` is the generated one shown above, unmodified — it
 compiles and passes as part of this repository's own `make test` and `make
 test-arch`.
 
+## Continuous proof: `make check-scaffold`
+
+The committed `examples/scaffolded-sample/` proves the templates worked when
+it was generated, but it does not notice a later template or `modtest`
+change that breaks freshly generated code. `make check-scaffold`
+(`scripts/check-scaffold.sh`) closes that gap, and is how this repository
+meets ADR-0031's success criterion "a generated module passes the official
+test harness and boundary analyzer". On every run it:
+
+1. builds `tools/scaffold` and `tools/modboundary` from the checkout;
+2. generates two sibling feature modules (`billing`, `invoicing`) into a
+   throwaway consumer module outside the repository, whose `go.mod`
+   replaces `github.com/mediusfy/modulex` with the checkout and pins the
+   root module's dependency versions and `go.sum` (so it needs no network
+   once the root module's dependencies are cached);
+3. runs `go vet` and `go test -race` over the generated code, which drives
+   the generated `module_test.go` through the `modtest` helpers above;
+4. runs `modboundary` over the generated modules and requires a clean
+   result;
+5. plants a forbidden import (`invoicing` -> `billing/adapters`) and
+   requires `modboundary` to report it (exit status 3; a load or build
+   failure does not count), then swaps it for an allowed
+   `billing/ports` import and requires a clean result again.
+
+Nothing is written inside the repository, so it is safe to run next to
+`go test ./...`. It is one of `verify.FullGates()` and `review.Checks()`,
+so `modulex agent verify`/`handoff` and the PR Review workflow run it; it
+is also part of `make ci`.
+
 ## See also
 
 - [Lifecycle Guide](./lifecycle-guide.md) — the underlying lifecycle

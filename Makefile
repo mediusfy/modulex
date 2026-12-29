@@ -1,4 +1,4 @@
-.PHONY: ci ci-tidy ci-fmt ci-test deps test test-arch test-integration fmt lint lint-nested build vuln check-consumer-boundary check-module-boundary check-api-compat check-changelog check-nested-modules release publish-godev proto-gen help
+.PHONY: ci ci-tidy ci-fmt ci-test deps test test-arch test-integration fmt lint lint-nested build vuln check-consumer-boundary check-module-boundary check-scaffold check-api-compat check-changelog check-nested-modules release publish-godev proto-gen help
 
 help:
 	@echo "Available targets:"
@@ -14,6 +14,7 @@ help:
 	@echo "  vuln                    - Run govulncheck vulnerability scan"
 	@echo "  check-consumer-boundary - Verify core package has no adapter deps"
 	@echo "  check-module-boundary   - Run the optional modboundary analyzer on examples/deployment"
+	@echo "  check-scaffold          - Generate modules with tools/scaffold and run modtest + modboundary on them"
 	@echo "  check-api-compat        - Report API changes since the latest git tag"
 	@echo "  check-changelog         - Verify CHANGELOG.md is updated when required (PR diff vs origin/main)"
 	@echo "  check-nested-modules    - Verify tidy/build/test for all NESTED_MODULES"
@@ -35,6 +36,9 @@ deps:
 #   vuln                         Vulnerability Scan
 #   check-consumer-boundary      Consumer Dependency Boundary
 #   check-module-boundary        Module Boundary Analyzer
+#   check-scaffold               PR Review (review.Checks); no ci.yml job
+#                                yet, since adding one is a protected-path
+#                                change
 #   check-api-compat             API Compatibility Report (advisory)
 #   check-changelog              CHANGELOG.md Check (diff vs origin/main)
 #   check-nested-modules         Nested Go Module matrix
@@ -47,7 +51,7 @@ deps:
 # (serial) make. Every check only reads the tree (ci-tidy uses
 # go mod tidy -diff, which never rewrites go.mod), so make -j ci is safe
 # too, but its output interleaves.
-ci: ci-tidy ci-fmt ci-test test-integration lint vuln check-consumer-boundary check-module-boundary check-api-compat check-changelog check-nested-modules
+ci: ci-tidy ci-fmt ci-test test-integration lint vuln check-consumer-boundary check-module-boundary check-scaffold check-api-compat check-changelog check-nested-modules
 	@echo "ok: every CI check passed locally"
 
 ci-tidy:
@@ -120,6 +124,9 @@ check-consumer-boundary:
 
 check-module-boundary:
 	./scripts/check-module-boundary.sh
+
+check-scaffold:
+	./scripts/check-scaffold.sh
 
 check-api-compat:
 	./scripts/check-api-compat.sh

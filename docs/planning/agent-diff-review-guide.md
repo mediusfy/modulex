@@ -24,7 +24,8 @@ translation layer.
 ## Why this package exists separately from `verify`
 
 `verify.FullGates()` already runs `check-consumer-boundary`,
-`check-module-boundary`, `check-api-compat`, and `check-changelog` — but
+`check-module-boundary`, `check-scaffold`, `check-api-compat`, and
+`check-changelog` — but
 every one of those entries carries `Category provenance.VerificationFull`,
 because `verify`'s job is "what must pass before push or release," not
 "what does this specific diff need reviewed."
@@ -32,7 +33,7 @@ because `verify`'s job is "what must pass before push or release," not
 `provenance.VerificationCategory` separately defines `VerificationBoundary`,
 `VerificationCompatibility`, `VerificationSecretScan`, and
 `VerificationChangelog` precisely for this package's use.
-`review.Checks()` re-declares the same four make targets (minus the secret
+`review.Checks()` re-declares the same five make targets (minus the secret
 scan, which is not a make target — see below) with the category that
 actually describes what each one reviews, so a caller building a diff-review
 report (or a `provenance.Envelope`) can group and label results correctly
@@ -43,6 +44,7 @@ underlying command.
 |---|---|---|
 | `check-consumer-boundary` | `make check-consumer-boundary` | `VerificationBoundary` |
 | `check-module-boundary` | `make check-module-boundary` | `VerificationBoundary` |
+| `check-scaffold` | `make check-scaffold` | `VerificationBoundary` |
 | `check-api-compat` | `make check-api-compat` | `VerificationCompatibility` |
 | `check-changelog` | `make check-changelog` | `VerificationChangelog` |
 | `check-secrets` (`ScanSecrets`, not a make target) | — | `VerificationSecretScan` |
@@ -50,8 +52,8 @@ underlying command.
 
 ## Boundary and compatibility checks are not diff-scoped
 
-`check-consumer-boundary` and `check-module-boundary` inspect the working
-tree as it stands, not a `baseRef..headRef` diff — this matches how they
+`check-consumer-boundary`, `check-module-boundary`, and `check-scaffold`
+inspect the working tree as it stands, not a `baseRef..headRef` diff — this matches how they
 already run in CI (unconditionally, on every push/PR) and in
 `verify.FullGates()`. `check-api-compat` compares the working tree against the
 latest git tag, not against `baseRef`. Only the secret scan is genuinely

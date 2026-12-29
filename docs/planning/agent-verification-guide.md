@@ -153,7 +153,7 @@ func FullGates() []CheckSpec
 `FullGates` returns a copy of the fixed, complete list of this repository's required gates
 before push or release, per `AGENTS.md` ("`make test-arch`, `make build`,
 `make lint`, and `make test` must all pass locally before pushing") plus the
-boundary/compatibility/changelog scripts already wired into the `Makefile`:
+boundary/scaffold/compatibility/changelog scripts already wired into the `Makefile`:
 
 | Gate | Command | `RequiredTool` |
 |---|---|---|
@@ -163,6 +163,7 @@ boundary/compatibility/changelog scripts already wired into the `Makefile`:
 | lint | `make lint` | `golangci-lint` |
 | check-consumer-boundary | `make check-consumer-boundary` | `go` |
 | check-module-boundary | `make check-module-boundary` | `go` |
+| check-scaffold | `make check-scaffold` | `go` |
 | check-api-compat | `make check-api-compat` | `go` |
 | check-changelog | `make check-changelog` | `git` |
 
