@@ -64,20 +64,35 @@ func (h *Handle) Wait(ctx context.Context) error {
 
 // Options configures a Processor. Workers must be positive. QueueCapacity is
 // the number of tasks allowed to wait behind active workers.
+//
+// Monitor and Name are optional. When Monitor is set, New registers the
+// processor with it under Name, and the processor stays in the monitor's
+// snapshots until Close has fully drained it. Every adapter
+// SubscribeWithOptions / SubscribeDurableWithOptions passes its Options to
+// New, so setting Monitor there is how a subscription's pool becomes
+// observable.
 type Options struct {
 	Workers       int
 	QueueCapacity int
+	// Name labels the processor in Monitor snapshots, for example the topic
+	// and consumer it serves. It never affects execution.
+	Name string
+	// Monitor, if non-nil, collects this processor's Stats.
+	Monitor *Monitor
 }
 
-// Stats is a point-in-time processor snapshot.
+// Stats is a point-in-time processor snapshot. It contains only counters
+// and sizes, never task payloads or errors, so it is safe to export as
+// metrics or include in diagnostics.
 type Stats struct {
-	Workers   int
-	Queued    int
-	Running   int
-	Accepted  uint64
-	Completed uint64
-	Failed    uint64
-	Rejected  uint64
+	Workers       int    `json:"workers"`
+	QueueCapacity int    `json:"queue_capacity"`
+	Queued        int    `json:"queued"`
+	Running       int    `json:"running"`
+	Accepted      uint64 `json:"accepted"`
+	Completed     uint64 `json:"completed"`
+	Failed        uint64 `json:"failed"`
+	Rejected      uint64 `json:"rejected"`
 }
 
 type task struct {
@@ -105,6 +120,8 @@ type Processor struct {
 
 	wg sync.WaitGroup
 
+	monitor *Monitor
+
 	running   atomic.Int64
 	accepted  atomic.Uint64
 	completed atomic.Uint64
@@ -126,10 +143,14 @@ func New(options Options) (*Processor, error) {
 		tasks:   make(chan task, options.QueueCapacity),
 		closing: make(chan struct{}),
 		done:    make(chan struct{}),
+		monitor: options.Monitor,
 	}
 	p.wg.Add(options.Workers)
 	for i := 0; i < options.Workers; i++ {
 		go p.worker()
+	}
+	if p.monitor != nil {
+		p.monitor.add(p, options.Name)
 	}
 	return p, nil
 }
@@ -190,6 +211,9 @@ func (p *Processor) Close(ctx context.Context) error {
 			p.inFlight.Wait()
 			close(p.tasks)
 			p.wg.Wait()
+			if p.monitor != nil {
+				p.monitor.remove(p)
+			}
 			close(p.done)
 		}()
 	}
@@ -206,13 +230,14 @@ func (p *Processor) Close(ctx context.Context) error {
 // Stats returns a snapshot suitable for diagnostics and metrics export.
 func (p *Processor) Stats() Stats {
 	return Stats{
-		Workers:   p.workers,
-		Queued:    len(p.tasks),
-		Running:   int(p.running.Load()),
-		Accepted:  p.accepted.Load(),
-		Completed: p.completed.Load(),
-		Failed:    p.failed.Load(),
-		Rejected:  p.rejected.Load(),
+		Workers:       p.workers,
+		QueueCapacity: cap(p.tasks),
+		Queued:        len(p.tasks),
+		Running:       int(p.running.Load()),
+		Accepted:      p.accepted.Load(),
+		Completed:     p.completed.Load(),
+		Failed:        p.failed.Load(),
+		Rejected:      p.rejected.Load(),
 	}
 }
 

@@ -82,6 +82,42 @@ rules hold:
   another consumer; running handlers finish, and `Close` waits for them
   (bounded by its ctx).
 
+### Observing worker pools (`workerpool.Monitor`)
+
+Every `SubscribeWithOptions` and `SubscribeDurableWithOptions` (JetStream,
+core NATS, Kafka, RabbitMQ, Watermill) builds its pool from the
+`workerpool.Options` you pass, so the pool can report to a shared
+`workerpool.Monitor`:
+
+```go
+pools := workerpool.NewMonitor()
+
+err := eb.SubscribeDurableWithOptions(ctx, "orders.created", handle,
+    workerpool.Options{Workers: 8, QueueCapacity: 8, Name: "orders.created/billing", Monitor: pools},
+    modulex.WithConsumerName("billing"))
+
+// Later, from a metrics exporter or a diagnostics endpoint:
+for _, p := range pools.Snapshot() {
+    // p.Name, p.Workers, p.QueueCapacity, p.Queued, p.Running,
+    // p.Accepted, p.Completed, p.Failed, p.Rejected
+}
+total := pools.Total() // one application-wide set of gauges
+```
+
+- `Snapshot` is sorted by `Name` (then registration order), JSON-tagged,
+  and contains only counters and sizes, never payloads or handler errors
+  (ADR-0034 step 6), so it can go straight into logs, metrics or a support
+  ticket.
+- A pool joins the monitor when the subscription starts and leaves once its
+  shutdown has drained it, so a snapshot taken during shutdown still shows
+  the work that is draining.
+- `Queued` close to `QueueCapacity` with `Running == Workers` means the
+  handlers are the bottleneck; a growing `Rejected` count means submissions
+  are being refused because the subscription is shutting down or its ctx
+  ended.
+- `Name` is free text and never affects processing. Without `Monitor` the
+  pool behaves exactly as before.
+
 ## Operational failure modes
 
 ### Broker unreachable / connection lost

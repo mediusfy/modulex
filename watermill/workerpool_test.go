@@ -217,3 +217,41 @@ func TestEventBus_SubscribeWithOptionsCloseUnblocksPendingSubmit(t *testing.T) {
 		})
 	}
 }
+
+func TestEventBus_SubscribeWithOptionsReportsToMonitor(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	mon := workerpool.NewMonitor()
+	bus := watermill.NewEventBus(10, false, false)
+	var received atomic.Int32
+	done := make(chan struct{})
+	require.NoError(t, bus.SubscribeWithOptions(ctx, "work", func(context.Context, []byte) error {
+		if received.Add(1) == 4 {
+			close(done)
+		}
+		return nil
+	}, workerpool.Options{Workers: 2, QueueCapacity: 3, Name: "watermill:work", Monitor: mon}))
+
+	for i := 0; i < 4; i++ {
+		require.NoError(t, bus.Publish(ctx, "work", []byte("payload")))
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for messages")
+	}
+
+	require.Eventually(t, func() bool {
+		snap := mon.Snapshot()
+		return len(snap) == 1 && snap[0].Completed == 4
+	}, 2*time.Second, 5*time.Millisecond)
+	snap := mon.Snapshot()
+	require.Equal(t, "watermill:work", snap[0].Name)
+	require.Equal(t, 2, snap[0].Workers)
+	require.Equal(t, 3, snap[0].QueueCapacity)
+
+	require.NoError(t, bus.Close(ctx))
+	require.Eventually(t, func() bool { return len(mon.Snapshot()) == 0 }, 2*time.Second, 5*time.Millisecond,
+		"the subscription's pool leaves the monitor once the bus has drained it")
+}
