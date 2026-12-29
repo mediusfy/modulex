@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `services/prreview`: both binaries answer `GET /version` and send `X-Release`
   from `RELEASE_VERSION`/`RELEASE_SHA` build args; the worker reads A/B variants
   from flagd over OFREP (`FLAGD_OFREP_URL`, `EXPERIMENT_FLAGS`, product
-  `modulex`, bucketed per repository) and records them on the job span.
+  `modulex`, bucketed per repository) for reviews that run and logs them.
 
 - `make check-scaffold`: generates feature modules with `tools/scaffold` and
   requires them to pass the `modtest` harness and the `modboundary` analyzer

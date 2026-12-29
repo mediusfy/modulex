@@ -636,10 +636,33 @@ func TestHandle_PutsServedVariantsOnTheJobSpan(t *testing.T) {
 			if fe.key != "mediusfy/demo" {
 				t.Errorf("targeting key = %q, want mediusfy/demo", fe.key)
 			}
-			tracetest.AssertSpan(t, tracer.Spans[0], "worker.Handle", 0, tc.want)
-			assertNoExtraFlagAttrs(t, tracer.Spans[0].Attrs, tc.want)
+			review := findSpan(t, tracer, "worker.reviewOnce")
+			tracetest.AssertSpan(t, review, "worker.reviewOnce", 0, tc.want)
+			assertNoExtraFlagAttrs(t, review.Attrs, tc.want)
 		})
 	}
+}
+
+func TestHandle_SkipsFlagsForAnAlreadyReviewedHead(t *testing.T) {
+	f := newFixture("")
+	mustHandle(t, f)
+	fe := &fakeFlags{variants: map[string]string{"x": "b"}}
+	f.w.Flags = fe
+	mustHandle(t, f) // same head again: done, no review runs
+	if fe.key != "" {
+		t.Errorf("flags evaluated for a task that did not run (key %q)", fe.key)
+	}
+}
+
+func findSpan(t *testing.T, tracer *tracetest.Tracer, name string) *tracetest.Span {
+	t.Helper()
+	for _, sp := range tracer.Spans {
+		if sp.Name == name {
+			return sp
+		}
+	}
+	t.Fatalf("no %s span recorded", name)
+	return nil
 }
 
 func assertNoExtraFlagAttrs(t *testing.T, attrs, want map[string]any) {

@@ -115,14 +115,12 @@ func (w *Worker) newOwner() string {
 
 // Handle processes one review task.
 func (w *Worker) Handle(ctx context.Context, req webhook.ReviewRequest) (err error) {
-	attrs := map[string]any{
+	ctx, span := traceutil.Start(ctx, w.Tracer, "worker.Handle", map[string]any{
 		"delivery_id": req.DeliveryID,
 		"owner":       req.Owner,
 		"repo":        req.Repo,
 		"pr_number":   req.PRNumber,
-	}
-	w.addVariants(ctx, req, attrs)
-	ctx, span := traceutil.Start(ctx, w.Tracer, "worker.Handle", attrs)
+	})
 	defer func() {
 		traceutil.RecordError(span, err)
 		span.End()
@@ -130,8 +128,9 @@ func (w *Worker) Handle(ctx context.Context, req webhook.ReviewRequest) (err err
 	return w.handle(ctx, req, true)
 }
 
-// addVariants puts each served A/B variant on the job's span as flag.<key>,
-// bucketed per repository so a repository stays in one variant.
+// addVariants puts each served A/B variant on the review's span attributes as
+// flag.<key> and logs them, bucketed per repository so it stays in one variant.
+// Only a review that runs evaluates flags; skipped and done tasks do not.
 func (w *Worker) addVariants(ctx context.Context, req webhook.ReviewRequest, attrs map[string]any) {
 	if w.Flags == nil {
 		return
@@ -221,12 +220,14 @@ func (w *Worker) currentHead(ctx context.Context, req webhook.ReviewRequest) (st
 }
 
 func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, reviewedSHA, owner string) (err error) {
-	ctx, span := traceutil.Start(ctx, w.Tracer, "worker.reviewOnce", map[string]any{
+	attrs := map[string]any{
 		"delivery_id": req.DeliveryID,
 		"owner":       key.Owner,
 		"repo":        key.Repo,
 		"pr_number":   key.PRNumber,
-	})
+	}
+	w.addVariants(ctx, req, attrs)
+	ctx, span := traceutil.Start(ctx, w.Tracer, "worker.reviewOnce", attrs)
 	defer func() {
 		traceutil.RecordError(span, err)
 		span.End()

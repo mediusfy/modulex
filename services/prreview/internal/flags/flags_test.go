@@ -31,6 +31,9 @@ func TestVariants(t *testing.T) {
 		{"keys limit the result", http.StatusOK, bulkAnswer, []string{"second", "missing"}, map[string]string{"second": "control"}},
 		{"flagd error status", http.StatusInternalServerError, `{"errorCode":"GENERAL"}`, nil, map[string]string{}},
 		{"malformed answer", http.StatusOK, `{"flags":`, nil, map[string]string{}},
+		{"trailing data", http.StatusOK, bulkAnswer + "!", nil, map[string]string{}},
+		{"two JSON values", http.StatusOK, bulkAnswer + bulkAnswer, nil, map[string]string{}},
+		{"trailing whitespace is fine", http.StatusOK, bulkAnswer + "\n ", []string{"second"}, map[string]string{"second": "control"}},
 		{"no flags", http.StatusOK, `{"flags":[]}`, nil, map[string]string{}},
 	}
 	for _, tt := range tests {

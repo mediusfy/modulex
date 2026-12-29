@@ -117,7 +117,8 @@ A/B variants come from flagd over OFREP. Set `FLAGD_OFREP_URL` (for example the 
 proxy, `http://<ip>:8016`) on the worker and, optionally, `EXPERIMENT_FLAGS` to the keys to
 evaluate. Each job evaluates the flags whose `metadata.product` is `modulex` with the repository
 (`owner/repo`) as targeting key, so a repository stays in one variant, and puts every served
-variant on the `worker.Handle` span as `flag.<key>`. Unset, or flagd down, means no variants.
+variant in one `experiment variants` log line and, when a tracer is configured, on the
+`worker.reviewOnce` span as `flag.<key>`. Only a review that runs evaluates flags. Unset, or flagd down, means no variants.
 
 ## Self-hosted backends (Postgres + NATS)
 

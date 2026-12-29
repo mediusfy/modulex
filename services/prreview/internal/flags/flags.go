@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -23,7 +24,10 @@ import (
 const Product = "modulex"
 
 // errStatus marks a non-200 answer from flagd.
-const errStatus apperrors.Error = "flagd answered a non-OK status"
+const (
+	errStatus   apperrors.Error = "flagd answered a non-OK status"
+	errTrailing apperrors.Error = "flagd answer has trailing data"
+)
 
 const (
 	evaluatePath   = "/ofrep/v1/evaluate/flags"
@@ -126,8 +130,12 @@ func (c *Client) evaluate(ctx context.Context, targetingKey string) ([]ofrepFlag
 	var parsed struct {
 		Flags []ofrepFlag `json:"flags"`
 	}
-	if err := json.NewDecoder(body).Decode(&parsed); err != nil {
+	dec := json.NewDecoder(body)
+	if err := dec.Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("decoding flagd answer: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errTrailing // more than one JSON value, or a body cut at maxBody
 	}
 	return parsed.Flags, nil
 }
