@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `services/prreview`: both binaries answer `GET /version` and send `X-Release`
+  from `RELEASE_VERSION`/`RELEASE_SHA` build args; the worker reads A/B variants
+  from flagd over OFREP (`FLAGD_OFREP_URL`, `EXPERIMENT_FLAGS`, product
+  `modulex`, bucketed per repository) for reviews that run and logs them.
+
 - `make check-scaffold`: generates feature modules with `tools/scaffold` and
   requires them to pass the `modtest` harness and the `modboundary` analyzer
   (which must also reject a planted cross-module import). Part of
@@ -45,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Internal refactor with no behaviour or API change: long functions split into
+  helpers (`StopModules`, `review.CheckProtectedPaths`, `agentplan.Plan`,
+  `tools/scaffold.Generate` and others), dead code removed, and repeated
+  string literals in `services/prreview` named as constants.
+
 - `scripts/check-consumer-boundary.sh` allows the standard-library-only
   `internal/checkrun` package that `DiagnosticsWithChecks` uses.
 
@@ -52,6 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `editors/vscode/src/*`, `services/prreview/Dockerfile`, and Go test/fixture
   files (`approval`, `semindex`, `nats`, `modulex_test.go`, `tools/modboundary`),
   and updated `TECH_DEBT.md`.
+
+### Fixed
+
+- `services/prreview`: `FLAGD_OFREP_URL` is trimmed of surrounding whitespace,
+  so a value from a secret or env file with a trailing newline no longer
+  breaks every flag lookup, and a whitespace-only value leaves flags off.
 
 ## [0.19.0] - 2026-12-29
 
