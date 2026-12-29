@@ -206,6 +206,11 @@ func (m *Manager) DiagnosticsWithChecks(ctx context.Context, opts CheckDiagnosti
   is reported; an overlapping later call waits on that same run rather than
   starting a second copy (the same behavior as `httpx`'s health handlers).
 
+To serve this over HTTP, `httpx.DiagnosticsHandler(manager, opts...)`
+writes `DiagnosticsWithChecks` as JSON, optionally with a
+`workerpool.Monitor`'s pool stats as `worker_pools` (see the
+[httpx README](../../httpx/README.md)).
+
 ### Example
 
 ```go
