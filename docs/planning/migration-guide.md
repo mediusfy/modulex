@@ -4,6 +4,40 @@ This guide covers breaking changes introduced during the v0 development series
 and how to update existing code. v0 releases do not guarantee API stability;
 this document is updated with each breaking change to ease upgrades.
 
+## Migrating to v0.19.0: adapters in their own modules
+
+From v0.19.0 the `nats`, `rabbitmq`, `watermill` and `grpc` adapters are
+separate Go modules, like `connect` and `kafka` already were. Import paths do
+not change, but the root `github.com/mediusfy/modulex` module no longer
+contains these packages, so a build that imports one of them fails with
+`no required module provides package github.com/mediusfy/modulex/nats` until
+you add the adapter's module.
+
+### Before
+
+```bash
+go get github.com/mediusfy/modulex@v0.18.0   # brings nats, rabbitmq, watermill, grpc
+```
+
+### After
+
+```bash
+go get github.com/mediusfy/modulex@v0.19.0
+go get github.com/mediusfy/modulex/nats@latest   # once per adapter you import
+go mod tidy
+```
+
+### What changed and why
+
+- Each adapter is tagged on its own as `<adapter>/vX.Y.Z` (for example
+  `nats/v0.19.0`) and requires modulex v0.19.0 or later.
+- The root module no longer pulls in `nats-server/v2`, `nats.go`,
+  `amqp091-go`, `watermill` or `google.golang.org/grpc`, so consumers that use
+  none of these adapters build with fewer dependencies.
+- Keep the adapter and the root module at versions released together: an
+  older adapter tag may not build against a newer root, and the other way
+  round.
+
 ## Migrating `Registry.Go` to the error-returning signature
 
 The supervised task API now requires task functions to return an error and

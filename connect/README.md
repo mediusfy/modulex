@@ -117,3 +117,8 @@ cd connect && go test ./...
 ## Releases
 
 This module is tagged separately from the root module, as `connect/vX.Y.Z`.
+It needs modulex v0.19.0 or later, because it uses `internal/rpc`, which
+v0.18.0 does not contain. See "Sub-package stability"
+in [COMPATIBILITY.md](../COMPATIBILITY.md) for the release order and
+`make check-nested-release MODULES=connect`, which checks the module builds
+against the root version it requires before it is tagged.
