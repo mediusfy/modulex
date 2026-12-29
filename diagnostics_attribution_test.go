@@ -221,3 +221,24 @@ func TestDiagnosticsWithChecksNoChecks(t *testing.T) {
 	assert.Equal(t, []modulex.CheckResult{}, d.HealthStatus)
 	assert.Equal(t, []modulex.CheckResult{}, d.ReadinessStatus)
 }
+
+// TestDiagnosticsWithChecksSeparatesHealthAndReadiness asserts a readiness
+// check is never answered by a still-running health check of the same name.
+func TestDiagnosticsWithChecksSeparatesHealthAndReadiness(t *testing.T) {
+	t.Parallel()
+
+	manager := newTestManager(nil)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	require.NoError(t, manager.RegisterHealthCheck("db", func(context.Context) error {
+		<-release // ignores its context, so it is still running after its timeout
+		return nil
+	}))
+	require.NoError(t, manager.RegisterReadinessCheck("db", func(context.Context) error { return nil }))
+
+	d := manager.DiagnosticsWithChecks(context.Background(), modulex.CheckDiagnosticsOptions{Timeout: 20 * time.Millisecond})
+	require.Len(t, d.HealthStatus, 1)
+	assert.Equal(t, modulex.CheckStatusTimeout, d.HealthStatus[0].Status)
+	require.Len(t, d.ReadinessStatus, 1)
+	assert.Equal(t, modulex.CheckStatusPass, d.ReadinessStatus[0].Status, "readiness must run its own check, not join the health one")
+}

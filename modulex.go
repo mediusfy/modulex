@@ -236,9 +236,12 @@ type Manager struct {
 	activeModule     string
 	serviceProviders map[string]string
 	moduleResolves   map[string]map[string]struct{}
-	// checkRunner runs health/readiness checks for DiagnosticsWithChecks,
+	// healthRunner and readinessRunner run checks for DiagnosticsWithChecks,
 	// joining a probe that overlaps a still-running call of the same check.
-	checkRunner checkrun.Runner
+	// They are separate because the runner keys in-flight calls by name, and
+	// a health check and a readiness check may share one.
+	healthRunner    checkrun.Runner
+	readinessRunner checkrun.Runner
 }
 
 var _ Registry = (*Manager)(nil)

@@ -62,14 +62,14 @@ func (m *Manager) DiagnosticsWithChecks(ctx context.Context, opts CheckDiagnosti
 		timeout = DefaultCheckTimeout
 	}
 	d := m.Diagnostics()
-	d.HealthStatus = m.runChecks(ctx, m.HealthChecks(), timeout, opts.IncludeErrors)
-	d.ReadinessStatus = m.runChecks(ctx, m.ReadinessChecks(), timeout, opts.IncludeErrors)
+	d.HealthStatus = runChecks(ctx, &m.healthRunner, m.HealthChecks(), timeout, opts.IncludeErrors)
+	d.ReadinessStatus = runChecks(ctx, &m.readinessRunner, m.ReadinessChecks(), timeout, opts.IncludeErrors)
 	return d
 }
 
-// runChecks runs checks through the manager's shared runner and returns
-// one CheckResult per check, sorted by name.
-func (m *Manager) runChecks(ctx context.Context, checks map[string]func(context.Context) error,
+// runChecks runs checks through runner and returns one CheckResult per
+// check, sorted by name.
+func runChecks(ctx context.Context, runner *checkrun.Runner, checks map[string]func(context.Context) error,
 	timeout time.Duration, includeErrors bool) []CheckResult {
 	if len(checks) == 0 {
 		return []CheckResult{}
@@ -91,7 +91,7 @@ func (m *Manager) runChecks(ctx context.Context, checks map[string]func(context.
 	}
 
 	start := time.Now()
-	outcomes, _ := m.checkRunner.Run(ctx, timed, timeout)
+	outcomes, _ := runner.Run(ctx, timed, timeout)
 	elapsed := time.Since(start)
 
 	results := make([]CheckResult, 0, len(outcomes))
