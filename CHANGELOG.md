@@ -35,6 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`agentcli.Discover`, `Inspect`, `Plan`), plus
   `review.FirstProtectedMatch`.
 
+- `tools/mcpserver` `inspect_repository` and `plan_change` tools, backed by
+  the new root `agentplan` package that `modulex agent inspect`/`plan` also
+  use.
+
+- `httpx.DiagnosticsHandler` (`WithDiagnosticsCheckErrors`,
+  `WithDiagnosticsCheckTimeout`, `WithWorkerPools`, `WithDiagnosticsLogger`)
+  serves `DiagnosticsWithChecks` and worker pool stats as JSON.
+
 - Wired optional `modulex.Tracer` spans through `services/prreview/receiver`
   (`receiver.handle`) and `services/prreview/worker` (`worker.Handle`,
   `worker.reviewOnce`, `worker.runEngineAndAI`) using nil-safe
