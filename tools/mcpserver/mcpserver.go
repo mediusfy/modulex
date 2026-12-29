@@ -12,8 +12,9 @@
 //	of repository logic.
 //
 // Every tool here is a thin adapter over an existing leaf package —
-// discovery.Discover, contract.Contract/Validate, verify.PlanFor/Run,
-// review.Review, and provenance.Envelope — with no new domain logic. See
+// discovery.Discover, contract.Contract/Validate, agentplan.Inspect/Plan,
+// verify.PlanFor/Run, review.Review, and provenance.Envelope — with no new
+// domain logic. See
 // docs/planning/agent-mcp-server-guide.md for the full tool reference and a
 // worked example.
 //
@@ -64,9 +65,10 @@ import (
 // logs.
 const serverName = "modulex"
 
-// NewServer builds the read-only Modulex MCP server, registering all six
-// tools (discover_repository, read_contract, recommend_verification,
-// run_verification, review_diff, create_handoff). Run it with
+// NewServer builds the read-only Modulex MCP server, registering all eight
+// tools (discover_repository, read_contract, inspect_repository,
+// plan_change, recommend_verification, run_verification, review_diff,
+// create_handoff). Run it with
 // server.Run(ctx, &mcp.StdioTransport{}) (see cmd/mcpserver/main.go), or
 // connect it directly for testing (see mcpserver_test.go).
 func NewServer() *mcp.Server {
@@ -81,6 +83,16 @@ func NewServer() *mcp.Server {
 		Name:        "read_contract",
 		Description: "Read and validate a repository's modulex.agent.yaml contract, if present. Absence of a contract file is reported as present=false, not an error.",
 	}, readContractHandler)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "inspect_repository",
+		Description: "Join discovery with the repository contract: projects, Go modules, composition roots, boundaries, classified commands, declared focused/full checks, protected and generated paths, and required tools that are missing. A broken contract is reported in contract_error, not as an error.",
+	}, inspectRepositoryHandler)
+
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "plan_change",
+		Description: "Before editing, record a plan for a list of intended files: each file's Go module, covering boundaries and protected/generated status, the affected modules, the focused checks and full gates the change will need, the protected-path approvals it requires, and a rollback strategy. Writes nothing.",
+	}, planChangeHandler)
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "recommend_verification",

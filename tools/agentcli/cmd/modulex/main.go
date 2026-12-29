@@ -64,6 +64,7 @@ import (
 
 	"golang.org/x/tools/go/analysis/singlechecker"
 
+	"github.com/mediusfy/modulex/agentplan"
 	"github.com/mediusfy/modulex/provenance"
 	"github.com/mediusfy/modulex/tools/agentcli"
 	"github.com/mediusfy/modulex/tools/modboundary"
@@ -488,7 +489,7 @@ func runPlan(args []string) {
 	rec, err := agentcli.Plan(context.Background(), *root, *intent, intended)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "modulex agent plan: %v\n", err)
-		if errors.Is(err, agentcli.ErrNoPlannedFiles) || errors.Is(err, agentcli.ErrInvalidPlanPath) {
+		if errors.Is(err, agentplan.ErrNoPlannedFiles) || errors.Is(err, agentplan.ErrInvalidPlanPath) {
 			fs.PrintDefaults()
 			os.Exit(2)
 		}
