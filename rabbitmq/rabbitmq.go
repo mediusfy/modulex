@@ -50,6 +50,8 @@ const (
 	logKeyError = "error"
 	// logKeyRequeue is the structured log key for whether a nack requeues.
 	logKeyRequeue = "requeue"
+	// logKeyConsumerTag is the structured log key for an AMQP consumer tag.
+	logKeyConsumerTag = "consumer_tag"
 )
 
 // EventBus implements modulex.EventBus by wrapping a RabbitMQ channel.
@@ -498,8 +500,9 @@ func (r *EventBus) checkClosed() error {
 	return nil
 }
 
-func (r *EventBus) startConsumer(ctx context.Context, topic string, prefetch int) (string, <-chan amqp.Delivery, error) {
+func (r *EventBus) nextConsumerTag() string {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	// The tag includes this *EventBus's own pointer address, not just a
 	// per-instance counter: a documented supported pattern is multiple
 	// EventBus instances sharing one *amqp.Channel, and a bare
@@ -510,7 +513,35 @@ func (r *EventBus) startConsumer(ctx context.Context, topic string, prefetch int
 	// unique per instance, not merely per call on one instance.
 	tag := fmt.Sprintf("modulex-consumer-%p-%d", r, r.nextTag)
 	r.nextTag++
-	r.mu.Unlock()
+	return tag
+}
+
+// configureConsumerQoS applies or validates channel prefetch while holding
+// r.consumeMu.
+func (r *EventBus) configureConsumerQoS(topic string, prefetch int) error {
+	if prefetch > 0 {
+		if err := r.ch.Qos(prefetch, 0, false); err != nil {
+			return fmt.Errorf("%w (prefetch for queue %q): %w", ErrConsumeFailed, topic, err)
+		}
+		// Recorded only on success: this Qos call has now changed the
+		// channel's default prefetch for every consumer created after it,
+		// for the remaining lifetime of this EventBus. There is no way to
+		// read the prior value back in order to restore it once this
+		// subscription stops, so the leaked default is treated as
+		// permanent for this channel.
+		r.qosOwnedByPool = true
+		return nil
+	}
+	if r.qosOwnedByPool {
+		return fmt.Errorf("%w on queue %q: %w; a plain Subscribe consumer created now would silently inherit it "+
+			"instead of the channel's original prefetch. Use a dedicated *amqp.Channel for plain Subscribe calls made after "+
+			"SubscribeWithOptions on this EventBus", ErrConsumeFailed, topic, ErrPrefetchChanged)
+	}
+	return nil
+}
+
+func (r *EventBus) startConsumer(ctx context.Context, topic string, prefetch int) (string, <-chan amqp.Delivery, error) {
+	tag := r.nextConsumerTag()
 
 	// Qos and Consume must be applied atomically with respect to other
 	// Subscribe/SubscribeWithOptions calls on this shared channel: Qos with
@@ -528,21 +559,8 @@ func (r *EventBus) startConsumer(ctx context.Context, topic string, prefetch int
 	}
 	defer func() { <-r.consumeMu }()
 
-	if prefetch > 0 {
-		if err := r.ch.Qos(prefetch, 0, false); err != nil {
-			return "", nil, fmt.Errorf("%w (prefetch for queue %q): %w", ErrConsumeFailed, topic, err)
-		}
-		// Recorded only on success: this Qos call has now changed the
-		// channel's default prefetch for every consumer created after it,
-		// for the remaining lifetime of this EventBus. There is no way to
-		// read the prior value back in order to restore it once this
-		// subscription stops, so the leaked default is treated as
-		// permanent for this channel.
-		r.qosOwnedByPool = true
-	} else if r.qosOwnedByPool {
-		return "", nil, fmt.Errorf("%w on queue %q: %w; a plain Subscribe consumer created now would silently inherit it "+
-			"instead of the channel's original prefetch. Use a dedicated *amqp.Channel for plain Subscribe calls made after "+
-			"SubscribeWithOptions on this EventBus", ErrConsumeFailed, topic, ErrPrefetchChanged)
+	if err := r.configureConsumerQoS(topic, prefetch); err != nil {
+		return "", nil, err
 	}
 
 	msgs, err := r.ch.Consume(
@@ -650,7 +668,7 @@ func (r *EventBus) requeueUnread(ctx context.Context, tag string, msgs <-chan am
 	for d := range msgs {
 		if err := d.Nack(false, true); err != nil {
 			r.logger.ErrorContext(ctx, "failed to requeue unread message",
-				slog.String("consumer_tag", tag), slog.Any(logKeyError, err))
+				slog.String(logKeyConsumerTag, tag), slog.Any(logKeyError, err))
 		}
 	}
 }

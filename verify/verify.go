@@ -87,7 +87,6 @@ package verify
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 
@@ -168,84 +167,78 @@ type Plan struct {
 	FullGates []CheckSpec
 }
 
-// fullGates is the fixed, complete list of this repository's required gates
-// before push or release, per AGENTS.md ("`make test-arch`, `make build`,
-// `make lint`, and `make test` must all pass locally before pushing") and
-// the boundary/scaffold/compatibility/changelog scripts already wired into the
-// Makefile. FullGates hands callers a copy, so nothing outside this
-// package can change it.
-var fullGates = []CheckSpec{
-	{
-		Name:         "build",
-		Command:      "make build",
-		Category:     provenance.VerificationFull,
-		Reason:       "compiles all packages and examples; required before any push or release per AGENTS.md",
-		RequiredTool: "go",
-	},
-	{
-		Name:         "test",
-		Command:      "make test",
-		Category:     provenance.VerificationFull,
-		Reason:       "runs the full test suite; required before any push or release per AGENTS.md",
-		RequiredTool: "go",
-	},
-	{
-		Name:         "test-arch",
-		Command:      "make test-arch",
-		Category:     provenance.VerificationFull,
-		Reason:       "runs the full test suite under the race detector; required before any push or release per AGENTS.md",
-		RequiredTool: "go",
-	},
-	{
-		Name:         "lint",
-		Command:      "make lint",
-		Category:     provenance.VerificationFull,
-		Reason:       "runs golangci-lint across the repository; required before any push or release per AGENTS.md",
-		RequiredTool: "golangci-lint",
-	},
-	{
-		Name:         "check-consumer-boundary",
-		Command:      "make check-consumer-boundary",
-		Category:     provenance.VerificationFull,
-		Reason:       "verifies a consumer importing only the core package does not compile in an integration adapter as a build dependency",
-		RequiredTool: "go",
-	},
-	{
-		Name:         "check-module-boundary",
-		Command:      "make check-module-boundary",
-		Category:     provenance.VerificationFull,
-		Reason:       "runs the modboundary analyzer against examples/deployment to enforce feature-module boundaries",
-		RequiredTool: "go",
-	},
-	{
-		Name:         "check-scaffold",
-		Command:      "make check-scaffold",
-		Category:     provenance.VerificationFull,
-		Reason:       "generates feature modules with tools/scaffold and requires them to pass the modtest harness and the modboundary analyzer",
-		RequiredTool: "go",
-	},
-	{
-		Name:         "check-api-compat",
-		Command:      "make check-api-compat",
-		Category:     provenance.VerificationFull,
-		Reason:       "reports public API changes since the latest git tag",
-		RequiredTool: "go",
-	},
-	{
-		Name:         "check-changelog",
-		Command:      "make check-changelog",
-		Category:     provenance.VerificationFull,
-		Reason:       "verifies CHANGELOG.md is updated when required (PR diff vs origin/main)",
-		RequiredTool: "git",
-	},
-}
-
 // FullGates returns a copy of this repository's fixed, complete list
-// of required gates before push or release, so a caller (or CI) can iterate
-// the canonical list without hardcoding it. Changing the copy does not
-// change PlanFor.
+// of required gates before push or release, per AGENTS.md ("`make test-arch`,
+// `make build`, `make lint`, and `make test` must all pass locally before
+// pushing") and the boundary/scaffold/compatibility/changelog scripts already
+// wired into the Makefile. Each call returns a fresh slice so callers cannot
+// mutate shared state.
 func FullGates() []CheckSpec {
-	return slices.Clone(fullGates)
+	return []CheckSpec{
+		{
+			Name:         "build",
+			Command:      "make build",
+			Category:     provenance.VerificationFull,
+			Reason:       "compiles all packages and examples; required before any push or release per AGENTS.md",
+			RequiredTool: "go",
+		},
+		{
+			Name:         "test",
+			Command:      "make test",
+			Category:     provenance.VerificationFull,
+			Reason:       "runs the full test suite; required before any push or release per AGENTS.md",
+			RequiredTool: "go",
+		},
+		{
+			Name:         "test-arch",
+			Command:      "make test-arch",
+			Category:     provenance.VerificationFull,
+			Reason:       "runs the full test suite under the race detector; required before any push or release per AGENTS.md",
+			RequiredTool: "go",
+		},
+		{
+			Name:         "lint",
+			Command:      "make lint",
+			Category:     provenance.VerificationFull,
+			Reason:       "runs golangci-lint across the repository; required before any push or release per AGENTS.md",
+			RequiredTool: "golangci-lint",
+		},
+		{
+			Name:         "check-consumer-boundary",
+			Command:      "make check-consumer-boundary",
+			Category:     provenance.VerificationFull,
+			Reason:       "verifies a consumer importing only the core package does not compile in an integration adapter as a build dependency",
+			RequiredTool: "go",
+		},
+		{
+			Name:         "check-module-boundary",
+			Command:      "make check-module-boundary",
+			Category:     provenance.VerificationFull,
+			Reason:       "runs the modboundary analyzer against examples/deployment to enforce feature-module boundaries",
+			RequiredTool: "go",
+		},
+		{
+			Name:         "check-scaffold",
+			Command:      "make check-scaffold",
+			Category:     provenance.VerificationFull,
+			Reason:       "generates feature modules with tools/scaffold and requires them to pass the modtest harness and the modboundary analyzer",
+			RequiredTool: "go",
+		},
+		{
+			Name:         "check-api-compat",
+			Command:      "make check-api-compat",
+			Category:     provenance.VerificationFull,
+			Reason:       "reports public API changes since the latest git tag",
+			RequiredTool: "go",
+		},
+		{
+			Name:         "check-changelog",
+			Command:      "make check-changelog",
+			Category:     provenance.VerificationFull,
+			Reason:       "verifies CHANGELOG.md is updated when required (PR diff vs origin/main)",
+			RequiredTool: "git",
+		},
+	}
 }
 
 // PlanFor maps changedFiles (paths relative to the repository root, e.g.
@@ -567,8 +560,9 @@ func (p planner) focusedChecksForGoFile(path string) []CheckSpec {
 // reading the plan understands why the "focused" recommendation is, in this
 // case, everything.
 func fallbackToFullGates(path string) []CheckSpec {
-	out := make([]CheckSpec, 0, len(fullGates))
-	for _, g := range fullGates {
+	gates := FullGates()
+	out := make([]CheckSpec, 0, len(gates))
+	for _, g := range gates {
 		out = append(out, CheckSpec{
 			Name:         g.Name,
 			Command:      g.Command,

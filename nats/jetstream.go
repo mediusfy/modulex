@@ -341,12 +341,9 @@ func (j *JetStreamEventBus) subscribeDurable(ctx context.Context, topic string, 
 		return err
 	}
 
-	var o modulex.DurableSubscribeOptions
-	for _, opt := range opts {
-		opt(&o)
-	}
-	if strings.TrimSpace(o.ConsumerName) == "" {
-		return fmt.Errorf("failed to subscribe durably to %q: %w", topic, ErrDurableConsumerNameRequired)
+	o, err := parseDurableSubscribeOptions(topic, opts)
+	if err != nil {
+		return err
 	}
 
 	j.mu.Lock()
@@ -356,46 +353,9 @@ func (j *JetStreamEventBus) subscribeDurable(ctx context.Context, topic string, 
 	}
 	j.mu.Unlock()
 
-	deliverPolicy := nats.DeliverAllPolicy
-	if o.Replay == modulex.ReplayNew {
-		deliverPolicy = nats.DeliverNewPolicy
-	}
-
-	// Create (or reconcile) the durable consumer ourselves before
-	// PullSubscribe attaches to it. This matters because nats.go only
-	// marks a *nats.Subscription's underlying JetStream consumer for
-	// deletion on Unsubscribe/Close when nats.go itself created that
-	// consumer as part of the subscribe call; a consumer PullSubscribe
-	// merely finds already-present and attaches to is left alone. Letting
-	// PullSubscribe create the consumer would therefore delete it (and its
-	// acked position) on every graceful Close, undoing the
-	// "resumes ... across process restarts" guarantee documented above.
-	deliverPolicy, stream, err := j.ensureDurableConsumer(ctx, topic, o.ConsumerName, deliverPolicy)
+	sub, stream, err := j.openDurablePullSubscription(ctx, topic, o)
 	if err != nil {
-		return fmt.Errorf("failed to create durable consumer %q for %q: %w", o.ConsumerName, topic, err)
-	}
-
-	// The durable name is already conveyed via PullSubscribe's second
-	// argument below; passing nats.Durable(o.ConsumerName) here as well
-	// would set the same option twice and nats.go rejects that.
-	subOpts := []nats.SubOpt{
-		nats.ManualAck(),
-		nats.AckExplicit(),
-		nats.MaxDeliver(j.durableMaxDeliver),
-		nats.AckWait(j.durableAckWait),
-	}
-	// Use the policy the consumer actually has (which may differ from the
-	// requested Replay; see ensureDurableConsumer), since PullSubscribe
-	// rejects a config that disagrees with the existing consumer.
-	if deliverPolicy == nats.DeliverNewPolicy {
-		subOpts = append(subOpts, nats.DeliverNew())
-	} else {
-		subOpts = append(subOpts, nats.DeliverAll())
-	}
-
-	sub, err := j.js.PullSubscribe(topic, o.ConsumerName, subOpts...)
-	if err != nil {
-		return fmt.Errorf("%w: pull subscribe %q for %q: %w", ErrConsumerSetup, o.ConsumerName, topic, err)
+		return err
 	}
 
 	subCtx, cancel := context.WithCancel(ctx)
@@ -422,6 +382,62 @@ func (j *JetStreamEventBus) subscribeDurable(ctx context.Context, topic string, 
 		subscope.NoteStopped(ctx, j.logger, slog.String(logKeyTopic, topic), slog.String(logKeyConsumer, o.ConsumerName))
 	}()
 	return nil
+}
+
+func parseDurableSubscribeOptions(topic string, opts []modulex.DurableSubscribeOption) (modulex.DurableSubscribeOptions, error) {
+	var o modulex.DurableSubscribeOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if strings.TrimSpace(o.ConsumerName) == "" {
+		return modulex.DurableSubscribeOptions{}, fmt.Errorf("failed to subscribe durably to %q: %w", topic, ErrDurableConsumerNameRequired)
+	}
+	return o, nil
+}
+
+func (j *JetStreamEventBus) openDurablePullSubscription(ctx context.Context, topic string, o modulex.DurableSubscribeOptions) (*nats.Subscription, string, error) {
+	deliverPolicy := nats.DeliverAllPolicy
+	if o.Replay == modulex.ReplayNew {
+		deliverPolicy = nats.DeliverNewPolicy
+	}
+
+	// Create (or reconcile) the durable consumer ourselves before
+	// PullSubscribe attaches to it. This matters because nats.go only
+	// marks a *nats.Subscription's underlying JetStream consumer for
+	// deletion on Unsubscribe/Close when nats.go itself created that
+	// consumer as part of the subscribe call; a consumer PullSubscribe
+	// merely finds already-present and attaches to is left alone. Letting
+	// PullSubscribe create the consumer would therefore delete it (and its
+	// acked position) on every graceful Close, undoing the
+	// "resumes ... across process restarts" guarantee documented above.
+	deliverPolicy, stream, err := j.ensureDurableConsumer(ctx, topic, o.ConsumerName, deliverPolicy)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to create durable consumer %q for %q: %w", o.ConsumerName, topic, err)
+	}
+
+	// The durable name is already conveyed via PullSubscribe's second
+	// argument below; passing nats.Durable(o.ConsumerName) here as well
+	// would set the same option twice and nats.go rejects that.
+	subOpts := []nats.SubOpt{
+		nats.ManualAck(),
+		nats.AckExplicit(),
+		nats.MaxDeliver(j.durableMaxDeliver),
+		nats.AckWait(j.durableAckWait),
+	}
+	// Use the policy the consumer actually has (which may differ from the
+	// requested Replay; see ensureDurableConsumer), since PullSubscribe
+	// rejects a config that disagrees with the existing consumer.
+	if deliverPolicy == nats.DeliverNewPolicy {
+		subOpts = append(subOpts, nats.DeliverNew())
+	} else {
+		subOpts = append(subOpts, nats.DeliverAll())
+	}
+
+	sub, err := j.js.PullSubscribe(topic, o.ConsumerName, subOpts...)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: pull subscribe %q for %q: %w", ErrConsumerSetup, o.ConsumerName, topic, err)
+	}
+	return sub, stream, nil
 }
 
 // ensureDurableConsumer creates the named durable consumer via
