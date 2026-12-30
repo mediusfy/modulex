@@ -53,8 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Style alignment and simplification across `agentplan`, `rabbitmq`, `nats`,
   `verify`, and `tools/agentcli`: converted `agentplan.Err*` sentinels to
   `const` `apperrors.Error`, aligned `logKeyDecision`/`logKeyConsumerTag` in
-  `rabbitmq`, replaced mutable package-level slices (`verify.FullGates`,
-  `agentcli.OutputFiles`) with functions, deduplicated `tools/agentcli/cmd/modulex`
+  `rabbitmq`, replaced the exported mutable slice `agentcli.OutputFiles` with a
+  function (`agentcli.OutputFiles()`), removed the private slice behind
+  `verify.FullGates()` (no API change), deduplicated `tools/agentcli/cmd/modulex`
   subcommand plumbing, and split `nats.subscribeDurable` and
   `rabbitmq.startConsumer` into focused helpers.
 

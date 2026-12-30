@@ -339,7 +339,7 @@ func runVerify(args []string) {
 		}
 	}
 	if executed == 0 {
-		fmt.Fprintln(os.Stderr, "modulex agent verify: no check was actually executed (empty plan, or every check unavailable/skipped/approval-required); refusing to report success — consider -full, and check tool availability")
+		fmt.Fprintf(os.Stderr, "%s: no check was actually executed (empty plan, or every check unavailable/skipped/approval-required); refusing to report success — consider -full, and check tool availability\n", prefix)
 		os.Exit(1)
 	}
 	exitOnFailedChecks(prefix, results)
@@ -393,7 +393,7 @@ func runApprove(args []string) {
 	parseFlags(fs, args)
 
 	if *action == "" || *approvedBy == "" {
-		fmt.Fprintln(os.Stderr, "modulex agent approve: -action and -approved-by are required")
+		fmt.Fprintf(os.Stderr, "%s: -action and -approved-by are required\n", prefix)
 		fs.PrintDefaults()
 		os.Exit(2)
 	}
