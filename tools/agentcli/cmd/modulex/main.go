@@ -197,59 +197,66 @@ const (
 	flagAllowNetworkDesc = "allow networked checks to run"
 )
 
-func runReview(args []string) {
-	fs := flag.NewFlagSet("modulex agent review", flag.ExitOnError)
-	root := fs.String("root", ".", "repository root to review")
-	base := fs.String("base", "", flagBaseDesc)
-	head := fs.String("head", "HEAD", flagHeadDesc)
-	allowNetwork := fs.Bool(flagAllowNetwork, false, flagAllowNetworkDesc)
+func newRootFlagSet(name, rootUsage string) (*flag.FlagSet, *string) {
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	root := fs.String("root", ".", rootUsage)
+	return fs, root
+}
+
+func parseFlags(fs *flag.FlagSet, args []string) {
 	if err := fs.Parse(args); err != nil {
 		os.Exit(2)
 	}
-	if *base == "" {
-		fmt.Fprintln(os.Stderr, "modulex agent review: -base is required")
+}
+
+func requireBaseFlag(fs *flag.FlagSet, prefix, base string) {
+	if base == "" {
+		fmt.Fprintf(os.Stderr, "%s: -base is required\n", prefix)
 		fs.PrintDefaults()
 		os.Exit(2)
 	}
+}
+
+func failIfErr(prefix string, err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", prefix, err)
+		os.Exit(1)
+	}
+}
+
+func mustPrintJSON(prefix string, v any) {
+	failIfErr(prefix, printJSON(v))
+}
+
+func runReview(args []string) {
+	const prefix = "modulex agent review"
+	fs, root := newRootFlagSet(prefix, "repository root to review")
+	base := fs.String("base", "", flagBaseDesc)
+	head := fs.String("head", "HEAD", flagHeadDesc)
+	allowNetwork := fs.Bool(flagAllowNetwork, false, flagAllowNetworkDesc)
+	parseFlags(fs, args)
+	requireBaseFlag(fs, prefix, *base)
 
 	results, err := agentcli.Review(context.Background(), *root, *base, *head, *allowNetwork)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent review: %v\n", err)
-		os.Exit(1)
-	}
-	if err := printJSON(results); err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent review: %v\n", err)
-		os.Exit(1)
-	}
-	exitOnFailedChecks("modulex agent review", results)
+	failIfErr(prefix, err)
+	mustPrintJSON(prefix, results)
+	exitOnFailedChecks(prefix, results)
 }
 
 func runHandoff(args []string) {
-	fs := flag.NewFlagSet("modulex agent handoff", flag.ExitOnError)
-	root := fs.String("root", ".", "repository root to describe")
+	const prefix = "modulex agent handoff"
+	fs, root := newRootFlagSet(prefix, "repository root to describe")
 	agent := fs.String("agent", "modulex", "name of the agent producing this handoff")
 	base := fs.String("base", "", flagBaseDesc)
 	head := fs.String("head", "HEAD", flagHeadDesc)
 	allowNetwork := fs.Bool(flagAllowNetwork, false, flagAllowNetworkDesc)
-	if err := fs.Parse(args); err != nil {
-		os.Exit(2)
-	}
-	if *base == "" {
-		fmt.Fprintln(os.Stderr, "modulex agent handoff: -base is required")
-		fs.PrintDefaults()
-		os.Exit(2)
-	}
+	parseFlags(fs, args)
+	requireBaseFlag(fs, prefix, *base)
 
 	env, err := agentcli.Handoff(context.Background(), *root, *agent, *base, *head, *allowNetwork)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent handoff: %v\n", err)
-		os.Exit(1)
-	}
-	if err := printJSON(env); err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent handoff: %v\n", err)
-		os.Exit(1)
-	}
-	exitOnFailedChecks("modulex agent handoff", env.Verification)
+	failIfErr(prefix, err)
+	mustPrintJSON(prefix, env)
+	exitOnFailedChecks(prefix, env.Verification)
 }
 
 // exitOnFailedChecks exits 1, naming the failed checks on stderr, if any
@@ -280,27 +287,19 @@ func printJSON(v any) error {
 }
 
 func runGenerate(args []string) {
-	fs := flag.NewFlagSet("modulex agent generate", flag.ExitOnError)
-	root := fs.String("root", ".", "repository root containing modulex.agent.yaml")
+	const prefix = "modulex agent generate"
+	fs, root := newRootFlagSet(prefix, "repository root containing modulex.agent.yaml")
 	check := fs.Bool("check", false, "report drift between the checked-in AGENTS.md/CLAUDE.md and what generate would write, without writing; exits 1 on drift")
-	if err := fs.Parse(args); err != nil {
-		os.Exit(2)
-	}
+	parseFlags(fs, args)
 
 	c, err := agentcli.LoadContract(*root)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent generate: %v\n", err)
-		os.Exit(1)
-	}
+	failIfErr(prefix, err)
 
 	if *check {
 		drifted, err := agentcli.CheckGeneratedFiles(*root, c)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "modulex agent generate: %v\n", err)
-			os.Exit(1)
-		}
+		failIfErr(prefix, err)
 		if len(drifted) > 0 {
-			fmt.Fprintf(os.Stderr, "modulex agent generate: %d file(s) drifted from the contract: %s\nrun `modulex agent generate` to regenerate\n", len(drifted), strings.Join(drifted, ", "))
+			fmt.Fprintf(os.Stderr, "%s: %d file(s) drifted from the contract: %s\nrun `modulex agent generate` to regenerate\n", prefix, len(drifted), strings.Join(drifted, ", "))
 			os.Exit(1)
 		}
 		fmt.Println("ok: generated files match the contract")
@@ -308,10 +307,7 @@ func runGenerate(args []string) {
 	}
 
 	written, err := agentcli.WriteGeneratedFiles(*root, c)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent generate: %v\n", err)
-		os.Exit(1)
-	}
+	failIfErr(prefix, err)
 
 	for _, name := range written {
 		fmt.Println("wrote", name)
@@ -319,30 +315,18 @@ func runGenerate(args []string) {
 }
 
 func runVerify(args []string) {
-	fs := flag.NewFlagSet("modulex agent verify", flag.ExitOnError)
-	root := fs.String("root", ".", "repository root to verify")
+	const prefix = "modulex agent verify"
+	fs, root := newRootFlagSet(prefix, "repository root to verify")
 	base := fs.String("base", "", flagBaseDesc)
 	head := fs.String("head", "HEAD", flagHeadDesc)
 	allowNetwork := fs.Bool(flagAllowNetwork, false, flagAllowNetworkDesc)
 	full := fs.Bool("full", false, "also run the repository's full gates, not just the focused checks the diff recommends")
-	if err := fs.Parse(args); err != nil {
-		os.Exit(2)
-	}
-	if *base == "" {
-		fmt.Fprintln(os.Stderr, "modulex agent verify: -base is required")
-		fs.PrintDefaults()
-		os.Exit(2)
-	}
+	parseFlags(fs, args)
+	requireBaseFlag(fs, prefix, *base)
 
 	results, err := agentcli.Verify(context.Background(), *root, *base, *head, *allowNetwork, *full)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent verify: %v\n", err)
-		os.Exit(1)
-	}
-	if err := printJSON(results); err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent verify: %v\n", err)
-		os.Exit(1)
-	}
+	failIfErr(prefix, err)
+	mustPrintJSON(prefix, results)
 	// A verify run in which nothing actually executed must not go green:
 	// an empty focused plan (e.g. a workflow-only diff without -full), all
 	// tools unavailable, or every check blocked as approval_required means
@@ -355,31 +339,23 @@ func runVerify(args []string) {
 		}
 	}
 	if executed == 0 {
-		fmt.Fprintln(os.Stderr, "modulex agent verify: no check was actually executed (empty plan, or every check unavailable/skipped/approval-required); refusing to report success — consider -full, and check tool availability")
+		fmt.Fprintf(os.Stderr, "%s: no check was actually executed (empty plan, or every check unavailable/skipped/approval-required); refusing to report success — consider -full, and check tool availability\n", prefix)
 		os.Exit(1)
 	}
-	exitOnFailedChecks("modulex agent verify", results)
+	exitOnFailedChecks(prefix, results)
 }
 
 func runDoctor(args []string) {
-	fs := flag.NewFlagSet("modulex doctor", flag.ExitOnError)
-	root := fs.String("root", ".", "repository root to diagnose")
+	const prefix = "modulex doctor"
+	fs, root := newRootFlagSet(prefix, "repository root to diagnose")
 	asJSON := fs.Bool("json", false, "print the report as JSON instead of text")
-	if err := fs.Parse(args); err != nil {
-		os.Exit(2)
-	}
+	parseFlags(fs, args)
 
 	rep, err := agentcli.Doctor(*root)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "modulex doctor: %v\n", err)
-		os.Exit(1)
-	}
+	failIfErr(prefix, err)
 
 	if *asJSON {
-		if err := printJSON(rep); err != nil {
-			fmt.Fprintf(os.Stderr, "modulex doctor: %v\n", err)
-			os.Exit(1)
-		}
+		mustPrintJSON(prefix, rep)
 	} else {
 		fmt.Printf("root:            %s\n", rep.Root)
 		fmt.Printf("git repository:  %v (dirty: %v)\n", rep.IsGitRepo, rep.Dirty)
@@ -408,64 +384,43 @@ func runDoctor(args []string) {
 }
 
 func runApprove(args []string) {
-	fs := flag.NewFlagSet("modulex agent approve", flag.ExitOnError)
-	root := fs.String("root", ".", "repository root the approval applies to")
+	const prefix = "modulex agent approve"
+	fs, root := newRootFlagSet(prefix, "repository root the approval applies to")
 	action := fs.String("action", "", "required: the check name being approved, e.g. a run_verification check's \"name\"")
 	resource := fs.String("resource", "", "optional: further scope the approval to a specific resource")
 	approvedBy := fs.String("approved-by", "", "required: who is granting this approval, e.g. your name or email")
 	ttl := fs.Duration("ttl", 10*time.Minute, "how long the approval remains valid")
-	if err := fs.Parse(args); err != nil {
-		os.Exit(2)
-	}
+	parseFlags(fs, args)
 
 	if *action == "" || *approvedBy == "" {
-		fmt.Fprintln(os.Stderr, "modulex agent approve: -action and -approved-by are required")
+		fmt.Fprintf(os.Stderr, "%s: -action and -approved-by are required\n", prefix)
 		fs.PrintDefaults()
 		os.Exit(2)
 	}
 
 	grant, err := agentcli.Approve(*root, *action, *resource, *approvedBy, *ttl)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent approve: %v\n", err)
-		os.Exit(1)
-	}
+	failIfErr(prefix, err)
 
 	fmt.Println("granted:", grant)
 	fmt.Println("token (sensitive — do not share or log this):", grant.Token)
 }
 
 func runDiscover(args []string) {
-	fs := flag.NewFlagSet("modulex agent discover", flag.ExitOnError)
-	root := fs.String("root", ".", "repository root to discover")
-	if err := fs.Parse(args); err != nil {
-		os.Exit(2)
-	}
+	const prefix = "modulex agent discover"
+	fs, root := newRootFlagSet(prefix, "repository root to discover")
+	parseFlags(fs, args)
 	repo, err := agentcli.Discover(context.Background(), *root)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent discover: %v\n", err)
-		os.Exit(1)
-	}
-	if err := printJSON(repo); err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent discover: %v\n", err)
-		os.Exit(1)
-	}
+	failIfErr(prefix, err)
+	mustPrintJSON(prefix, repo)
 }
 
 func runInspect(args []string) {
-	fs := flag.NewFlagSet("modulex agent inspect", flag.ExitOnError)
-	root := fs.String("root", ".", "repository root to inspect")
-	if err := fs.Parse(args); err != nil {
-		os.Exit(2)
-	}
+	const prefix = "modulex agent inspect"
+	fs, root := newRootFlagSet(prefix, "repository root to inspect")
+	parseFlags(fs, args)
 	rep, err := agentcli.Inspect(context.Background(), *root)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent inspect: %v\n", err)
-		os.Exit(1)
-	}
-	if err := printJSON(rep); err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent inspect: %v\n", err)
-		os.Exit(1)
-	}
+	failIfErr(prefix, err)
+	mustPrintJSON(prefix, rep)
 	// A broken contract is reported in the JSON and fails the command, so a
 	// script cannot mistake it for a clean inspection.
 	if rep.ContractError != "" {
@@ -486,28 +441,23 @@ func splitFileList(list string) []string {
 }
 
 func runPlan(args []string) {
-	fs := flag.NewFlagSet("modulex agent plan", flag.ExitOnError)
-	root := fs.String("root", ".", "repository root the plan is for")
+	const prefix = "modulex agent plan"
+	fs, root := newRootFlagSet(prefix, "repository root the plan is for")
 	intent := fs.String("intent", "", "one-line statement of what the change is for")
 	files := fs.String("files", "", "comma-separated intended files, relative to -root (may also be given as arguments)")
-	if err := fs.Parse(args); err != nil {
-		os.Exit(2)
-	}
+	parseFlags(fs, args)
 	intended := fs.Args()
 	if *files != "" {
 		intended = append(intended, splitFileList(*files)...)
 	}
 	rec, err := agentcli.Plan(context.Background(), *root, *intent, intended)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent plan: %v\n", err)
+		fmt.Fprintf(os.Stderr, "%s: %v\n", prefix, err)
 		if errors.Is(err, agentcli.ErrNoPlannedFiles) || errors.Is(err, agentcli.ErrInvalidPlanPath) {
 			fs.PrintDefaults()
 			os.Exit(2)
 		}
 		os.Exit(1)
 	}
-	if err := printJSON(rec); err != nil {
-		fmt.Fprintf(os.Stderr, "modulex agent plan: %v\n", err)
-		os.Exit(1)
-	}
+	mustPrintJSON(prefix, rec)
 }

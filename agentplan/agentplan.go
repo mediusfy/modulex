@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mediusfy/modulex/apperrors"
 	"github.com/mediusfy/modulex/contract"
 	"github.com/mediusfy/modulex/discovery"
 	"github.com/mediusfy/modulex/provenance"
@@ -34,16 +35,16 @@ const PlanSchemaVersion = "1.0.0"
 
 // ErrInvalidPlanPath is returned by Plan for an intended file that is
 // absolute or escapes the repository root.
-var ErrInvalidPlanPath = errors.New("intended file must be a path relative to the repository root")
+const ErrInvalidPlanPath apperrors.Error = "intended file must be a path relative to the repository root"
 
 // ErrNoPlannedFiles is returned by Plan when no intended file is given.
-var ErrNoPlannedFiles = errors.New("plan needs at least one intended file")
+const ErrNoPlannedFiles apperrors.Error = "plan needs at least one intended file"
 
 // ErrInvalidContract is returned by Plan when modulex.agent.yaml is present
 // but cannot be parsed or fails validation. Planning against it would drop
 // its boundaries and protected paths and report no approvals, so Plan
 // refuses instead.
-var ErrInvalidContract = errors.New("modulex.agent.yaml is present but invalid")
+const ErrInvalidContract apperrors.Error = "modulex.agent.yaml is present but invalid"
 
 // BoundaryView is the JSON view of a contract.Boundary.
 type BoundaryView struct {

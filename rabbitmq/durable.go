@@ -55,6 +55,7 @@ const (
 	argDeadLetterRoute    = "x-dead-letter-routing-key"
 
 	logKeyConsumer      = "consumer"
+	logKeyDecision      = "decision"
 	logKeyDeliveryCount = "delivery_count"
 	logKeyPanic         = "panic"
 )
@@ -351,7 +352,7 @@ func (r *EventBus) handleDurableDelivery(ctx context.Context, queue string, hand
 	default:
 		if decision != modulex.Nack {
 			r.logger.ErrorContext(msgCtx, "durable handler returned an unknown decision, treating it as nack",
-				slog.String(logKeyQueue, queue), slog.Int("decision", int(decision)))
+				slog.String(logKeyQueue, queue), slog.Int(logKeyDecision, int(decision)))
 		}
 		if count >= r.maxDeliver {
 			r.logger.ErrorContext(msgCtx, "message reached its delivery limit, dead-lettering",
@@ -367,7 +368,7 @@ func (r *EventBus) handleDurableDelivery(ctx context.Context, queue string, hand
 	}
 	if err != nil {
 		r.logger.ErrorContext(msgCtx, "failed to resolve durable message",
-			slog.String(logKeyQueue, queue), slog.String("decision", decision.String()), slog.Any(logKeyError, err))
+			slog.String(logKeyQueue, queue), slog.String(logKeyDecision, decision.String()), slog.Any(logKeyError, err))
 	}
 }
 

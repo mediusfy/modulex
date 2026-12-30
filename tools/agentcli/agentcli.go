@@ -157,12 +157,14 @@ type outputFile struct {
 	target agentdocs.Target
 }
 
-// OutputFiles is the fixed list of files `modulex agent generate` writes,
-// in a stable order. Exported so a caller (the CLI's -target flag handling,
-// or a test) can iterate it rather than hardcoding file names.
-var OutputFiles = []outputFile{
-	{name: "AGENTS.md", target: agentdocs.TargetAGENTS},
-	{name: "CLAUDE.md", target: agentdocs.TargetCLAUDE},
+// OutputFiles returns the fixed list of files `modulex agent generate`
+// writes, in a stable order. Returned as a fresh slice so callers cannot
+// mutate shared state.
+func OutputFiles() []outputFile {
+	return []outputFile{
+		{name: "AGENTS.md", target: agentdocs.TargetAGENTS},
+		{name: "CLAUDE.md", target: agentdocs.TargetCLAUDE},
+	}
 }
 
 // GeneratedFiles renders every entry in OutputFiles from c, returning a map
@@ -170,8 +172,9 @@ var OutputFiles = []outputFile{
 // output, nothing appended. Deterministic for the same c, since
 // agentdocs.Generate is.
 func GeneratedFiles(c contract.Contract) (map[string]string, error) {
-	out := make(map[string]string, len(OutputFiles))
-	for _, f := range OutputFiles {
+	files := OutputFiles()
+	out := make(map[string]string, len(files))
+	for _, f := range files {
 		body, err := agentdocs.Generate(c, f.target)
 		if err != nil {
 			return nil, fmt.Errorf("generating %s: %w", f.name, err)
@@ -190,8 +193,9 @@ func WriteGeneratedFiles(root string, c contract.Contract) ([]string, error) {
 		return nil, err
 	}
 
-	written := make([]string, 0, len(OutputFiles))
-	for _, f := range OutputFiles {
+	outputFiles := OutputFiles()
+	written := make([]string, 0, len(outputFiles))
+	for _, f := range outputFiles {
 		path := filepath.Join(root, f.name)
 		if err := os.WriteFile(path, []byte(files[f.name]), 0o644); err != nil {
 			return written, fmt.Errorf("writing %s: %w", path, err)
@@ -215,7 +219,7 @@ func CheckGeneratedFiles(root string, c contract.Contract) ([]string, error) {
 		return nil, err
 	}
 	var drifted []string
-	for _, f := range OutputFiles {
+	for _, f := range OutputFiles() {
 		got, err := os.ReadFile(filepath.Join(root, f.name))
 		if errors.Is(err, os.ErrNotExist) {
 			drifted = append(drifted, f.name)

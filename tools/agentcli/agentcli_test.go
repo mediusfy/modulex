@@ -117,8 +117,9 @@ func TestGeneratedFiles_MatchCheckedIn(t *testing.T) {
 		t.Fatalf("GeneratedFiles() = %v", err)
 	}
 
-	tests := make([]struct{ name string }, len(OutputFiles))
-	for i, f := range OutputFiles {
+	outputFiles := OutputFiles()
+	tests := make([]struct{ name string }, len(outputFiles))
+	for i, f := range outputFiles {
 		tests[i].name = f.name
 	}
 	for _, tt := range tests {
