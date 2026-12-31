@@ -7,78 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `services/prreview`: both binaries answer `GET /version` and send `X-Release`
-  from `RELEASE_VERSION`/`RELEASE_SHA` build args; the worker reads A/B variants
-  from flagd over OFREP (`FLAGD_OFREP_URL`, `EXPERIMENT_FLAGS`, product
-  `modulex`, bucketed per repository) for reviews that run and logs them.
-
-- `make check-scaffold`: generates feature modules with `tools/scaffold` and
-  requires them to pass the `modtest` harness and the `modboundary` analyzer
-  (which must also reject a planted cross-module import). Part of
-  `verify.FullGates`, `review.Checks`, the agent contract's full gates and
-  `make ci`.
-
-- `ModuleContractEntry.Provides` and `Resolves`: the services each module
-  registered and resolved during its `Init` or `Start`, omitted from JSON
-  when empty.
-
-- `Manager.DiagnosticsWithChecks` with `CheckDiagnosticsOptions`,
-  `CheckResult`, `DefaultCheckTimeout` and the `CheckStatus*` constants:
-  runs every health and readiness check and fills
-  `Diagnostics.HealthStatus` and `ReadinessStatus`; check error text is
-  redacted unless `IncludeErrors` is set.
-
-- `workerpool.Monitor` (`NewMonitor`, `Snapshot`, `Total`,
-  `ProcessorStats`) and `workerpool.Options.Name`/`Monitor`, so every
-  adapter's `SubscribeWithOptions`/`SubscribeDurableWithOptions` pool can
-  report its stats to one place. `workerpool.Stats` gains `QueueCapacity`
-  and JSON tags.
-
-- `modulex agent discover`, `modulex agent inspect` and `modulex agent plan`
-  (`agentcli.Discover`, `Inspect`, `Plan`), plus
-  `review.FirstProtectedMatch`.
-
-- `tools/mcpserver` `inspect_repository` and `plan_change` tools, backed by
-  the new root `agentplan` package that `modulex agent inspect`/`plan` also
-  use.
-
-- `httpx.DiagnosticsHandler` (`WithDiagnosticsCheckErrors`,
-  `WithDiagnosticsCheckTimeout`, `WithWorkerPools`, `WithDiagnosticsLogger`)
-  serves `DiagnosticsWithChecks` and worker pool stats as JSON.
-
-### Changed
-
-- Style alignment and simplification across `agentplan`, `rabbitmq`, `nats`,
-  `verify`, and `tools/agentcli`: converted `agentplan.Err*` sentinels to
-  `const` `apperrors.Error`, aligned `logKeyDecision`/`logKeyConsumerTag` in
-  `rabbitmq`, replaced the exported mutable slice `agentcli.OutputFiles` with a
-  function (`agentcli.OutputFiles()`), removed the private slice behind
-  `verify.FullGates()` (no API change), deduplicated `tools/agentcli/cmd/modulex`
-  subcommand plumbing, and split `nats.subscribeDurable` and
-  `rabbitmq.startConsumer` into focused helpers.
-
-- Internal refactor with no behaviour or API change: long functions split into
-  helpers (`StopModules`, `review.CheckProtectedPaths`, `agentplan.Plan`,
-  `tools/scaffold.Generate` and others), dead code removed, and repeated
-  string literals in `services/prreview` named as constants.
-
-- `scripts/check-consumer-boundary.sh` allows the standard-library-only
-  `internal/checkrun` package that `DiagnosticsWithChecks` uses.
-
-- Resolved Wave 6 SonarCloud findings across `.github/scripts/ai_context.py`,
-  `editors/vscode/src/*`, `services/prreview/Dockerfile`, and Go test/fixture
-  files (`approval`, `semindex`, `nats`, `modulex_test.go`, `tools/modboundary`),
-  and updated `TECH_DEBT.md`.
-
-### Fixed
-
-- `services/prreview`: `FLAGD_OFREP_URL` is trimmed of surrounding whitespace,
-  so a value from a secret or env file with a trailing newline no longer
-  breaks every flag lookup, and a whitespace-only value leaves flags off.
-
-## [0.19.0] - 2026-12-29
+## [0.19.0] - 2026-12-31
 
 This release moves the `nats`, `rabbitmq`, `watermill` and `grpc` adapters
 into their own Go modules, joining `connect` and `kafka`. Each adapter is now
@@ -173,6 +102,45 @@ tagged separately (`<adapter>/vX.Y.Z`) and requires this release or later.
   parameter. When set, it discovers the repository's Go modules on disk and
   plans via `verify.PlanForModules`; when omitted, it preserves `verify.PlanFor` (#296).
 
+- `services/prreview`: both binaries answer `GET /version` and send `X-Release`
+  from `RELEASE_VERSION`/`RELEASE_SHA` build args; the worker reads A/B variants
+  from flagd over OFREP (`FLAGD_OFREP_URL`, `EXPERIMENT_FLAGS`, product
+  `modulex`, bucketed per repository) for reviews that run and logs them (#312).
+
+- `make check-scaffold`: generates feature modules with `tools/scaffold` and
+  requires them to pass the `modtest` harness and the `modboundary` analyzer
+  (which must also reject a planted cross-module import). Part of
+  `verify.FullGates`, `review.Checks`, the agent contract's full gates and
+  `make ci` (#310).
+
+- `ModuleContractEntry.Provides` and `Resolves`: the services each module
+  registered and resolved during its `Init` or `Start`, omitted from JSON
+  when empty (#310).
+
+- `Manager.DiagnosticsWithChecks` with `CheckDiagnosticsOptions`,
+  `CheckResult`, `DefaultCheckTimeout` and the `CheckStatus*` constants:
+  runs every health and readiness check and fills
+  `Diagnostics.HealthStatus` and `ReadinessStatus`; check error text is
+  redacted unless `IncludeErrors` is set (#310).
+
+- `workerpool.Monitor` (`NewMonitor`, `Snapshot`, `Total`,
+  `ProcessorStats`) and `workerpool.Options.Name`/`Monitor`, so every
+  adapter's `SubscribeWithOptions`/`SubscribeDurableWithOptions` pool can
+  report its stats to one place. `workerpool.Stats` gains `QueueCapacity`
+  and JSON tags (#310).
+
+- `modulex agent discover`, `modulex agent inspect` and `modulex agent plan`
+  (`agentcli.Discover`, `Inspect`, `Plan`), plus
+  `review.FirstProtectedMatch` (#310).
+
+- `tools/mcpserver` `inspect_repository` and `plan_change` tools, backed by
+  the new root `agentplan` package that `modulex agent inspect`/`plan` also
+  use (#310).
+
+- `httpx.DiagnosticsHandler` (`WithDiagnosticsCheckErrors`,
+  `WithDiagnosticsCheckTimeout`, `WithWorkerPools`, `WithDiagnosticsLogger`)
+  serves `DiagnosticsWithChecks` and worker pool stats as JSON (#310).
+
 ### Changed
 
 - **Breaking:** split `nats/`, `rabbitmq/`, `watermill/`, and `grpc/` (along with
@@ -233,6 +201,28 @@ tagged separately (`<adapter>/vX.Y.Z`) and requires this release or later.
   `grpc`, `nats`, `review`, `tools/agentcli`, and `services/prreview`, and
   expanded `e2e_test.go` to >=90% core statement coverage (#303).
 
+- Style alignment and simplification across `agentplan`, `rabbitmq`, `nats`,
+  `verify`, and `tools/agentcli`: converted `agentplan.Err*` sentinels to
+  `const` `apperrors.Error`, aligned `logKeyDecision`/`logKeyConsumerTag` in
+  `rabbitmq`, replaced the exported mutable slice `agentcli.OutputFiles` with a
+  function (`agentcli.OutputFiles()`), removed the private slice behind
+  `verify.FullGates()` (no API change), deduplicated `tools/agentcli/cmd/modulex`
+  subcommand plumbing, and split `nats.subscribeDurable` and
+  `rabbitmq.startConsumer` into focused helpers (#315).
+
+- Internal refactor with no behaviour or API change: long functions split into
+  helpers (`StopModules`, `review.CheckProtectedPaths`, `agentplan.Plan`,
+  `tools/scaffold.Generate` and others), dead code removed, and repeated
+  string literals in `services/prreview` named as constants (#313).
+
+- `scripts/check-consumer-boundary.sh` allows the standard-library-only
+  `internal/checkrun` package that `DiagnosticsWithChecks` uses (#310).
+
+- Resolved Wave 6 SonarCloud findings across `.github/scripts/ai_context.py`,
+  `editors/vscode/src/*`, `services/prreview/Dockerfile`, and Go test/fixture
+  files (`approval`, `semindex`, `nats`, `modulex_test.go`, `tools/modboundary`),
+  and updated `TECH_DEBT.md` (#311).
+
 ### Docs
 
 - Synced adapter READMEs (`connect/README.md`, `nats/README.md`,
@@ -272,6 +262,10 @@ tagged separately (`<adapter>/vX.Y.Z`) and requires this release or later.
 - `verify.PlanFor` now recognizes the `kafka/` and `connect/` nested Go
   modules and recommends module-local `go -C <dir> test ./...` / `go -C <dir>
   vet ./...` checks instead of root-module patterns (#296).
+
+- `services/prreview`: `FLAGD_OFREP_URL` is trimmed of surrounding whitespace,
+  so a value from a secret or env file with a trailing newline no longer
+  breaks every flag lookup, and a whitespace-only value leaves flags off (#314).
 
 ## [0.18.0] - 2026-12-27
 

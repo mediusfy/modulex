@@ -250,17 +250,21 @@ func TestLeaseSerializesConcurrentDeliveries(t *testing.T) {
 				_, err := mem.Mutate(ctx, key, func(j Job) Job {
 					j2, o := CompleteDecision(j, sha, 10, owner)
 					outcome = o
+					// Record the outcome while the store still holds its
+					// lock: once Mutate returns, the lease is free and the
+					// next delivery may run, so recording afterwards could
+					// briefly count two runners or append posts out of order.
+					mu.Lock()
+					running--
+					if o.Post {
+						posted = append(posted, sha)
+					}
+					mu.Unlock()
 					return j2
 				})
 				if err != nil {
 					t.Errorf("complete: %v", err)
 				}
-				mu.Lock()
-				running--
-				if outcome.Post {
-					posted = append(posted, sha)
-				}
-				mu.Unlock()
 				if outcome.FollowUp {
 					deliver(ctx, t, mem, key, outcome.FollowUpSHA, review)
 				}
