@@ -70,10 +70,9 @@ func TestWithRelease(t *testing.T) {
 }
 
 func TestHealthMuxServesVersion(t *testing.T) {
-	current = Release{Service: "receiver", Version: "v"}
-	t.Cleanup(func() { current = Release{} })
+	rel := Release{Service: "receiver", Version: "v"}
 	rec := httptest.NewRecorder()
-	HealthMux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/version", nil))
+	HealthMux(rel).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/version", nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != `{"service":"receiver","version":"v","sha":"","variant":""}` {
 		t.Errorf("GET /version = %d %s", rec.Code, rec.Body.String())
 	}

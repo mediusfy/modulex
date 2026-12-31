@@ -15,9 +15,6 @@ type Release struct {
 	Variant string `json:"variant"`
 }
 
-// current is set once by Run, before any server starts, so handlers only read it.
-var current = Release{}
-
 // ReleaseFromEnv reads RELEASE_VERSION, RELEASE_SHA and RELEASE_VARIANT, which
 // the image bakes in at build time; unset values stay empty.
 func ReleaseFromEnv(service string) Release {
