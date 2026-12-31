@@ -201,14 +201,14 @@ tagged separately (`<adapter>/vX.Y.Z`) and requires this release or later.
   `grpc`, `nats`, `review`, `tools/agentcli`, and `services/prreview`, and
   expanded `e2e_test.go` to >=90% core statement coverage (#303).
 
-- Style alignment and simplification across `agentplan`, `rabbitmq`, `nats`,
-  `verify`, and `tools/agentcli`: converted `agentplan.Err*` sentinels to
-  `const` `apperrors.Error`, aligned `logKeyDecision`/`logKeyConsumerTag` in
-  `rabbitmq`, replaced the exported mutable slice `agentcli.OutputFiles` with a
-  function (`agentcli.OutputFiles()`), removed the private slice behind
-  `verify.FullGates()` (no API change), deduplicated `tools/agentcli/cmd/modulex`
-  subcommand plumbing, and split `nats.subscribeDurable` and
-  `rabbitmq.startConsumer` into focused helpers (#315).
+- **Breaking (`tools/agentcli`):** replaced the exported mutable slice
+  `agentcli.OutputFiles` with a function (`agentcli.OutputFiles()`). Also
+  aligned sentinels (`agentplan.Err*` converted to `const` `apperrors.Error`),
+  aligned `logKeyDecision`/`logKeyConsumerTag` in `rabbitmq`, removed the
+  private slice behind `verify.FullGates()` (no API change), deduplicated
+  `tools/agentcli/cmd/modulex` subcommand plumbing, and split
+  `nats.subscribeDurable` and `rabbitmq.startConsumer` into focused helpers
+  (#315).
 
 - Internal refactor with no behaviour or API change: long functions split into
   helpers (`StopModules`, `review.CheckProtectedPaths`, `agentplan.Plan`,

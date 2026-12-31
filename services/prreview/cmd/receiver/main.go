@@ -83,9 +83,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 		Log:      log,
 	}
 
-	mux := bootstrap.HealthMux()
+	rel := bootstrap.ReleaseFromEnv("receiver")
+	mux := bootstrap.HealthMux(rel)
 	mux.Handle("/webhook", h)
-	return bootstrap.Serve(ctx, mux, log, "receiver listening")
+	return bootstrap.Serve(ctx, mux, rel, log, "receiver listening")
 }
 
 // newEnqueuer selects the queue backend per QUEUE_BACKEND. The returned

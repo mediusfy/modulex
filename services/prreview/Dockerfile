@@ -16,7 +16,8 @@ FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c
 #   --build-arg RELEASE_SHA=$(git rev-parse HEAD) --build-arg RELEASE_VERSION=$(date -u +%Y.%m.%d)-$(git rev-parse --short=7 HEAD)
 ARG RELEASE_SHA=""
 ARG RELEASE_VERSION=""
-ENV RELEASE_SHA=$RELEASE_SHA RELEASE_VERSION=$RELEASE_VERSION
+ARG RELEASE_VARIANT=""
+ENV RELEASE_SHA=$RELEASE_SHA RELEASE_VERSION=$RELEASE_VERSION RELEASE_VARIANT=$RELEASE_VARIANT
 LABEL org.opencontainers.image.revision=$RELEASE_SHA org.opencontainers.image.version=$RELEASE_VERSION
 COPY --from=build /out/receiver /receiver
 ENTRYPOINT ["/receiver"]
@@ -33,7 +34,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY --from=build /out/worker /worker
 ARG RELEASE_SHA=""
 ARG RELEASE_VERSION=""
-ENV RELEASE_SHA=$RELEASE_SHA RELEASE_VERSION=$RELEASE_VERSION
+ARG RELEASE_VARIANT=""
+ENV RELEASE_SHA=$RELEASE_SHA RELEASE_VERSION=$RELEASE_VERSION RELEASE_VARIANT=$RELEASE_VARIANT
 LABEL org.opencontainers.image.revision=$RELEASE_SHA org.opencontainers.image.version=$RELEASE_VERSION
 USER 65532:65532
 # The nonroot uid has no home; tenant checks that run go/make need a

@@ -222,11 +222,12 @@ func runCloudTasksWorker(ctx context.Context, w *worker.Worker, log *slog.Logger
 		// arrived on is by definition the right follow-up target.
 	}
 
+	rel := bootstrap.ReleaseFromEnv("worker")
 	mux := http.NewServeMux()
 	mux.Handle("/task", taskHandler(w, queueTemplate, log))
-	bootstrap.AddHealth(mux)
+	bootstrap.AddHealth(mux, rel)
 
-	return bootstrap.Serve(ctx, mux, log, "worker listening", bootstrap.LogKeyBackend, "cloud tasks")
+	return bootstrap.Serve(ctx, mux, rel, log, "worker listening", bootstrap.LogKeyBackend, "cloud tasks")
 }
 
 // taskHandler runs one Cloud Tasks review task per request.
@@ -321,5 +322,6 @@ func runNATSWorker(ctx context.Context, w *worker.Worker, log *slog.Logger) (err
 	}
 	log.InfoContext(ctx, "worker consuming", bootstrap.LogKeyBackend, "nats", logKeyConsumer, consumerName, logKeyConcurrency, concurrency)
 
-	return bootstrap.Serve(ctx, bootstrap.HealthMux(), log, "worker listening", bootstrap.LogKeyBackend, "nats")
+	rel := bootstrap.ReleaseFromEnv("worker")
+	return bootstrap.Serve(ctx, bootstrap.HealthMux(rel), rel, log, "worker listening", bootstrap.LogKeyBackend, "nats")
 }

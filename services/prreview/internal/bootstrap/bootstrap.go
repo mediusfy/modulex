@@ -99,7 +99,6 @@ func RequireEnvs(names ...string) ([]string, error) {
 // os.Exit, so a command has exactly one exit point and every deferred
 // cleanup inside run has already happened.
 func Run(name string, run func(context.Context, *slog.Logger) error) int {
-	current = ReleaseFromEnv(name)
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -201,19 +200,19 @@ func ConnectJetStream() (*nats.Conn, nats.JetStreamContext, error) {
 	return conn, js, nil
 }
 
-// HealthMux returns a mux serving only /health and /version.
-func HealthMux() *http.ServeMux {
+// HealthMux returns a mux serving only /health and /version for rel.
+func HealthMux(rel Release) *http.ServeMux {
 	mux := http.NewServeMux()
-	AddHealth(mux)
+	AddHealth(mux, rel)
 	return mux
 }
 
-// AddHealth registers the /health endpoint and GET /version (the release Run read) on mux.
-func AddHealth(mux *http.ServeMux) {
+// AddHealth registers the /health endpoint and GET /version for rel on mux.
+func AddHealth(mux *http.ServeMux, rel Release) {
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	AddVersion(mux, current)
+	AddVersion(mux, rel)
 }
 
 // Serve listens on $PORT (default 8080) with explicit server timeouts until
@@ -222,7 +221,7 @@ func AddHealth(mux *http.ServeMux) {
 // finish. It returns nil after a clean shutdown and an error if the server
 // could not start, failed while serving, or did not drain in time. msg and
 // attrs are logged once on start, after the port attribute.
-func Serve(ctx context.Context, mux *http.ServeMux, log *slog.Logger, msg string, attrs ...any) error {
+func Serve(ctx context.Context, mux *http.ServeMux, rel Release, log *slog.Logger, msg string, attrs ...any) error {
 	port := EnvOr("PORT", "8080")
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", ":"+port)
@@ -230,7 +229,7 @@ func Serve(ctx context.Context, mux *http.ServeMux, log *slog.Logger, msg string
 		return fmt.Errorf("listen: %w", err)
 	}
 	log.InfoContext(ctx, msg, append([]any{LogKeyPort, port}, attrs...)...)
-	return serve(ctx, ln, newServer(WithRelease(mux, current)), log, ShutdownTimeout)
+	return serve(ctx, ln, newServer(WithRelease(mux, rel)), log, ShutdownTimeout)
 }
 
 // newServer returns an http.Server with explicit timeouts: the default
