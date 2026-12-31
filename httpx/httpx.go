@@ -88,7 +88,9 @@ func WithHandlerLogger(logger *slog.Logger) HandlerOption {
 func newHandlerConfig(opts []HandlerOption) *handlerConfig {
 	cfg := &handlerConfig{logger: slog.Default(), runner: &checkrun.Runner{}}
 	for _, opt := range opts {
-		opt(cfg)
+		if opt != nil {
+			opt(cfg)
+		}
 	}
 	if cfg.logger == nil {
 		cfg.logger = slog.Default()

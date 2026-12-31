@@ -109,7 +109,9 @@ func NewProviderFromEnv(serviceName string, opts ...ProviderOption) (*sdktrace.T
 	}
 
 	for _, opt := range opts {
-		opt(&cfg)
+		if opt != nil {
+			opt(&cfg)
+		}
 	}
 
 	res, err := resource.Merge(resource.Default(), resource.NewSchemaless(

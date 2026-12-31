@@ -306,3 +306,15 @@ func TestHandlerTracing(t *testing.T) {
 		tracetest.AssertSpan(t, tracer.Spans[0], "receiver.handle", 1, nil)
 	})
 }
+
+func TestHandlerNilLogger(t *testing.T) {
+	h, _ := newHandler(0)
+	h.Log = nil
+
+	if w := do(h, request{event: "pull_request", delivery: "d-ok", body: prPayload}); w.Code != http.StatusAccepted {
+		t.Fatalf("accepted delivery with nil Log: code = %d, want %d", w.Code, http.StatusAccepted)
+	}
+	if w := do(h, request{event: "pull_request", delivery: "d-bad", body: prPayload, signature: "sha256=deadbeef"}); w.Code != http.StatusUnauthorized {
+		t.Fatalf("rejected delivery with nil Log: code = %d, want %d", w.Code, http.StatusUnauthorized)
+	}
+}

@@ -79,6 +79,13 @@ const (
 	ErrEnqueueFailed    apperrors.Error = "enqueue failed"
 )
 
+func (h *Handler) log() *slog.Logger {
+	if h.Log != nil {
+		return h.Log
+	}
+	return slog.Default()
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	status, deliveryID, err := h.handle(r)
 	if err != nil {
@@ -86,7 +93,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if deliveryID != "" {
 			attrs = append(attrs, logKeyDelivery, deliveryID)
 		}
-		disposition.WriteHTTPResponse(r.Context(), w, h.Log, err, attrs...)
+		disposition.WriteHTTPResponse(r.Context(), w, h.log(), err, attrs...)
 		return
 	}
 	w.WriteHeader(status)
@@ -163,7 +170,7 @@ func (h *Handler) handle(r *http.Request) (status int, deliveryID string, err er
 	// Over-quota installations are acked and dropped: a 2xx stops GitHub
 	// redelivering, and not enqueueing caps the tenant's blast radius.
 	if !h.Limiter.Allow(req.InstallationID) {
-		h.Log.WarnContext(ctx, "installation over quota; delivery dropped",
+		h.log().WarnContext(ctx, "installation over quota; delivery dropped",
 			logKeyInstallation, req.InstallationID, logKeyDelivery, deliveryID)
 		return http.StatusOK, deliveryID, nil
 	}
@@ -176,12 +183,12 @@ func (h *Handler) handle(r *http.Request) (status int, deliveryID string, err er
 		cancel()
 		if ferr != nil {
 			// Worst case the review waits out the dedup TTL; log loudly.
-			h.Log.ErrorContext(ctx, "dedup forget failed; redelivery will be swallowed until TTL",
+			h.log().ErrorContext(ctx, "dedup forget failed; redelivery will be swallowed until TTL",
 				logKeyError, ferr, logKeyDelivery, deliveryID)
 		}
 		return 0, deliveryID, disposition.Mark(errors.Join(ErrEnqueueFailed, err), disposition.Retry)
 	}
-	h.Log.InfoContext(ctx, "review enqueued",
+	h.log().InfoContext(ctx, "review enqueued",
 		logKeyInstallation, req.InstallationID, logKeyRepo, req.Owner+"/"+req.Repo,
 		logKeyPR, req.PRNumber, logKeySHA, req.HeadSHA, logKeyDelivery, deliveryID)
 	return http.StatusAccepted, deliveryID, nil

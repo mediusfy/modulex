@@ -33,6 +33,7 @@ const (
 	evaluatePath   = "/ofrep/v1/evaluate/flags"
 	maxBody        = 1 << 20
 	defaultTimeout = 2 * time.Second
+	logKeyError    = "error"
 )
 
 // Client evaluates every flag in one bulk OFREP request per call.
@@ -78,7 +79,7 @@ func (c *Client) Variants(ctx context.Context, targetingKey string) map[string]s
 	flags, err := c.evaluate(ctx, targetingKey)
 	if err != nil {
 		if c.Log != nil {
-			c.Log.WarnContext(ctx, "feature flags unavailable; using defaults", "error", err)
+			c.Log.WarnContext(ctx, "feature flags unavailable; using defaults", logKeyError, err)
 		}
 		return out
 	}

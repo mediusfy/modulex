@@ -15,6 +15,11 @@ import com.google.gson.JsonParser
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
+import java.io.IOException
+import java.util.Timer
+import java.util.TimerTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class McpException(message: String) : Exception(message)
 
@@ -48,10 +53,17 @@ private class ProcessTransport(private val process: Process, onServerLog: (Strin
 
     override fun close() {
         process.destroy()
+        if (process.isAlive && !process.waitFor(200, TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly()
+        }
     }
 }
 
-class McpClient(private val transport: McpTransport) {
+class McpClient(
+    private val transport: McpTransport,
+    private val requestTimeoutMs: Long = DEFAULT_REQUEST_TIMEOUT_MS,
+    private val callToolTimeoutMs: Long = DEFAULT_CALL_TOOL_TIMEOUT_MS,
+) {
     /** False once the server process has exited; callers should respawn. */
     val alive: Boolean
         get() = transport.isAlive()
@@ -62,6 +74,8 @@ class McpClient(private val transport: McpTransport) {
 
     companion object {
         const val PROTOCOL_VERSION = "2024-11-05"
+        const val DEFAULT_REQUEST_TIMEOUT_MS = 120_000L
+        const val DEFAULT_CALL_TOOL_TIMEOUT_MS = 15 * 60_000L
 
         fun start(spec: ServerSpec, onServerLog: (String) -> Unit): McpClient {
             val process =
@@ -97,7 +111,7 @@ class McpClient(private val transport: McpTransport) {
         val params = JsonObject()
         params.addProperty("name", name)
         params.add("arguments", args)
-        val result = request("tools/call", params)
+        val result = request("tools/call", params, callToolTimeoutMs)
         val text =
             (result.getAsJsonArray("content") ?: com.google.gson.JsonArray())
                 .filterIsInstance<JsonObject>()
@@ -119,39 +133,71 @@ class McpClient(private val transport: McpTransport) {
         }
     }
 
-    private fun request(method: String, params: JsonObject): JsonObject =
+    private fun request(
+        method: String,
+        params: JsonObject,
+        timeoutMs: Long = requestTimeoutMs,
+    ): JsonObject =
         synchronized(lock) {
             val id = nextId++
             writeMessage(id, method, params)
+            val timedOut = AtomicBoolean(false)
+            val timer = Timer("modulex-mcp-timeout", true)
+            timer.schedule(
+                object : TimerTask() {
+                    override fun run() {
+                        timedOut.set(true)
+                        transport.close()
+                    }
+                },
+                timeoutMs,
+            )
             // Read until this request's response; the server may interleave
             // notifications (no id), which are skipped.
-            while (true) {
-                val line = transport.reader.readLine() ?: throw McpException(
-                    "modulex MCP server closed the connection",
-                )
-                if (line.isBlank()) {
-                    continue
-                }
-                val msg =
-                    try {
-                        JsonParser.parseString(line).asJsonObject
-                    } catch (_: Exception) {
-                        continue // not JSON-RPC; ignore, matching the VSCode client
+            try {
+                while (true) {
+                    val line =
+                        transport.reader.readLine()
+                            ?: if (timedOut.get()) {
+                                throw McpException(
+                                    "modulex MCP request \"$method\" timed out after ${timeoutMs}ms",
+                                )
+                            } else {
+                                throw McpException("modulex MCP server closed the connection")
+                            }
+                    if (line.isBlank()) {
+                        continue
                     }
-                val idElement = msg.get("id")
-                val msgId =
-                    if (idElement != null && idElement.isJsonPrimitive && idElement.asJsonPrimitive.isNumber) {
-                        idElement.asInt
-                    } else {
-                        null
+                    val msg =
+                        try {
+                            JsonParser.parseString(line).asJsonObject
+                        } catch (_: Exception) {
+                            continue // not JSON-RPC; ignore, matching the VSCode client
+                        }
+                    val idElement = msg.get("id")
+                    val msgId =
+                        if (idElement != null && idElement.isJsonPrimitive && idElement.asJsonPrimitive.isNumber) {
+                            idElement.asInt
+                        } else {
+                            null
+                        }
+                    if (msgId != id) {
+                        continue
                     }
-                if (msgId != id) {
-                    continue
+                    msg.getAsJsonObject("error")?.let {
+                        throw McpException(it.get("message")?.asString ?: "JSON-RPC error")
+                    }
+                    return msg.getAsJsonObject("result") ?: JsonObject()
                 }
-                msg.getAsJsonObject("error")?.let {
-                    throw McpException(it.get("message")?.asString ?: "JSON-RPC error")
+            } catch (e: IOException) {
+                if (timedOut.get()) {
+                    throw McpException(
+                        "modulex MCP request \"$method\" timed out after ${timeoutMs}ms",
+                    )
                 }
-                return msg.getAsJsonObject("result") ?: JsonObject()
+                throw McpException("modulex MCP server closed the connection: ${e.message}")
+            } finally {
+                timer.cancel()
             }
             @Suppress("UNREACHABLE_CODE")
             throw IllegalStateException("unreachable")

@@ -57,6 +57,7 @@ private class FakeTransport : McpTransport {
                             "rpcerror" ->
                                 send("""{"jsonrpc":"2.0","id":$id,"error":{"code":-32000,"message":"rpc exploded"}}""")
                             "hang" -> toClient.close()
+                            "silent" -> Unit
                         }
                 }
             }
@@ -115,6 +116,19 @@ class McpClientTest {
         val client = startClient()
         try {
             assertFailsWith<McpException> { client.callTool("hang", JsonObject()) }
+        } finally {
+            client.dispose()
+        }
+    }
+
+    @Test
+    fun requestTimesOutAndClosesTransport() {
+        val client = McpClient(FakeTransport(), callToolTimeoutMs = 50L)
+        client.initialize()
+        try {
+            val err = assertFailsWith<McpException> { client.callTool("silent", JsonObject()) }
+            assertTrue(err.message!!.contains("timed out"), "unexpected message: ${err.message}")
+            assertTrue(!client.alive, "transport should be closed after timeout")
         } finally {
             client.dispose()
         }

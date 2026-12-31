@@ -94,6 +94,13 @@ type FlagEvaluator interface {
 	Variants(ctx context.Context, targetingKey string) map[string]string
 }
 
+func (w *Worker) log() *slog.Logger {
+	if w.Log != nil {
+		return w.Log
+	}
+	return slog.Default()
+}
+
 func (w *Worker) now() time.Time {
 	if w.Now != nil {
 		return w.Now()
@@ -139,8 +146,8 @@ func (w *Worker) addVariants(ctx context.Context, req webhook.ReviewRequest, att
 	for key, variant := range variants {
 		attrs["flag."+key] = variant
 	}
-	if len(variants) > 0 && w.Log != nil {
-		w.Log.InfoContext(ctx, "experiment variants", logKeyVariants, variants)
+	if len(variants) > 0 {
+		w.log().InfoContext(ctx, "experiment variants", logKeyVariants, variants)
 	}
 }
 
@@ -175,7 +182,7 @@ func (w *Worker) handle(ctx context.Context, req webhook.ReviewRequest, followHe
 		return w.handleReviewedHead(ctx, key, req, followHead)
 	}
 	if action == store.ActionSkip {
-		w.Log.InfoContext(ctx, "review already running; target advanced", logKeyJob, key.String(), logKeySHA, req.HeadSHA)
+		w.log().InfoContext(ctx, "review already running; target advanced", logKeyJob, key.String(), logKeySHA, req.HeadSHA)
 		return nil
 	}
 
@@ -201,13 +208,13 @@ func (w *Worker) handleReviewedHead(ctx context.Context, key store.JobKey, req w
 			// reach a newer one: fail it so the queue retries it.
 			return fmt.Errorf("%w: checking PR head for already-reviewed task %s: %w", errGitHub, key, err)
 		case head != "" && head != req.HeadSHA:
-			w.Log.InfoContext(ctx, "task head already reviewed; following PR head", logKeyJob, key.String(), logKeySHA, req.HeadSHA, logKeyHead, head)
+			w.log().InfoContext(ctx, "task head already reviewed; following PR head", logKeyJob, key.String(), logKeySHA, req.HeadSHA, logKeyHead, head)
 			next := req
 			next.HeadSHA = head
 			return w.handle(ctx, next, false)
 		}
 	}
-	w.Log.InfoContext(ctx, "head already reviewed; nothing to do", logKeyJob, key.String(), logKeySHA, req.HeadSHA)
+	w.log().InfoContext(ctx, "head already reviewed; nothing to do", logKeyJob, key.String(), logKeySHA, req.HeadSHA)
 	return nil
 }
 
@@ -246,7 +253,7 @@ func (w *Worker) reviewOnce(ctx context.Context, key store.JobKey, req webhook.R
 	}
 	progress := func() {
 		if err := publish(ctx); err != nil {
-			w.Log.WarnContext(ctx, "review progress unavailable", logKeyJob, key.String(), logKeyError, err)
+			w.log().WarnContext(ctx, "review progress unavailable", logKeyJob, key.String(), logKeyError, err)
 		}
 	}
 	progress()
@@ -323,7 +330,7 @@ func (w *Worker) retireInterrupted(ctx context.Context, r *report, publish func(
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := publish(cleanup); err != nil {
-		w.Log.WarnContext(cleanup, "unable to close progress note", logKeyError, err)
+		w.log().WarnContext(cleanup, "unable to close progress note", logKeyError, err)
 	}
 }
 
@@ -331,12 +338,12 @@ func (w *Worker) populateCheckoutMeta(ctx context.Context, dir string, r *report
 	var err error
 	r.files, err = changedFiles(ctx, dir)
 	if err != nil {
-		w.Log.WarnContext(ctx, "file count unavailable", logKeyError, err)
+		w.log().WarnContext(ctx, "file count unavailable", logKeyError, err)
 		return
 	}
 	r.change, err = changeType(ctx, dir)
 	if err != nil {
-		w.Log.WarnContext(ctx, "change type unavailable", logKeyError, err)
+		w.log().WarnContext(ctx, "change type unavailable", logKeyError, err)
 	}
 }
 
@@ -350,13 +357,13 @@ func (w *Worker) reanchorTarget(ctx context.Context, key store.JobKey, req webho
 	}
 	head, err := w.PRs.PRHead(ctx, token, req.Owner, req.Repo, req.PRNumber)
 	if err != nil {
-		w.Log.WarnContext(ctx, "PR head lookup failed; using lease target", logKeyJob, key.String(), logKeyError, err)
+		w.log().WarnContext(ctx, "PR head lookup failed; using lease target", logKeyJob, key.String(), logKeyError, err)
 		return reviewedSHA, nil
 	}
 	if head == reviewedSHA {
 		return reviewedSHA, nil
 	}
-	w.Log.InfoContext(ctx, "lease target stale; re-anchored on PR head", logKeyJob, key.String(), logKeyLease, reviewedSHA, logKeyHead, head)
+	w.log().InfoContext(ctx, "lease target stale; re-anchored on PR head", logKeyJob, key.String(), logKeyLease, reviewedSHA, logKeyHead, head)
 	if _, err := w.Jobs.Mutate(ctx, key, func(j store.Job) store.Job {
 		if j.LeaseOwner == owner {
 			j.TargetSHA = head
@@ -375,7 +382,7 @@ func (w *Worker) reanchorTarget(ctx context.Context, key store.JobKey, req webho
 func (w *Worker) aiCommentary(ctx context.Context, key store.JobKey, req webhook.ReviewRequest, dir string, results []provenance.VerificationResult) (string, int64, string) {
 	cfg, err := w.Tenants.AIConfig(ctx, req.InstallationID)
 	if err != nil {
-		w.Log.WarnContext(ctx, "tenant config unavailable; engine-only review", logKeyJob, key.String(), logKeyError, err)
+		w.log().WarnContext(ctx, "tenant config unavailable; engine-only review", logKeyJob, key.String(), logKeyError, err)
 		return "", 0, ""
 	}
 	if !cfg.Enabled() {
@@ -383,7 +390,7 @@ func (w *Worker) aiCommentary(ctx context.Context, key store.JobKey, req webhook
 	}
 	diff, derr := w.Fetcher.Diff(ctx, dir, engine.BaseRefName, "HEAD")
 	if derr != nil {
-		w.Log.WarnContext(ctx, "diff unavailable for commentary", logKeyJob, key.String(), logKeyError, derr)
+		w.log().WarnContext(ctx, "diff unavailable for commentary", logKeyJob, key.String(), logKeyError, derr)
 	}
 	commentary, tokensUsed, err := w.Commentary.Comment(ctx, ai.Config{
 		Provider: cfg.Provider,
@@ -392,7 +399,7 @@ func (w *Worker) aiCommentary(ctx context.Context, key store.JobKey, req webhook
 		BaseURL:  cfg.BaseURL,
 	}, results, diff)
 	if err != nil {
-		w.Log.WarnContext(ctx, "AI commentary failed; engine-only review", logKeyJob, key.String(), logKeyProvider, cfg.Provider, logKeyError, err)
+		w.log().WarnContext(ctx, "AI commentary failed; engine-only review", logKeyJob, key.String(), logKeyProvider, cfg.Provider, logKeyError, err)
 		commentary = ""
 	}
 	model := cfg.Model
@@ -503,14 +510,14 @@ func (w *Worker) lookupExistingCommentID(ctx context.Context, key store.JobKey, 
 	}
 	foundID, err := finder.FindComment(ctx, token, key.Owner, key.Repo, key.PRNumber, commentMarker)
 	if err != nil {
-		w.Log.WarnContext(ctx, "listing PR comments failed; creating comment", logKeyJob, key.String(), logKeyError, err)
+		w.log().WarnContext(ctx, "listing PR comments failed; creating comment", logKeyJob, key.String(), logKeyError, err)
 		return 0
 	}
 	return foundID
 }
 
 func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, token, body string, previous *store.Job, cause error) (bool, error) {
-	w.Log.WarnContext(ctx, "retrying comment update", logKeyError, cause)
+	w.log().WarnContext(ctx, "retrying comment update", logKeyError, cause)
 	select {
 	case <-ctx.Done():
 		return false, fmt.Errorf("%w: updating comment: %w", errGitHub, ctx.Err())
@@ -522,7 +529,7 @@ func (w *Worker) retryEdit(ctx context.Context, key store.JobKey, token, body st
 	}
 	if current.LeaseOwner != previous.LeaseOwner || current.TargetSHA != previous.TargetSHA {
 		// CompleteDecision checks ownership again and only meters the current target.
-		w.Log.InfoContext(ctx, "skipping superseded comment retry", logKeyJob, key.String())
+		w.log().InfoContext(ctx, "skipping superseded comment retry", logKeyJob, key.String())
 		return false, nil
 	}
 	if current.CommentID != previous.CommentID {
@@ -553,9 +560,9 @@ func (w *Worker) complete(ctx context.Context, p *publication, req webhook.Revie
 
 	if outcome.Post {
 		if err := w.Ledger.Add(ctx, req.InstallationID, 1, tokensUsed); err != nil {
-			w.Log.WarnContext(ctx, "ledger update failed", logKeyJob, key.String(), logKeyError, err)
+			w.log().WarnContext(ctx, "ledger update failed", logKeyJob, key.String(), logKeyError, err)
 		}
-		w.Log.InfoContext(ctx, "review posted", logKeyJob, key.String(), logKeySHA, reviewedSHA, logKeyTokens, tokensUsed)
+		w.log().InfoContext(ctx, "review posted", logKeyJob, key.String(), logKeySHA, reviewedSHA, logKeyTokens, tokensUsed)
 	}
 	if outcome.FollowUp {
 		follow := req
@@ -564,7 +571,7 @@ func (w *Worker) complete(ctx context.Context, p *publication, req webhook.Revie
 		if err := w.Queue.Enqueue(ctx, follow); err != nil {
 			return fmt.Errorf("%w: enqueueing follow-up for %s: %w", errStore, key, err)
 		}
-		w.Log.InfoContext(ctx, "target moved during review; follow-up enqueued", logKeyJob, key.String(), logKeySHA, outcome.FollowUpSHA)
+		w.log().InfoContext(ctx, "target moved during review; follow-up enqueued", logKeyJob, key.String(), logKeySHA, outcome.FollowUpSHA)
 	}
 	return nil
 }
@@ -584,7 +591,7 @@ func (w *Worker) releaseLease(ctx context.Context, key store.JobKey, owner strin
 	if _, err := w.Jobs.Mutate(ctx, key, func(j store.Job) store.Job {
 		return store.ReleaseDecision(j, owner)
 	}); err != nil {
-		w.Log.WarnContext(ctx, "lease release failed; TTL will expire it", logKeyJob, key.String(), logKeyError, err)
+		w.log().WarnContext(ctx, "lease release failed; TTL will expire it", logKeyJob, key.String(), logKeyError, err)
 	}
 }
 

@@ -70,7 +70,9 @@ func WithLogger(logger *slog.Logger) Option {
 func NewEventBus(conn *nats.Conn, opts ...Option) *EventBus {
 	n := &EventBus{conn: conn, logger: slog.Default()}
 	for _, opt := range opts {
-		opt(n)
+		if opt != nil {
+			opt(n)
+		}
 	}
 	if n.logger == nil {
 		n.logger = slog.Default()

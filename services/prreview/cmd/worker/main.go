@@ -50,6 +50,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"time"
@@ -80,6 +81,7 @@ const (
 // Errors the worker reports.
 const (
 	errInvalidOrigin  apperrors.Error = "invalid review origin"
+	errInvalidHost    apperrors.Error = "invalid task host"
 	errUnreadableTask apperrors.Error = "unreadable body"
 	errMalformedTask  apperrors.Error = "malformed task"
 	errReviewFailed   apperrors.Error = "review failed; task will retry"
@@ -255,6 +257,9 @@ func handleTask(r *http.Request, w *worker.Worker, queueTemplate queue.CloudTask
 	}
 	// Per-request copies: the worker is shared across concurrent requests
 	// and must not be mutated in place.
+	if !validTaskHost(r.Host) {
+		return disposition.Mark(errInvalidHost, disposition.Reject)
+	}
 	followUpQueue := queueTemplate
 	followUpQueue.WorkerURL = "https://" + r.Host + "/task"
 	requestWorker := *w
@@ -263,6 +268,14 @@ func handleTask(r *http.Request, w *worker.Worker, queueTemplate queue.CloudTask
 		return disposition.Mark(errors.Join(errReviewFailed, err), disposition.Retry)
 	}
 	return nil
+}
+
+func validTaskHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	u, err := url.Parse("https://" + host)
+	return err == nil && u.Host == host && u.Hostname() != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == ""
 }
 
 // runNATSWorker starts `concurrency` competing durable-consumer pull loops
