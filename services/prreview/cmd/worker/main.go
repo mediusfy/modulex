@@ -81,9 +81,10 @@ const (
 
 // Errors the worker reports.
 const (
-	errInvalidOrigin  apperrors.Error = "invalid review origin"
-	errInvalidHost    apperrors.Error = "invalid task host"
-	errUnreadableTask apperrors.Error = "unreadable body"
+	errInvalidOrigin       apperrors.Error = "invalid review origin"
+	errInvalidHost         apperrors.Error = "invalid task host"
+	errInvalidAllowedHosts apperrors.Error = "invalid ALLOWED_TASK_HOSTS"
+	errUnreadableTask      apperrors.Error = "unreadable body"
 	errMalformedTask  apperrors.Error = "malformed task"
 	errReviewFailed   apperrors.Error = "review failed; task will retry"
 )
@@ -225,7 +226,10 @@ func runCloudTasksWorker(ctx context.Context, w *worker.Worker, log *slog.Logger
 		// arrived on is by definition the right follow-up target.
 	}
 
-	allowedHosts := parseAllowedHosts(os.Getenv("ALLOWED_TASK_HOSTS"))
+	allowedHosts, err := parseAllowedHosts(os.Getenv("ALLOWED_TASK_HOSTS"))
+	if err != nil {
+		return err
+	}
 	rel := bootstrap.ReleaseFromEnv("worker")
 	mux := http.NewServeMux()
 	mux.Handle("/task", taskHandler(w, queueTemplate, allowedHosts, log))
@@ -272,9 +276,9 @@ func handleTask(r *http.Request, w *worker.Worker, queueTemplate queue.CloudTask
 	return nil
 }
 
-func parseAllowedHosts(raw string) map[string]struct{} {
+func parseAllowedHosts(raw string) (map[string]struct{}, error) {
 	if strings.TrimSpace(raw) == "" {
-		return nil
+		return nil, nil
 	}
 	hosts := make(map[string]struct{})
 	for _, part := range strings.Split(raw, ",") {
@@ -282,7 +286,10 @@ func parseAllowedHosts(raw string) map[string]struct{} {
 			hosts[h] = struct{}{}
 		}
 	}
-	return hosts
+	if len(hosts) == 0 {
+		return nil, errInvalidAllowedHosts
+	}
+	return hosts, nil
 }
 
 func validTaskHost(host string, allowedHosts map[string]struct{}) bool {

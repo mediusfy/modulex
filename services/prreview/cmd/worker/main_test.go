@@ -11,8 +11,11 @@ import (
 )
 
 func TestValidTaskHost(t *testing.T) {
-	allowed := parseAllowedHosts("worker.run.app, localhost:8080")
-	delimiterOnly := parseAllowedHosts(", ,")
+	allowed, err := parseAllowedHosts("worker.run.app, localhost:8080")
+	if err != nil {
+		t.Fatalf("parseAllowedHosts() unexpected error: %v", err)
+	}
+	delimiterOnly := map[string]struct{}{}
 	tests := []struct {
 		name    string
 		host    string
@@ -37,6 +40,15 @@ func TestValidTaskHost(t *testing.T) {
 				t.Fatalf("validTaskHost(%q) = %v, want %v", tt.host, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestParseAllowedHostsRejectsDelimiterOnly(t *testing.T) {
+	if _, err := parseAllowedHosts(", ,"); err == nil {
+		t.Fatal("parseAllowedHosts(\", ,\") = nil, want error")
+	}
+	if hosts, err := parseAllowedHosts("   "); err != nil || hosts != nil {
+		t.Fatalf("parseAllowedHosts(\"   \") = (%v, %v), want (nil, nil)", hosts, err)
 	}
 }
 
