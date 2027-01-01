@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Hardened IntelliJ and VS Code MCP stdio clients with request/tool-call
+  timeouts, atomic completion state, descendant process cleanup, stream
+  draining on dispose, and `readline.Interface` cleanup; guarded `nil` loggers
+  and option structs, validated `r.Host` (with optional `ALLOWED_TASK_HOSTS`
+  allowlist) in `services/prreview/cmd/worker`, and wrapped `Firestore.Get`
+  decode errors with `ErrStoreBackend` (#318).
+
 ## [0.19.0] - 2026-12-31
 
 This release moves the `nats`, `rabbitmq`, `watermill` and `grpc` adapters

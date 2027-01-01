@@ -278,7 +278,7 @@ func parseAllowedHosts(raw string) map[string]struct{} {
 	}
 	hosts := make(map[string]struct{})
 	for _, part := range strings.Split(raw, ",") {
-		if h := strings.TrimSpace(part); h != "" {
+		if h := strings.ToLower(strings.TrimSpace(part)); h != "" {
 			hosts[h] = struct{}{}
 		}
 	}
@@ -293,8 +293,8 @@ func validTaskHost(host string, allowedHosts map[string]struct{}) bool {
 	if err != nil || u.Host != host || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
-	if len(allowedHosts) > 0 {
-		_, ok := allowedHosts[host]
+	if allowedHosts != nil {
+		_, ok := allowedHosts[strings.ToLower(host)]
 		return ok
 	}
 	return true

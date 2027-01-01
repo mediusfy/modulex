@@ -7,6 +7,8 @@ import java.io.BufferedWriter
 import java.io.File
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -137,11 +139,13 @@ class McpClientTest {
 
     @Test
     fun requestTimeoutKillsDescendantHoldingStdoutOpen() {
+        val pidFile = Files.createTempFile("modulex-mcp-child", ".pid")
         val script =
             """
-            import sys, subprocess, time
+            import pathlib, sys, subprocess, time
             # Spawn a child that inherits stdout and ignores stdin; simulate go run -> server.
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            pathlib.Path(sys.argv[1]).write_text(str(child.pid))
             for line in sys.stdin:
                 if '"initialize"' in line:
                     sys.stdout.write('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"fake"}}}\n')
@@ -151,15 +155,22 @@ class McpClientTest {
             """.trimIndent()
         val client =
             McpClient.start(
-                ServerSpec(listOf("python3", "-c", script), File(".")),
+                ServerSpec(listOf("python3", "-c", script, pidFile.toString()), File(".")),
                 requestTimeoutMs = 2_000L,
                 callToolTimeoutMs = 150L,
             ) { }
         try {
+            val startNs = System.nanoTime()
             val err = assertFailsWith<McpException> { client.callTool("silent", JsonObject()) }
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
             assertTrue(err.message!!.contains("timed out"), "unexpected message: ${err.message}")
+            assertTrue(elapsedMs < 10_000L, "timed-out call took ${elapsedMs}ms; child may still be holding stdout")
+            val childPid = Files.readString(pidFile).trim().toLong()
+            val childAlive = ProcessHandle.of(childPid).map { it.isAlive }.orElse(false)
+            assertTrue(!childAlive, "descendant process $childPid should be terminated after timeout")
         } finally {
             client.dispose()
+            Files.deleteIfExists(pidFile)
         }
     }
 }

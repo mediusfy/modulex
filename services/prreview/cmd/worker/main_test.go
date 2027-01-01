@@ -12,6 +12,7 @@ import (
 
 func TestValidTaskHost(t *testing.T) {
 	allowed := parseAllowedHosts("worker.run.app, localhost:8080")
+	delimiterOnly := parseAllowedHosts(", ,")
 	tests := []struct {
 		name    string
 		host    string
@@ -25,7 +26,9 @@ func TestValidTaskHost(t *testing.T) {
 		{name: "path", host: "worker.run.app/evil", want: false},
 		{name: "query", host: "worker.run.app?x=1", want: false},
 		{name: "allowlist match", host: "worker.run.app", allowed: allowed, want: true},
+		{name: "allowlist case-insensitive match", host: "Worker.Run.App", allowed: allowed, want: true},
 		{name: "allowlist mismatch", host: "evil.example", allowed: allowed, want: false},
+		{name: "delimiter-only allowlist rejects", host: "worker.run.app", allowed: delimiterOnly, want: false},
 	}
 
 	for _, tt := range tests {
