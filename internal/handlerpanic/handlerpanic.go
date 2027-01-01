@@ -13,6 +13,7 @@ package handlerpanic
 import (
 	"fmt"
 
+	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/apperrors"
 )
 
@@ -32,4 +33,19 @@ func Recover(call func() error) (err error) {
 		}
 	}()
 	return call()
+}
+
+// RecoverDurable invokes call and converts any panic inside it into
+// (modulex.Nack, err) so durable consumers share a single panic-to-Nack
+// boundary. When call returns normally without panicking, its decision and a
+// nil error are returned.
+func RecoverDurable(call func() modulex.AckDecision) (decision modulex.AckDecision, err error) {
+	decision = modulex.Nack
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("%w: %v", ErrHandlerPanic, p)
+			decision = modulex.Nack
+		}
+	}()
+	return call(), nil
 }

@@ -416,9 +416,12 @@ func TestEventBus_CloseWithManyConcurrentSubscriptions(t *testing.T) {
 
 			require.NoError(t, bus.Close(ctx))
 
-			// A subsequent Subscribe/Publish must still work correctly, confirming
-			// the EventBus is left in a consistent state after the concurrent close.
-			require.Error(t, bus.Publish(ctx, "test.topic.0", []byte("after close")))
+			// A subsequent Subscribe/Publish must return ErrEventBusClosed, confirming
+			// the EventBus is left in a consistent closed state after the concurrent close.
+			pubErr := bus.Publish(ctx, "test.topic.0", []byte("after close"))
+			require.ErrorIs(t, pubErr, modulex.ErrEventBusClosed)
+			subErr := bus.Subscribe(ctx, "test.topic.0", func(context.Context, []byte) error { return nil })
+			require.ErrorIs(t, subErr, modulex.ErrEventBusClosed)
 		})
 	}
 }

@@ -5,6 +5,7 @@ package watermill
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -30,6 +31,7 @@ type EventBus struct {
 	mu        sync.Mutex
 	wg        sync.WaitGroup
 	closeOnce sync.Once
+	closed    bool
 	nextSubID uint64
 	subs      map[uint64]subscription
 }
@@ -75,6 +77,12 @@ func NewEventBus(bufferSize int64, persistent, debug bool) *EventBus {
 func (w *EventBus) Publish(ctx context.Context, topic string, payload []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	w.mu.Lock()
+	closed := w.closed
+	w.mu.Unlock()
+	if closed {
+		return fmt.Errorf("watermill publish failed: %w", modulex.ErrEventBusClosed)
 	}
 
 	msg := message.NewMessage(watermill.NewUUID(), payload)
@@ -125,6 +133,13 @@ func (w *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 		return err
 	}
 
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		return fmt.Errorf("watermill subscription failed: %w", modulex.ErrEventBusClosed)
+	}
+	w.mu.Unlock()
+
 	messages, err := w.pubSub.Subscribe(ctx, topic)
 	if err != nil {
 		return fmt.Errorf("watermill subscription failed: %w", err)
@@ -136,15 +151,20 @@ func (w *EventBus) subscribe(ctx context.Context, topic string, handler modulex.
 	subCtx, cancel := context.WithCancel(ctx)
 
 	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		cancel()
+		return fmt.Errorf("watermill subscription failed: %w", modulex.ErrEventBusClosed)
+	}
 	subID := w.nextSubID
 	w.nextSubID++
 	w.subs[subID] = subscription{cancel: cancel, processor: processor}
+	w.wg.Add(1)
 	w.mu.Unlock()
 
 	if endsIn, bounded := subscope.Bounded(ctx); bounded {
 		w.logger.Info(subscope.BoundedMessage, watermill.LogFields{"topic": topic, "ends_in": endsIn.String()})
 	}
-	w.wg.Add(1)
 	go func() {
 		w.consume(subCtx, subID, cancel, messages, handler, processor)
 		if err := ctx.Err(); err != nil {
@@ -246,8 +266,11 @@ func (w *EventBus) Close(ctx context.Context) error {
 	var closeErr error
 
 	w.closeOnce.Do(func() {
-		// Snapshot and clear cancels under lock
+		// Snapshot and clear cancels under lock, and mark closed before
+		// WaitGroup.Wait can run so no concurrent subscribe can Add(1)
+		// after Close has begun waiting.
 		w.mu.Lock()
+		w.closed = true
 		cancels := make([]context.CancelFunc, 0, len(w.subs))
 		for _, sub := range w.subs {
 			cancels = append(cancels, sub.cancel)
@@ -266,12 +289,10 @@ func (w *EventBus) Close(ctx context.Context) error {
 		}
 	})
 
-	if closeErr != nil {
-		return closeErr
-	}
-
-	// Wait for background worker goroutines to finish with context timeout support
-	return busshutdown.WaitGroup(ctx, &w.wg, "watermill eventbus")
+	// Wait for background worker goroutines to finish with context timeout
+	// support even if pubSub.Close returned an error.
+	waitErr := busshutdown.WaitGroup(ctx, &w.wg, "watermill eventbus")
+	return errors.Join(closeErr, waitErr)
 }
 
 var (
