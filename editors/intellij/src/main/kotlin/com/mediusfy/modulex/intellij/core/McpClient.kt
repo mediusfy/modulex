@@ -16,8 +16,7 @@ import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
 import java.io.IOException
-import java.util.Timer
-import java.util.TimerTask
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
@@ -62,7 +61,11 @@ private class ProcessTransport(private val process: Process, onServerLog: (Strin
         descendants.forEach { it.destroy() }
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(200)
         if (process.isAlive) {
-            process.waitFor(200, TimeUnit.MILLISECONDS)
+            try {
+                process.waitFor(200, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
         }
         for (child in descendants) {
             val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(0)
@@ -94,6 +97,10 @@ class McpClient(
     private val gson = Gson()
     private var nextId = 1
     private val lock = Any()
+    private val timeoutExecutor =
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "modulex-mcp-timeout").apply { isDaemon = true }
+        }
 
     companion object {
         const val PROTOCOL_VERSION = "2024-11-05"
@@ -175,17 +182,16 @@ class McpClient(
         synchronized(lock) {
             val id = nextId++
             val state = AtomicReference(RequestState.PENDING)
-            val timer = Timer("modulex-mcp-timeout", true)
-            timer.schedule(
-                object : TimerTask() {
-                    override fun run() {
+            val timeoutFuture =
+                timeoutExecutor.schedule(
+                    {
                         if (state.compareAndSet(RequestState.PENDING, RequestState.TIMED_OUT)) {
                             transport.close()
                         }
-                    }
-                },
-                timeoutMs,
-            )
+                    },
+                    timeoutMs,
+                    TimeUnit.MILLISECONDS,
+                )
             // Read until this request's response; the server may interleave
             // notifications (no id), which are skipped.
             try {
@@ -237,7 +243,7 @@ class McpClient(
                 }
                 throw McpException("modulex MCP server closed the connection: ${e.message}")
             } finally {
-                timer.cancel()
+                timeoutFuture.cancel(false)
             }
             @Suppress("UNREACHABLE_CODE")
             throw IllegalStateException("unreachable")
@@ -261,6 +267,7 @@ class McpClient(
     }
 
     fun dispose() {
+        timeoutExecutor.shutdownNow()
         transport.close()
     }
 }
