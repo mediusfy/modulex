@@ -599,18 +599,6 @@ func recordContext(base context.Context, rec *kgo.Record) context.Context {
 	return otel.GetTextMapPropagator().Extract(base, (*headerCarrier)(rec))
 }
 
-// sleep waits for d, and reports false if ctx ends first.
-func sleep(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
-
 // Close implements modulex.EventBus. It stops every subscription, waits for
 // their loops to exit (bounded by ctx), commits durable subscriptions'
 // marked offsets and closes their clients. It then waits for in-flight

@@ -13,6 +13,8 @@ import (
 
 	"github.com/mediusfy/modulex"
 	"github.com/mediusfy/modulex/apperrors"
+	"github.com/mediusfy/modulex/internal/backoff"
+	"github.com/mediusfy/modulex/internal/handlerpanic"
 	"github.com/mediusfy/modulex/internal/subscope"
 	"github.com/mediusfy/modulex/workerpool"
 )
@@ -373,30 +375,21 @@ func (r *EventBus) handleDurableDelivery(ctx context.Context, queue string, hand
 }
 
 // invokeDurableHandler calls handler, treating a panic as a Nack.
-func (r *EventBus) invokeDurableHandler(ctx context.Context, queue string, handler modulex.DurableHandler, msg modulex.DurableMessage) (decision modulex.AckDecision) {
-	defer func() {
-		if p := recover(); p != nil {
-			r.logger.ErrorContext(ctx, "durable handler panicked, nacking for retry",
-				slog.String(logKeyQueue, queue), slog.Any(logKeyPanic, p))
-			decision = modulex.Nack
-		}
-	}()
-	return handler(ctx, msg)
+func (r *EventBus) invokeDurableHandler(ctx context.Context, queue string, handler modulex.DurableHandler, msg modulex.DurableMessage) modulex.AckDecision {
+	decision, err := handlerpanic.RecoverDurable(func() modulex.AckDecision {
+		return handler(ctx, msg)
+	})
+	if err != nil {
+		r.logger.ErrorContext(ctx, "durable handler panicked, nacking for retry",
+			slog.String(logKeyQueue, queue), slog.Any(logKeyError, err))
+	}
+	return decision
 }
 
 // waitBackoff waits before the redelivery that follows attempt number
 // count, or until ctx ends.
 func (r *EventBus) waitBackoff(ctx context.Context, count int) {
-	delay := r.retryBackoff
-	for i := 1; i < count && delay < maxRetryBackoff; i++ {
-		delay *= 2
-	}
-	timer := time.NewTimer(min(delay, maxRetryBackoff))
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-ctx.Done():
-	}
+	backoff.Sleep(ctx, backoff.Exp(r.retryBackoff, maxRetryBackoff, count))
 }
 
 // deliveryCount is the attempt number of d, starting at 1: one more than

@@ -3,6 +3,8 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -231,6 +233,15 @@ func TestValidateBaseURLBlocksSSRFTargets(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("empty DNS resolution", func(t *testing.T) {
+		err := validateBaseURLWithLookup(context.Background(), "https://empty.example.com", func(context.Context, string) ([]net.IPAddr, error) {
+			return nil, nil
+		})
+		if !errors.Is(err, ErrDisallowedBaseURL) {
+			t.Fatalf("validateBaseURLWithLookup empty addrs = %v, want ErrDisallowedBaseURL", err)
+		}
+	})
 }
 
 // TestValidateBaseURLAllowsOrdinaryPublicAddresses ensures the SSRF guard

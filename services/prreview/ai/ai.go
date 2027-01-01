@@ -358,6 +358,10 @@ func (d Dispatch) baseURLCheck() func(context.Context, string) error {
 // "metadata.google.internal" hostname explicitly (defense in depth should
 // its resolution ever change).
 func validateBaseURL(ctx context.Context, raw string) error {
+	return validateBaseURLWithLookup(ctx, raw, net.DefaultResolver.LookupIPAddr)
+}
+
+func validateBaseURLWithLookup(ctx context.Context, raw string, lookup func(context.Context, string) ([]net.IPAddr, error)) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("invalid base_url %q: %w", raw, err)
@@ -377,9 +381,12 @@ func validateBaseURL(ctx context.Context, raw string) error {
 	if ip := net.ParseIP(host); ip != nil {
 		ips = []net.IP{ip}
 	} else {
-		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		addrs, err := lookup(ctx, host)
 		if err != nil {
 			return fmt.Errorf("resolving base_url host %q: %w", host, err)
+		}
+		if len(addrs) == 0 {
+			return fmt.Errorf("%w: base_url %q resolved to no addresses", ErrDisallowedBaseURL, raw)
 		}
 		for _, a := range addrs {
 			ips = append(ips, a.IP)

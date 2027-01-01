@@ -9,6 +9,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"github.com/mediusfy/modulex"
+	"github.com/mediusfy/modulex/internal/backoff"
 	"github.com/mediusfy/modulex/internal/handlerpanic"
 )
 
@@ -117,7 +118,7 @@ func (e *EventBus) durableLoop(ctx, handlerCtx context.Context, cl *kgo.Client, 
 		budgetCtx, cancel := context.WithTimeout(ctx, budget)
 		res := e.handleFetches(ctx, budgetCtx, handlerCtx, sub, fetches)
 		if !res.stopped && !res.progress && !res.wakeAt.IsZero() {
-			sleep(budgetCtx, time.Until(res.wakeAt))
+			backoff.Sleep(budgetCtx, time.Until(res.wakeAt))
 		}
 		cancel()
 		if !res.stopped && ctx.Err() != nil && len(res.rewind) > 0 {
