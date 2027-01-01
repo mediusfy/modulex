@@ -10,7 +10,7 @@ go 1.26.0
 retract v0.4.0
 
 require (
-	github.com/bmatcuk/doublestar/v4 v4.10.7
+	github.com/bmatcuk/doublestar/v4 v4.10.9
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/otel v1.48.0
