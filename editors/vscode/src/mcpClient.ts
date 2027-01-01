@@ -39,6 +39,7 @@ export class McpClient {
     { resolve: (v: unknown) => void; reject: (e: Error) => void }
   >();
   private readonly stderrTail: string[] = [];
+  private readonly readers: readline.Interface[] = [];
   private exited = false;
 
   private constructor(
@@ -73,19 +74,23 @@ export class McpClient {
   private wire(): void {
     const stdout = this.proc.stdout;
     if (stdout) {
-      readline.createInterface({ input: stdout }).on("line", (line) => {
+      const rl = readline.createInterface({ input: stdout });
+      rl.on("line", (line) => {
         this.onLine(line);
       });
+      this.readers.push(rl);
     }
     const stderr = this.proc.stderr;
     if (stderr) {
-      readline.createInterface({ input: stderr }).on("line", (line) => {
+      const rl = readline.createInterface({ input: stderr });
+      rl.on("line", (line) => {
         this.stderrTail.push(line);
         if (this.stderrTail.length > 50) {
           this.stderrTail.shift();
         }
         this.log(`[server] ${line}`);
       });
+      this.readers.push(rl);
     }
     this.proc.on("error", (err) => {
       this.failAll(
@@ -225,6 +230,12 @@ export class McpClient {
 
   dispose(): void {
     this.exited = true;
+    for (const rl of this.readers) {
+      rl.close();
+    }
+    this.readers.length = 0;
+    this.proc.stdout?.resume();
+    this.proc.stderr?.resume();
     this.failAll(new McpError("modulex MCP client disposed"));
     this.proc.kill();
   }

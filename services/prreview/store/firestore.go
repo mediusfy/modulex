@@ -110,7 +110,7 @@ func (f *Firestore) Get(ctx context.Context, key JobKey) (Job, error) {
 	}
 	var d jobDoc
 	if err := snap.DataTo(&d); err != nil {
-		return Job{}, err
+		return Job{}, fmt.Errorf("%w: firestore get %s: %w", ErrStoreBackend, key, err)
 	}
 	return fromDoc(d), nil
 }

@@ -90,6 +90,9 @@ func Of(err error) Disposition {
 // the log only, so marking a wrapped internal error can never leak it to
 // the caller.
 func WriteHTTPResponse(ctx context.Context, w http.ResponseWriter, log *slog.Logger, err error, attrs ...any) {
+	if log == nil {
+		log = slog.Default()
+	}
 	s := specFor(Of(err))
 	log.Log(ctx, s.level, "request failed", append([]any{logKeyError, err}, attrs...)...)
 	http.Error(w, http.StatusText(s.status), s.status)

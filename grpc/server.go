@@ -147,7 +147,9 @@ func NewServer(grpcServer *googlegrpc.Server, listener net.Listener, opts ...Ser
 		done:            make(chan struct{}),
 	}
 	for _, opt := range opts {
-		opt(s)
+		if opt != nil {
+			opt(s)
+		}
 	}
 	if s.logger == nil {
 		s.logger = slog.Default()

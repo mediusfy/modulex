@@ -70,7 +70,7 @@ func (w *Worker) readEvidence(ctx context.Context, req webhook.ReviewRequest, sh
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			w.Log.WarnContext(ctx, "closing evidence", logKeyError, err)
+			w.log().WarnContext(ctx, "closing evidence", logKeyError, err)
 		}
 	}()
 	if resp.StatusCode != http.StatusOK {
@@ -153,7 +153,7 @@ func (v *verification) write(b *strings.Builder) {
 func (w *Worker) evidenceSnapshot(ctx context.Context, req webhook.ReviewRequest, sha string) *verification {
 	v, err := w.readEvidence(ctx, req, sha)
 	if err != nil {
-		w.Log.WarnContext(ctx, "verification unavailable", logKeyError, err)
+		w.log().WarnContext(ctx, "verification unavailable", logKeyError, err)
 		return &verification{}
 	}
 	return v
