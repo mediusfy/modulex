@@ -19,7 +19,7 @@ import java.io.IOException
 import java.util.Timer
 import java.util.TimerTask
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 class McpException(message: String) : Exception(message)
 
@@ -52,8 +52,31 @@ private class ProcessTransport(private val process: Process, onServerLog: (Strin
     override fun isAlive(): Boolean = process.isAlive
 
     override fun close() {
+        val descendants =
+            if (process.isAlive) {
+                process.descendants().toList()
+            } else {
+                emptyList()
+            }
         process.destroy()
-        if (process.isAlive && !process.waitFor(200, TimeUnit.MILLISECONDS)) {
+        descendants.forEach { it.destroy() }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(200)
+        if (process.isAlive) {
+            process.waitFor(200, TimeUnit.MILLISECONDS)
+        }
+        for (child in descendants) {
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(0)
+            if (child.isAlive && remainingMs > 0) {
+                try {
+                    child.onExit().get(remainingMs, TimeUnit.MILLISECONDS)
+                } catch (_: Exception) {
+                }
+            }
+            if (child.isAlive) {
+                child.destroyForcibly()
+            }
+        }
+        if (process.isAlive) {
             process.destroyForcibly()
         }
     }
@@ -77,14 +100,19 @@ class McpClient(
         const val DEFAULT_REQUEST_TIMEOUT_MS = 120_000L
         const val DEFAULT_CALL_TOOL_TIMEOUT_MS = 15 * 60_000L
 
-        fun start(spec: ServerSpec, onServerLog: (String) -> Unit): McpClient {
+        fun start(
+            spec: ServerSpec,
+            requestTimeoutMs: Long = DEFAULT_REQUEST_TIMEOUT_MS,
+            callToolTimeoutMs: Long = DEFAULT_CALL_TOOL_TIMEOUT_MS,
+            onServerLog: (String) -> Unit,
+        ): McpClient {
             val process =
                 try {
                     ProcessBuilder(spec.command).directory(spec.workingDirectory).start()
                 } catch (e: Exception) {
                     throw McpException("modulex MCP server failed to start: ${e.message}")
                 }
-            val client = McpClient(ProcessTransport(process, onServerLog))
+            val client = McpClient(ProcessTransport(process, onServerLog), requestTimeoutMs, callToolTimeoutMs)
             try {
                 client.initialize()
             } catch (e: Exception) {
@@ -133,6 +161,12 @@ class McpClient(
         }
     }
 
+    private enum class RequestState {
+        PENDING,
+        COMPLETED,
+        TIMED_OUT,
+    }
+
     private fun request(
         method: String,
         params: JsonObject,
@@ -140,14 +174,14 @@ class McpClient(
     ): JsonObject =
         synchronized(lock) {
             val id = nextId++
-            writeMessage(id, method, params)
-            val timedOut = AtomicBoolean(false)
+            val state = AtomicReference(RequestState.PENDING)
             val timer = Timer("modulex-mcp-timeout", true)
             timer.schedule(
                 object : TimerTask() {
                     override fun run() {
-                        timedOut.set(true)
-                        transport.close()
+                        if (state.compareAndSet(RequestState.PENDING, RequestState.TIMED_OUT)) {
+                            transport.close()
+                        }
                     }
                 },
                 timeoutMs,
@@ -155,10 +189,11 @@ class McpClient(
             // Read until this request's response; the server may interleave
             // notifications (no id), which are skipped.
             try {
+                writeMessage(id, method, params)
                 while (true) {
                     val line =
                         transport.reader.readLine()
-                            ?: if (timedOut.get()) {
+                            ?: if (state.get() == RequestState.TIMED_OUT) {
                                 throw McpException(
                                     "modulex MCP request \"$method\" timed out after ${timeoutMs}ms",
                                 )
@@ -184,13 +219,18 @@ class McpClient(
                     if (msgId != id) {
                         continue
                     }
+                    if (!state.compareAndSet(RequestState.PENDING, RequestState.COMPLETED)) {
+                        throw McpException(
+                            "modulex MCP request \"$method\" timed out after ${timeoutMs}ms",
+                        )
+                    }
                     msg.getAsJsonObject("error")?.let {
                         throw McpException(it.get("message")?.asString ?: "JSON-RPC error")
                     }
                     return msg.getAsJsonObject("result") ?: JsonObject()
                 }
             } catch (e: IOException) {
-                if (timedOut.get()) {
+                if (state.get() == RequestState.TIMED_OUT) {
                     throw McpException(
                         "modulex MCP request \"$method\" timed out after ${timeoutMs}ms",
                     )

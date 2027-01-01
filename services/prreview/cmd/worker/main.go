@@ -53,6 +53,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	cloudtasks "cloud.google.com/go/cloudtasks/apiv2"
@@ -224,18 +225,19 @@ func runCloudTasksWorker(ctx context.Context, w *worker.Worker, log *slog.Logger
 		// arrived on is by definition the right follow-up target.
 	}
 
+	allowedHosts := parseAllowedHosts(os.Getenv("ALLOWED_TASK_HOSTS"))
 	rel := bootstrap.ReleaseFromEnv("worker")
 	mux := http.NewServeMux()
-	mux.Handle("/task", taskHandler(w, queueTemplate, log))
+	mux.Handle("/task", taskHandler(w, queueTemplate, allowedHosts, log))
 	bootstrap.AddHealth(mux, rel)
 
 	return bootstrap.Serve(ctx, mux, rel, log, "worker listening", bootstrap.LogKeyBackend, "cloud tasks")
 }
 
 // taskHandler runs one Cloud Tasks review task per request.
-func taskHandler(w *worker.Worker, queueTemplate queue.CloudTasks, log *slog.Logger) http.HandlerFunc {
+func taskHandler(w *worker.Worker, queueTemplate queue.CloudTasks, allowedHosts map[string]struct{}, log *slog.Logger) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
-		if err := handleTask(r, w, queueTemplate); err != nil {
+		if err := handleTask(r, w, queueTemplate, allowedHosts); err != nil {
 			disposition.WriteHTTPResponse(r.Context(), rw, log, err)
 			return
 		}
@@ -246,7 +248,7 @@ func taskHandler(w *worker.Worker, queueTemplate queue.CloudTasks, log *slog.Log
 // handleTask decodes and reviews one task. A malformed task is rejected
 // (4xx), which tells Cloud Tasks not to retry it forever; a failed review
 // is a 5xx, which it retries.
-func handleTask(r *http.Request, w *worker.Worker, queueTemplate queue.CloudTasks) error {
+func handleTask(r *http.Request, w *worker.Worker, queueTemplate queue.CloudTasks, allowedHosts map[string]struct{}) error {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		return disposition.Mark(errUnreadableTask, disposition.Reject)
@@ -257,7 +259,7 @@ func handleTask(r *http.Request, w *worker.Worker, queueTemplate queue.CloudTask
 	}
 	// Per-request copies: the worker is shared across concurrent requests
 	// and must not be mutated in place.
-	if !validTaskHost(r.Host) {
+	if !validTaskHost(r.Host, allowedHosts) {
 		return disposition.Mark(errInvalidHost, disposition.Reject)
 	}
 	followUpQueue := queueTemplate
@@ -270,12 +272,32 @@ func handleTask(r *http.Request, w *worker.Worker, queueTemplate queue.CloudTask
 	return nil
 }
 
-func validTaskHost(host string) bool {
+func parseAllowedHosts(raw string) map[string]struct{} {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	hosts := make(map[string]struct{})
+	for _, part := range strings.Split(raw, ",") {
+		if h := strings.TrimSpace(part); h != "" {
+			hosts[h] = struct{}{}
+		}
+	}
+	return hosts
+}
+
+func validTaskHost(host string, allowedHosts map[string]struct{}) bool {
 	if host == "" {
 		return false
 	}
 	u, err := url.Parse("https://" + host)
-	return err == nil && u.Host == host && u.Hostname() != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == ""
+	if err != nil || u.Host != host || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if len(allowedHosts) > 0 {
+		_, ok := allowedHosts[host]
+		return ok
+	}
+	return true
 }
 
 // runNATSWorker starts `concurrency` competing durable-consumer pull loops

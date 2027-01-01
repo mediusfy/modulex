@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.BufferedReader
 import java.io.BufferedWriter
+import java.io.File
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import kotlin.test.Test
@@ -129,6 +130,34 @@ class McpClientTest {
             val err = assertFailsWith<McpException> { client.callTool("silent", JsonObject()) }
             assertTrue(err.message!!.contains("timed out"), "unexpected message: ${err.message}")
             assertTrue(!client.alive, "transport should be closed after timeout")
+        } finally {
+            client.dispose()
+        }
+    }
+
+    @Test
+    fun requestTimeoutKillsDescendantHoldingStdoutOpen() {
+        val script =
+            """
+            import sys, subprocess, time
+            # Spawn a child that inherits stdout and ignores stdin; simulate go run -> server.
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            for line in sys.stdin:
+                if '"initialize"' in line:
+                    sys.stdout.write('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"fake"}}}\n')
+                    sys.stdout.flush()
+                elif '"tools/call"' in line:
+                    time.sleep(30)
+            """.trimIndent()
+        val client =
+            McpClient.start(
+                ServerSpec(listOf("python3", "-c", script), File(".")),
+                requestTimeoutMs = 2_000L,
+                callToolTimeoutMs = 150L,
+            ) { }
+        try {
+            val err = assertFailsWith<McpException> { client.callTool("silent", JsonObject()) }
+            assertTrue(err.message!!.contains("timed out"), "unexpected message: ${err.message}")
         } finally {
             client.dispose()
         }

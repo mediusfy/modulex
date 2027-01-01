@@ -11,10 +11,12 @@ import (
 )
 
 func TestValidTaskHost(t *testing.T) {
+	allowed := parseAllowedHosts("worker.run.app, localhost:8080")
 	tests := []struct {
-		name string
-		host string
-		want bool
+		name    string
+		host    string
+		allowed map[string]struct{}
+		want    bool
 	}{
 		{name: "hostname", host: "worker.run.app", want: true},
 		{name: "hostname with port", host: "localhost:8080", want: true},
@@ -22,11 +24,13 @@ func TestValidTaskHost(t *testing.T) {
 		{name: "userinfo", host: "user@evil.example", want: false},
 		{name: "path", host: "worker.run.app/evil", want: false},
 		{name: "query", host: "worker.run.app?x=1", want: false},
+		{name: "allowlist match", host: "worker.run.app", allowed: allowed, want: true},
+		{name: "allowlist mismatch", host: "evil.example", allowed: allowed, want: false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := validTaskHost(tt.host); got != tt.want {
+			if got := validTaskHost(tt.host, tt.allowed); got != tt.want {
 				t.Fatalf("validTaskHost(%q) = %v, want %v", tt.host, got, tt.want)
 			}
 		})
@@ -36,7 +40,7 @@ func TestValidTaskHost(t *testing.T) {
 func TestHandleTaskRejectsInvalidHost(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/task", strings.NewReader(`{}`))
 	req.Host = "evil.example/path"
-	err := handleTask(req, &worker.Worker{}, queue.CloudTasks{})
+	err := handleTask(req, &worker.Worker{}, queue.CloudTasks{}, nil)
 	if err == nil {
 		t.Fatal("handleTask() = nil, want error for invalid Host")
 	}

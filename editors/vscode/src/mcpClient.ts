@@ -234,6 +234,8 @@ export class McpClient {
       rl.close();
     }
     this.readers.length = 0;
+    this.proc.stdout?.resume();
+    this.proc.stderr?.resume();
     this.failAll(new McpError("modulex MCP client disposed"));
     this.proc.kill();
   }
