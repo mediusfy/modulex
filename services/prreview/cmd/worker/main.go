@@ -85,8 +85,8 @@ const (
 	errInvalidHost         apperrors.Error = "invalid task host"
 	errInvalidAllowedHosts apperrors.Error = "invalid ALLOWED_TASK_HOSTS"
 	errUnreadableTask      apperrors.Error = "unreadable body"
-	errMalformedTask  apperrors.Error = "malformed task"
-	errReviewFailed   apperrors.Error = "review failed; task will retry"
+	errMalformedTask       apperrors.Error = "malformed task"
+	errReviewFailed        apperrors.Error = "review failed; task will retry"
 )
 
 func main() {
