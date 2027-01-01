@@ -28,7 +28,9 @@ type ServerErrorConfig struct {
 func NewServerErrorConfig(opts ...func(*ServerErrorConfig)) ServerErrorConfig {
 	var cfg ServerErrorConfig
 	for _, opt := range opts {
-		opt(&cfg)
+		if opt != nil {
+			opt(&cfg)
+		}
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
