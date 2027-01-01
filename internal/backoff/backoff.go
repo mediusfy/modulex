@@ -27,6 +27,9 @@ func Sleep(ctx context.Context, d time.Duration) bool {
 // and doubling per attempt, capped at maxDelay.
 func Exp(base, maxDelay time.Duration, attempt int) time.Duration {
 	delay := base
+	if delay <= 0 {
+		return min(delay, maxDelay)
+	}
 	for i := 1; i < attempt && delay < maxDelay; i++ {
 		if delay > maxDelay/2 {
 			return maxDelay

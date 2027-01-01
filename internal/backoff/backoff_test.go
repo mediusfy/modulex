@@ -44,6 +44,7 @@ func TestExp(t *testing.T) {
 		{name: "second attempt doubles", base: 10 * time.Millisecond, max: 100 * time.Millisecond, attempt: 2, want: 20 * time.Millisecond},
 		{name: "caps at maxDelay", base: 10 * time.Millisecond, max: 50 * time.Millisecond, attempt: 5, want: 50 * time.Millisecond},
 		{name: "overflow-safe near max", base: 60 * time.Millisecond, max: 100 * time.Millisecond, attempt: 3, want: 100 * time.Millisecond},
+		{name: "non-positive base returns early", base: 0, max: 100 * time.Millisecond, attempt: 1000, want: 0},
 	}
 
 	for _, tt := range tests {
